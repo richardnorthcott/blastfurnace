@@ -44,6 +44,7 @@ Where each section of this file went:
 - [The Bellows, reminders and the team calendar](protocol/bellows.md)
   - [The Bellows (`bellows`, `bellows.digest`, `bellows.when_build`, `reminders`)](protocol/bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders)
   - [The Slag list](protocol/bellows.md#the-slag-list)
+  - [Daily reports (`daily_reports`)](protocol/bellows.md#daily-reports-daily_reports)
   - [The team calendar (`calendar`)](protocol/bellows.md#the-team-calendar-calendar)
 - [Chat and posts](protocol/chat.md)
   - [Meeting notes (`meetings`)](protocol/chat.md#meeting-notes-meetings)

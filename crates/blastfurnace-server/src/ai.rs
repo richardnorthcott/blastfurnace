@@ -871,7 +871,7 @@ pub fn spawn(srv: Shared) {
     });
 }
 
-fn within_limit(account: &str) -> bool {
+pub(crate) fn within_limit(account: &str) -> bool {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<HashMap<String, Vec<i64>>>> = OnceLock::new();

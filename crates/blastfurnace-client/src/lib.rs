@@ -148,6 +148,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("counter.sdk", 1),
     ("counter.sla", 1),
     ("counter.widget", 1),
+    ("daily_reports", 1),
     ("dashboard", 1),
     ("devices.log", 1),
     ("devices.verify", 1),
@@ -802,6 +803,8 @@ mod tests_commissions;
 mod tests_connectors;
 #[cfg(test)]
 mod tests_counter;
+#[cfg(test)]
+mod tests_daily_reports;
 #[cfg(test)]
 mod tests_dashboard;
 #[cfg(test)]

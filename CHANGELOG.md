@@ -30,6 +30,12 @@ All notable changes are recorded here. The format follows
 - **Alerts from FrontierStack** (`space_hooks.frontierstack`): a space hook
   of kind `frontierstack` keeps one post per problem, however many Macs
   report it, and resolves it when none does any more.
+- **Daily reports** (feature `daily_reports`): a space asks its people on
+  chosen days what they did, and the server drafts each answer from the
+  record, agents' work included. A person checks and sends their own, or
+  chooses to have it sent by itself, which a space can forbid; a report AI
+  wrote says so. Direct messages and encrypted spaces are never read. See
+  [docs/protocol/bellows.md](docs/protocol/bellows.md#daily-reports-daily_reports).
 
 ## [1.0.7] - 2026-12-29
 

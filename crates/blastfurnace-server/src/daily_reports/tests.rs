@@ -1,0 +1,534 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+//! A day's timing, what goes into a draft and what goes out by itself, with
+//! the clock moved by hand. Through the API: `tests_daily_reports.rs` in
+//! `blastfurnace-client`.
+
+use super::*;
+use blastfurnace_proto::{keys::DeviceKey, Event, Role, SpaceKind, TaskStatus};
+
+struct Person {
+    id: String,
+    key: DeviceKey,
+}
+
+struct Team {
+    srv: Shared,
+    _dir: tempfile::TempDir,
+    aiko: Person,
+    ken: Person,
+    scout: Person,
+    space: String,
+    /// The zone in which it's about noon now, whenever the test runs.
+    zone: String,
+    ask: i64,
+    due: i64,
+}
+
+fn someone(s: &Store, handle: &str, agent: bool) -> Person {
+    let a = db::create_account(s, handle, handle, None, handle == "aiko", agent).unwrap();
+    let key = DeviceKey::generate();
+    db::register_device(s, &a.id, &key.public().to_b64(), "test").unwrap();
+    Person { id: a.id, key }
+}
+
+fn noon_zone() -> String {
+    let hour = now_ms().rem_euclid(DAY) / 3_600_000;
+    // Etc names count the other way round: Etc/GMT-9 is nine hours ahead.
+    match 12 - hour {
+        0 => "UTC".into(),
+        n if n > 0 => format!("Etc/GMT-{n}"),
+        n => format!("Etc/GMT+{}", -n),
+    }
+}
+
+impl Team {
+    fn new() -> Team {
+        let dir = tempfile::tempdir().unwrap();
+        let srv = crate::anchor::tests::server(dir.path());
+        let zone = noon_zone();
+        let space = new_id("s");
+        let (aiko, ken, scout) = srv
+            .with_store(|s| {
+                Ok((
+                    someone(s, "aiko", false),
+                    someone(s, "ken", false),
+                    someone(s, "scout", true),
+                ))
+            })
+            .unwrap();
+        let t = Team {
+            srv,
+            _dir: dir,
+            aiko,
+            ken,
+            scout,
+            space: space.clone(),
+            zone: zone.clone(),
+            ask: 0,
+            due: 0,
+        };
+        t.make_space(&space, SpaceKind::Closed);
+        let bot = t.srv.bot.account.clone();
+        t.by(
+            &t.aiko,
+            &space,
+            Op::MemberSet {
+                account: bot,
+                role: Role::Agent,
+            },
+        );
+        t.by(
+            &t.aiko,
+            &space,
+            Op::MemberSet {
+                account: t.scout.id.clone(),
+                role: Role::Agent,
+            },
+        );
+        t.set(json!({"on": true}));
+        // Saved this morning, so today counts.
+        t.sql("UPDATE srv_daily_settings SET saved_at = 1");
+        let d = t
+            .srv
+            .with_store(|s| settings(s, &space)?.0.day(now_ms()))
+            .unwrap();
+        Team {
+            ask: d.ask,
+            due: d.due,
+            ..t
+        }
+    }
+
+    fn make_space(&self, id: &str, kind: SpaceKind) {
+        self.by(
+            &self.aiko,
+            id,
+            Op::SpaceCreate {
+                name: "Ops".into(),
+                topic: String::new(),
+                space_kind: kind,
+                project: false,
+                e2ee: false,
+            },
+        );
+        self.by(
+            &self.aiko,
+            id,
+            Op::MemberSet {
+                account: self.ken.id.clone(),
+                role: Role::Member,
+            },
+        );
+    }
+
+    fn by(&self, p: &Person, space: &str, op: Op) {
+        let ev = Event::new(space, &p.id, &p.key.public().id(), op).sign(&p.key);
+        self.srv
+            .with_store(|s| s.host_apply(&ev).map(|_| ()))
+            .unwrap();
+    }
+
+    fn sql(&self, q: &str) {
+        self.srv
+            .with_store(|s| Ok(s.conn().execute_batch(q)?))
+            .unwrap();
+    }
+
+    fn try_set(&self, mut b: Value) -> Result<Value> {
+        b["space"] = json!(self.space);
+        b["time_zone"] = json!(self.zone);
+        b["days"] = json!(DAYS);
+        self.srv
+            .with_store(|s| set(&self.srv, s, &self.aiko.id, serde_json::from_value(b)?))
+    }
+
+    fn set(&self, b: Value) {
+        self.try_set(b).unwrap();
+    }
+
+    fn me(&self, p: &Person, mut b: Value) -> Result<Value> {
+        b["space"] = json!(self.space);
+        self.srv
+            .with_store(|s| set_me(&self.srv, s, &p.id, serde_json::from_value(b)?))
+    }
+
+    fn post(&self, p: &Person, space: &str, title: &str) -> String {
+        let post = new_id("p");
+        self.by(
+            p,
+            space,
+            Op::PostCreate {
+                post: post.clone(),
+                title: title.into(),
+                body: "words".into(),
+                post_type: PostType::Discussion,
+                no_bump: false,
+                card: None,
+            },
+        );
+        post
+    }
+
+    fn task(&self, p: &Person, post: &str, title: &str, owner: &Person, status: TaskStatus) {
+        self.by(
+            p,
+            &self.space,
+            serde_json::from_value(json!({
+                "kind": "task_set", "task": format!("t_{}", title.replace(' ', "").to_lowercase()), "post": post,
+                "title": title, "owner": owner.id, "status": status,
+            }))
+            .unwrap(),
+        );
+    }
+
+    async fn at(&self, now: i64) {
+        run_once(&self.srv, now).await.unwrap();
+    }
+
+    fn view(&self, p: &Person) -> Value {
+        self.srv
+            .with_store(|s| view(&self.srv, s, &p.id, &self.space))
+            .unwrap()
+    }
+
+    fn draft(&self, p: &Person) -> Value {
+        self.srv
+            .with_store(|s| draft_view(&self.srv, s, &p.id, &self.space))
+            .unwrap()
+    }
+
+    /// The live replies on the day's post: author, words, card.
+    fn replies(&self) -> Vec<(String, String, String)> {
+        self.srv
+            .with_store(|s| {
+                let v = s
+                    .conn()
+                    .prepare(
+                        "SELECT c.author, c.body, coalesce(c.card, '') FROM comments c
+                         JOIN srv_daily_days d ON d.post = c.post WHERE c.deleted = 0 ORDER BY c.seq",
+                    )?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(v)
+            })
+            .unwrap()
+    }
+
+    fn reply(&self, p: &Person, body: &str, card: bool) {
+        let post = self.view(p)["today"]["post"].as_str().unwrap().to_string();
+        self.by(
+            p,
+            &self.space,
+            Op::CommentCreate {
+                comment: new_id("c"),
+                post,
+                parent: None,
+                body: body.into(),
+                comment_kind: CommentKind::Comment,
+                anchor: None,
+                card: card.then(|| Card {
+                    kind: CARD.into(),
+                    title: "Daily report".into(),
+                    fields: vec![],
+                    actions: vec![],
+                }),
+            },
+        );
+    }
+
+    fn reminders(&self) -> Vec<String> {
+        self.srv
+            .with_store(|s| {
+                let v = s
+                    .conn()
+                    .prepare("SELECT account FROM srv_nudges WHERE why LIKE 'Your daily report%' ORDER BY at")?
+                    .query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(v)
+            })
+            .unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_day_is_asked_once_drafted_and_reminded_privately() {
+    let t = Team::new();
+    let post = t.post(&t.aiko, &t.space, "Login");
+    t.task(&t.aiko, &post, "Fix login", &t.ken, TaskStatus::Done);
+    t.at(t.ask - 60_000).await;
+    assert!(t.view(&t.ken)["today"].is_null());
+    t.at(t.ask).await;
+    t.at(t.ask + 30_000).await;
+    let v = t.view(&t.aiko);
+    assert_eq!(v["today"]["people"].as_array().unwrap().len(), 2, "{v}");
+    let days: i64 = t
+        .srv
+        .with_store(|s| {
+            Ok(s.conn()
+                .query_row("SELECT count(*) FROM srv_daily_days", [], |r| r.get(0))?)
+        })
+        .unwrap();
+    assert_eq!(days, 1);
+
+    // Ken's task counts for Ken, whoever ticked it, and isn't Aiko's work.
+    let d = t.draft(&t.ken);
+    assert!(
+        d["draft"]
+            .as_str()
+            .unwrap()
+            .contains("Finished the task [Fix login]"),
+        "{d}"
+    );
+    assert_eq!(d["by_ai"], false);
+    // Ken's own AI may word it, unless the space's label is against that.
+    assert!(
+        d["own_ai"]["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("Fix login"),
+        "{d}"
+    );
+    for label in ["local_only", "not_allowed"] {
+        t.srv
+            .with_store(|s| s.meta_set(&format!("space_ai:{}", t.space), label))
+            .unwrap();
+        assert!(t.draft(&t.ken)["own_ai"].is_null(), "{label}");
+    }
+    // A member sees who sent, not who hasn't; the admin sees both.
+    assert_eq!(
+        t.view(&t.ken)["today"]["people"].as_array().unwrap().len(),
+        1
+    );
+
+    // Nothing goes out for someone who reads theirs first; both are told
+    // once, in private.
+    t.at(t.due).await;
+    t.at(t.due + 60_000).await;
+    assert!(t.replies().is_empty());
+    let told = t.reminders();
+    assert_eq!(told.len(), 2, "{told:?}");
+
+    t.reply(&t.ken, "Fixed the login.", false);
+    let v = t.view(&t.aiko);
+    let ken = v["today"]["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["person"]["handle"] == "ken")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (&ken["state"], &ken["how"]),
+        (&json!("sent"), &json!("person")),
+        "{v}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_goes_out_by_itself_only_when_its_person_chose_that() {
+    let t = Team::new();
+    let post = t.post(&t.ken, &t.space, "Rollout plan");
+    t.task(&t.ken, &post, "Write plan", &t.ken, TaskStatus::Doing);
+    t.me(&t.ken, json!({"automatic": true})).unwrap();
+    t.at(t.ask).await;
+    // A word to a colleague isn't Ken's report.
+    t.reply(&t.ken, "Nice work, all", false);
+    assert_eq!(t.view(&t.ken)["today"]["mine"]["state"], "waiting");
+    t.at(t.due).await;
+    let r = t.replies();
+    let sent: Vec<_> = r.iter().filter(|x| x.0 == t.srv.bot.account).collect();
+    assert_eq!(sent.len(), 1, "{r:?}");
+    assert!(
+        sent[0].1.starts_with("@ken") && sent[0].1.contains("Rollout plan"),
+        "{r:?}"
+    );
+    assert!(
+        sent[0].2.contains("sent by itself as this person chose"),
+        "{r:?}"
+    );
+    assert_eq!(t.view(&t.ken)["today"]["mine"]["how"], "automatic");
+
+    // Only Ken can take it back, and it isn't sent again.
+    assert!(t
+        .srv
+        .with_store(|s| withdraw(&t.srv, s, &t.aiko.id, &t.space, None))
+        .is_err());
+    t.srv
+        .with_store(|s| withdraw(&t.srv, s, &t.ken.id, &t.space, None))
+        .unwrap();
+    t.at(t.due + 60_000).await;
+    assert!(t.replies().iter().all(|x| x.0 != t.srv.bot.account));
+    t.reply(&t.ken, "My own words", true);
+    assert_eq!(t.view(&t.ken)["today"]["mine"]["how"], "person");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_of_their_own_replaces_the_one_sent_for_them() {
+    let t = Team::new();
+    t.post(&t.ken, &t.space, "Rollout plan");
+    t.me(&t.ken, json!({"automatic": true})).unwrap();
+    t.at(t.ask).await;
+    t.at(t.due).await;
+    assert_eq!(t.replies().len(), 1);
+    t.reply(&t.ken, "My own words", true);
+    t.at(t.due + 60_000).await;
+    let r = t.replies();
+    assert!(r.len() == 1 && r[0].0 == t.ken.id, "{r:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_can_forbid_it_and_an_empty_day_isnt_sent() {
+    let t = Team::new();
+    // Nothing recorded for Ken: he is told, and nothing is made up.
+    t.me(&t.ken, json!({"automatic": true})).unwrap();
+    t.at(t.ask).await;
+    t.at(t.due).await;
+    assert!(t.replies().is_empty());
+    assert!(t.reminders().contains(&t.ken.id));
+
+    let t = Team::new();
+    t.post(&t.ken, &t.space, "Rollout plan");
+    t.me(&t.ken, json!({"automatic": true})).unwrap();
+    t.at(t.ask).await;
+    t.set(json!({"automatic": false}));
+    t.at(t.due).await;
+    assert!(t.replies().is_empty());
+    assert!(t.me(&t.ken, json!({"automatic": true})).is_err());
+    assert_eq!(t.view(&t.ken)["me"]["automatic"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_spaces_go_in_only_when_their_person_adds_them() {
+    let t = Team::new();
+    let (other, dm) = (new_id("s"), new_id("s"));
+    t.make_space(&other, SpaceKind::Closed);
+    t.make_space(&dm, SpaceKind::Dm);
+    t.post(&t.ken, &other, "Secret merger");
+    t.post(&t.ken, &dm, "Between us");
+    t.at(t.ask).await;
+    assert!(!t.draft(&t.ken).to_string().contains("Secret merger"));
+    assert!(t.me(&t.ken, json!({"include": [dm]})).is_err());
+    t.me(&t.ken, json!({"include": [other]})).unwrap();
+    draft(&t.srv, &t.space, &day_of(&t), &t.ken.id, t.ask)
+        .await
+        .unwrap();
+    let d = t.draft(&t.ken).to_string();
+    assert!(
+        d.contains("Secret merger") && !d.contains("Between us"),
+        "{d}"
+    );
+    // Out of it again once Ken has left that space.
+    t.by(
+        &t.aiko,
+        &other,
+        Op::MemberRemove {
+            account: t.ken.id.clone(),
+        },
+    );
+    draft(&t.srv, &t.space, &day_of(&t), &t.ken.id, t.ask)
+        .await
+        .unwrap();
+    assert!(!t.draft(&t.ken).to_string().contains("Secret merger"));
+}
+
+fn day_of(t: &Team) -> String {
+    t.view(&t.ken)["today"]["day"].as_str().unwrap().into()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_work_counts_for_who_it_was_done_for() {
+    let t = Team::new();
+    let post = t.post(&t.aiko, &t.space, "Nightly build");
+    let run = |by: &Person, id: &str, state: &str, summary: &str| {
+        t.by(
+            by,
+            &t.space,
+            serde_json::from_value(json!({
+                "kind": "run_set", "run": id, "post": post, "agent": t.scout.id, "state": state, "summary": summary,
+            }))
+            .unwrap(),
+        );
+    };
+    run(&t.ken, "r_1", "queued", "");
+    run(&t.scout, "r_1", "running", "");
+    run(&t.scout, "r_1", "done", "Build is green again");
+    t.at(t.ask).await;
+    let d = t.draft(&t.ken);
+    let f = d["facts"].as_array().unwrap();
+    assert!(
+        f.iter().any(|f| f["kind"] == "agent"
+            && f["agent"] == "scout"
+            && f["said"] == "Build is green again"),
+        "{d}"
+    );
+    assert!(!t.draft(&t.aiko).to_string().contains("green again"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn away_tools_down_and_a_late_start_ask_nothing() {
+    let t = Team::new();
+    let day = t
+        .srv
+        .with_store(|s| settings(s, &t.space)?.0.day(now_ms()))
+        .unwrap()
+        .date;
+    t.me(&t.ken, json!({"away_until": day})).unwrap();
+    t.sql(r#"INSERT INTO meta(k, v) VALUES ('tools_down', '{"on": true, "rev": 1}')"#);
+    let down = t.srv.with_store(|s| Ok(s.tools_up().is_err())).unwrap();
+    assert!(down, "the test stops nothing");
+    t.at(t.ask).await;
+    assert!(t.view(&t.aiko)["today"].is_null());
+    t.sql("DELETE FROM meta WHERE k = 'tools_down'");
+    // Turned on after today's time: tomorrow is the first day.
+    t.sql(&format!(
+        "UPDATE srv_daily_settings SET saved_at = {}",
+        t.ask + 1
+    ));
+    t.at(t.ask + 60_000).await;
+    assert!(t.view(&t.aiko)["today"].is_null());
+    t.sql("UPDATE srv_daily_settings SET saved_at = 1");
+    t.at(t.ask + 60_000).await;
+    let v = t.view(&t.aiko);
+    assert_eq!(v["today"]["people"].as_array().unwrap().len(), 1, "{v}");
+}
+
+#[test]
+fn settings_that_cant_work_are_refused() {
+    let t = Team::new();
+    for b in [
+        json!({"ask_at": "18:00", "due_at": "17:00"}),
+        json!({"ask_at": "5pm"}),
+        json!({"questions": ["1", "2", "3", "4", "5", "6"]}),
+        json!({"who": ["scout"]}),
+        json!({"who": ["nobody"]}),
+        json!({"language": "ja\n"}),
+    ] {
+        assert!(t.try_set(b.clone()).is_err(), "{b}");
+    }
+    // Who may set it up, and a member may not.
+    let r = t.srv.with_store(|s| {
+        set(
+            &t.srv,
+            s,
+            &t.ken.id,
+            serde_json::from_value(json!({"space": t.space, "on": false}))?,
+        )
+    });
+    assert!(r.is_err());
+    // Over a change of the clocks the time stays the local one.
+    let st = Settings {
+        on: true,
+        time_zone: "America/New_York".into(),
+        ..Settings::default()
+    };
+    let at = |iso: &str| {
+        let now = iso.parse::<jiff::Timestamp>().unwrap().as_millisecond();
+        jiff::Timestamp::from_millisecond(st.day(now).unwrap().ask)
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(at("2026-03-06T12:00:00Z"), "2026-03-06T22:00:00Z");
+    assert_eq!(at("2026-03-09T12:00:00Z"), "2026-03-09T21:00:00Z");
+}

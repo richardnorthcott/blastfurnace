@@ -342,6 +342,14 @@ pub const ACTIONS: &[Action] = &[
     ("workflow_runs", "{id}: the last 50 runs and what each step did", &[Cap::ReadMessages]),
     ("workflow_run", "{id, post?, input?}: run it now (space admins)", &[Cap::StartAgents]),
     ("workflow_simulate", "{id?, space?, workflow?, event?, post?}: try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins)", &[Cap::ReadMessages]),
+    ("daily_reports", "{space?}: a space's daily reports (feature daily_reports) -> {settings: {on, days, ask_at, due_at, time_zone, who, questions, automatic, language}, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting|sent|none, how?: person|automatic, comment}]}}; only space admins see who hasn't sent. Without space: your own open ones -> [{space, space_name, day, post, due_at, ready, automatic}]", &[Cap::ReadMessages]),
+    ("daily_reports_set", "{space, on?, days?: [mon…sun], ask_at?, due_at?, time_zone?, who?: [handle] (empty: everyone but guests and agents), questions? (up to 5; empty: the standard three), automatic?: whether people may have theirs sent by itself, language?}: space admins ask people each chosen day what they did; each left out keeps -> as daily_reports", &[Cap::ManageSpace]),
+    ("daily_reports_me", "{space, automatic?, include?: [space], away_until?: YYYY-MM-DD or \"\"}: your own choices: have your report sent by itself when it's due (off unless you turn it on), other spaces of yours it may draw on, and the last day you're away -> as daily_reports", &[Cap::OwnSettings, Cap::PersonsDecision]),
+    ("daily_reports_ask", "{space}: space admins ask for today's reports now, not at the set time -> as daily_reports", &[Cap::ManageSpace]),
+    ("daily_report_draft", "{space, redraft?, leave_out?: [fact id]}: your own draft for the latest day, which nobody else sees -> {day, post, due_at, state, questions, ready, draft?, by_ai, model?, problem?, facts: [{id, kind: done|agent|talked|time|next|stuck, what, title, post, space, said?, agent?}], left_out, own_ai?: {system, prompt} for the person's own AI}. redraft makes it again from the record as it is now; leave_out does too, without those facts", &[Cap::ReadMessages]),
+    ("daily_report_send", "{space, body, with_ai?}: send your report, as a reply on the day's post signed by this device; its card says so when AI wrote it (with_ai; left out, that is so when a line of the AI's draft is still in it) -> {comment, post, with_ai}. It takes the place of one that went out by itself", &[Cap::PublishMessages, Cap::PersonsDecision]),
+    ("daily_report_none", "{space, none?}: say you have no report for the latest day; none: false takes that back -> as daily_report_draft", &[Cap::PersonsDecision]),
+    ("daily_report_withdraw", "{space, comment?}: take back a report that went out by itself; it isn't sent again -> {space, day, withdrawn}", &[Cap::PublishMessages, Cap::PersonsDecision]),
     ("standing", "{space}: the space's standing work (feature workflows.standing): {level: work|suggest, stopped, stopped_by?, stopped_at?, tracks: [{track: triage|projects|pull_requests, on, agent?, schedule?, workflows}], waiting, can_edit}", &[Cap::ReadMessages]),
     ("standing_set", "{space, level?: work|suggest, stopped?}: space admins set how much standing work does before it asks (work: steps that reach outside the space, and merging, wait for a yes; suggest: every step does), or stop every workflow in the space, with the runs they asked for, under way or not -> the same, with runs_stopped and runs_under_way (those that follow another program)", &[Cap::PersonsDecision]),
     ("standing_track", "{space, track: triage|projects|pull_requests, on, agent?, at?, days?, month_day?, time_zone?}: space admins turn a track on, with the agent that does it, or off; the times are the projects track's", &[Cap::PersonsDecision]),
@@ -1038,6 +1046,15 @@ fn forge_pages(kind: &str, base: &str, repo: Option<&str>) -> Value {
 /// Percent-encodes a query value.
 pub(crate) fn pct_pub(s: &str) -> String {
     pct(s)
+}
+
+/// Whether a line of an AI's draft is still in what the person sends: a
+/// long enough one, without the bullet in front.
+fn keeps_a_line(draft: &str, body: &str) -> bool {
+    draft
+        .lines()
+        .map(|l| l.trim().trim_start_matches(['-', '*', ' ']).trim())
+        .any(|l| l.chars().count() >= 12 && !l.starts_with('#') && body.contains(l))
 }
 
 fn pct(s: &str) -> String {
@@ -3031,6 +3048,75 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let sess = c.require_session()?;
             let input = r.get("input").cloned().unwrap_or_else(|| json!({"post": os(r, "post")}));
             c.post(&sess, &format!("/v1/workflows/{}", s(r, "id")?), &input)
+        }
+        "daily_reports" => {
+            let sess = c.require_session()?;
+            let q = os(r, "space").map(|sp| format!("?space={}", pct(&sp))).unwrap_or_default();
+            c.get(&sess, &format!("/v1/daily-reports{q}"), std::time::Duration::from_secs(20))
+        }
+        "daily_reports_set" | "daily_reports_me" => {
+            let sess = c.require_session()?;
+            let (path, keys): (_, &[&str]) = match action {
+                "daily_reports_set" => ("/v1/daily-reports", &["space", "on", "days", "ask_at", "due_at", "time_zone", "who", "questions", "automatic", "language"]),
+                _ => ("/v1/daily-reports/me", &["space", "automatic", "include", "away_until"]),
+            };
+            let mut b = json!({"space": s(r, "space")?});
+            for k in keys {
+                if let Some(v) = r.get(*k).filter(|v| !v.is_null()) {
+                    b[*k] = v.clone();
+                }
+            }
+            c.put(&sess, path, &b)
+        }
+        "daily_reports_ask" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/daily-reports/ask", &json!({"space": s(r, "space")?}))
+        }
+        "daily_report_draft" => {
+            let sess = c.require_session()?;
+            let space = s(r, "space")?;
+            let leave_out = r.get("leave_out").filter(|v| v.is_array());
+            if r["redraft"] == true || leave_out.is_some() {
+                return c.post(&sess, "/v1/daily-reports/draft", &json!({"space": space, "leave_out": leave_out}));
+            }
+            c.get(&sess, &format!("/v1/daily-reports/draft?space={}", pct(space)), std::time::Duration::from_secs(20))
+        }
+        "daily_report_send" => {
+            let sess = c.require_session()?;
+            let (space, body) = (s(r, "space")?, s(r, "body")?.trim());
+            ensure!(!body.is_empty(), "write something first, or say you have none today (daily_report_none)");
+            let d = c.get(&sess, &format!("/v1/daily-reports/draft?space={}", pct(space)), std::time::Duration::from_secs(20))?;
+            ensure!(d["state"] != "sent" || d["how"] != "person", "you sent today's report already; edit your reply instead");
+            let with_ai = r["with_ai"].as_bool().unwrap_or_else(|| d["by_ai"] == true && keeps_a_line(d["draft"].as_str().unwrap_or(""), body));
+            let mut card = d["card"].clone();
+            if !with_ai {
+                card["fields"] = json!([]);
+            }
+            let post = s(&d, "post")?;
+            // The day's post may be newer than this device's copy.
+            c.sync(0)?;
+            let comment = new_id("c");
+            c.submit_now(
+                &c.space_of_post(post)?,
+                Op::CommentCreate {
+                    comment: comment.clone(),
+                    post: post.to_string(),
+                    parent: None,
+                    body: body.to_string(),
+                    comment_kind: Default::default(),
+                    anchor: None,
+                    card: Some(serde_json::from_value(card).context("the server's card isn't one this app can read")?),
+                },
+            )?;
+            Ok(json!({"comment": comment, "post": post, "with_ai": with_ai}))
+        }
+        "daily_report_none" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/daily-reports/none", &json!({"space": s(r, "space")?, "none": r["none"] != false}))
+        }
+        "daily_report_withdraw" => {
+            let sess = c.require_session()?;
+            c.post(&sess, "/v1/daily-reports/withdraw", &json!({"space": s(r, "space")?, "comment": os(r, "comment")}))
         }
         "standing" => {
             let sess = c.require_session()?;
