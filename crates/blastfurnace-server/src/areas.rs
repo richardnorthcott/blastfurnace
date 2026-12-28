@@ -1083,6 +1083,7 @@ const CLOSED: &[&str] = &[
     "/v1/mail/",
     "/v1/mcp",
     "/v1/mcp/",
+    "/v1/mcp-asks/",
     "/v1/meetings",
     "/v1/meetings/",
     "/v1/memory",

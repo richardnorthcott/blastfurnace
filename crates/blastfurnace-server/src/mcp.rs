@@ -540,6 +540,11 @@ pub(crate) fn allowed(
     run: Option<&str>,
 ) -> Result<(Option<String>, Option<String>)> {
     let space = space_of(s, id)?;
+    // Like every token that acts for someone whose account is limited.
+    ensure!(
+        !crate::areas::limited(s, &mcp_changes::of(s, id)?.1)?,
+        "forbidden: the account whose sign-in this MCP server uses is limited to certain areas; another space admin has to sign in to it"
+    );
     let granted = |a: &str| -> Result<bool> {
         Ok(s.conn()
             .query_row(

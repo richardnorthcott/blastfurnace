@@ -118,6 +118,9 @@ from the Apprentice, the run's end, a new sign-in or another rule ends what
 was asked or allowed. When nobody answers in ten minutes the question
 lapses, and the agent is told to leave the change for later.
 
+While that person's account is limited to areas (`access.areas`), nobody
+can use the server with their sign-in, reading included.
+
 The MCP server's own approvals come after this. When it answers that its
 owner has to open a page first and nothing has run yet
 (`URLElicitationRequiredError`, `input_required`, or a tool error that
