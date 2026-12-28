@@ -245,7 +245,7 @@ impl Book {
 
     /// Takes in the teams a server hosts. The main server's own health is
     /// in its dashboard, and a team watched with a key of its own speaks
-    /// for itself.
+    /// for itself. Its `warn` isn't told: a new team has one for hints.
     pub fn absorb_teams(&mut self, id: &str, answer: Value) -> Vec<Notice> {
         let watched: Vec<String> = self.servers.iter().map(|s| origin(&s.url)).collect();
         let Some(s) = self.servers.iter_mut().find(|s| s.id == id) else {
@@ -276,14 +276,6 @@ impl Book {
                         "health",
                         2,
                         format!("{name}: critical"),
-                        "Its own dashboard says why.".into(),
-                    )
-                }),
-                (t["state"] == "running" && t["health"] == "warn").then(|| {
-                    (
-                        "health",
-                        1,
-                        format!("{name}: needs attention"),
                         "Its own dashboard says why.".into(),
                     )
                 }),
@@ -505,10 +497,7 @@ mod tests {
         assert!(hear(&mut b, json!([t("red", "failed", "ok", false)])).is_empty());
         // Well again, a paused team is no trouble, and worse is news.
         assert!(hear(&mut b, json!([t("red", "paused", "critical", true)])).is_empty());
-        assert_eq!(
-            hear(&mut b, json!([t("red", "running", "warn", true)])).len(),
-            1
-        );
+        assert!(hear(&mut b, json!([t("red", "running", "warn", true)])).is_empty());
         assert_eq!(
             hear(&mut b, json!([t("red", "running", "critical", true)])).len(),
             1

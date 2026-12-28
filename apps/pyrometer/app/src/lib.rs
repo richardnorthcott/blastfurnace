@@ -424,6 +424,13 @@ async fn team_do(sh: App<'_>, id: String, team: String, act: api::TeamAct) -> An
 }
 
 #[tauri::command]
+async fn list_team(sh: App<'_>, id: String, team: String, listed: bool) -> Answer {
+    let r = sh.api(&id)?.list_team(&team, listed).await.map_err(words)?;
+    sh.wake.notify_one();
+    Ok(r)
+}
+
+#[tauri::command]
 async fn access(sh: App<'_>, id: String) -> Answer {
     sh.api(&id)?.access().await.map_err(words)
 }
@@ -584,6 +591,7 @@ pub fn run() {
             check_update,
             new_team,
             team_do,
+            list_team,
             access,
             members,
             set_access,

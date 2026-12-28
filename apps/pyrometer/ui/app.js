@@ -257,7 +257,7 @@ function teamCard(s, t) {
   const b = t.backup || {};
   const out = el("p", { role: "status" });
   const act = (what, label, done, sure) => (can(what) ? el("button", { class: "quiet", "data-key": `${t.id}/${what}`, "aria-label": `${label}: ${t.name}`, onclick: async (e) => {
-    const go = async () => { const r = await call("team_do", { id: s.id, team: t.id, act: what }); await done?.(r); };
+    const go = async () => { const r = await (what === "listed" ? call("list_team", { id: s.id, team: t.id, listed: !t.listed }) : call("team_do", { id: s.id, team: t.id, act: what })); await done?.(r); };
     if (sure) { await ask({ title: `${label} ${t.name}?`, yes: label, body: [el("p", {}, sure)], send: go }); return; }
     e.target.disabled = true;
     try { await go(); } catch (x) { out.className = "error"; out.textContent = said(x); }
@@ -269,32 +269,34 @@ function teamCard(s, t) {
     el("p", { class: "muted small" }, t.main ? "The main server, which runs the others." : t.url),
     t.state === "failed" && t.reason ? el("p", { class: "error" }, t.reason) : null,
     t.needs_admin ? el("p", {}, "Nobody runs this team yet. Send its first admin a setup link.") : null,
-    el("dl", { class: "trio" }, trio("People", num(t.people)), trio("Database", bytes(t.database_bytes)), trio("Memory", bytes(t.memory_bytes))),
+    t.forward_to ? el("p", { class: "small muted" }, "The proxy in front must pass this address on to ", el("code", {}, t.forward_to), ".") : null,
+    t.people == null ? null : el("dl", { class: "trio" }, trio("People", num(t.people)), trio("Database", bytes(t.database_bytes)), trio("Memory", bytes(t.memory_bytes))),
     b.ok === false && !b.running ? el("p", { class: "error" }, `The last backup failed${b.at ? ` ${ago(b.at)}` : ""}${b.error ? `: ${b.error}` : "."}`)
       : el("p", { class: "small muted" }, b.running ? "Backing up now…" : b.at ? `Backed up ${ago(b.at)}${b.checked ? " and checked" : ""}` : "No backup made here yet"),
     el("div", { class: "row" },
-      t.needs_admin ? act("setup-link", "New setup link", (r) => { setTimeout(() => secret(`Setup link for ${t.name}`, r.setup_link, SETUP_HELP)); }) : null,
+      t.needs_admin ? act("setup-link", "New setup link", (r) => { setTimeout(() => secret(`Setup link for ${t.name}`, r.setup_link, setupHelp(r.days))); }) : null,
       b.running ? null : act("backup", "Back up"),
       t.state === "paused" ? act("resume", "Resume") : act("pause", "Pause", null, "Its people can't reach it until you resume it. Nothing is deleted."),
       t.state === "paused" ? null : act("restart", "Restart", null, "Its people are disconnected for a few seconds. Nothing is lost, and the other teams keep running."),
+      act("listed", t.listed ? "Hide at sign-in" : "Show at sign-in"),
       t.main ? null : own ? el("button", { class: "quiet", onclick: () => open(own.id) }, "Open its health")
         : sampling || !t.url ? null : el("button", { class: "quiet", "data-key": `${t.id}/watch`, onclick: () => addServer(t.url, el("p", { class: "muted small" }, "A team's health, log and settings need an admin key of its own, made by one of the team's admins. The main server's key doesn't open them.")) }, "Watch it by itself"),
       t.main || ["stopping", "removing"].includes(t.state) ? null : el("button", { class: "quiet", "data-key": `${t.id}/remove`, onclick: () => removeTeam(s, t) }, "Remove…")),
     out);
 }
-const SETUP_HELP = "Whoever opens it first becomes the team's admin. Send it privately; it works once.";
+const setupHelp = (days) => `Whoever opens it first becomes the team's admin. Send it privately; it works once${days ? `, for ${plural(days, "day")}` : ""}.`;
 
 async function newTeam(s) {
-  const where = s.teams.address || {};
+  const where = s.teams.address || {}, each = s.teams.memory?.each_bytes;
   let r;
   const ok = await ask({ title: `New team on ${s.name}`, yes: "Create",
     body: [field("Name", { name: "name", maxlength: 80 }),
       field(where.needed ? "Address" : "Address (optional)", { name: "address", required: Boolean(where.needed) }), where.help ? el("p", { class: "muted small" }, where.help) : null,
-      el("p", { class: "muted small" }, "The team gets a database, people and admins of its own. Nobody on another team can see into it.")].filter(Boolean),
+      el("p", { class: "muted small" }, "The team gets a database, people and admins of its own. Nobody on another team can see into it.", each ? ` It uses about ${bytes(each)} of memory.` : "")].filter(Boolean),
     send: async (f) => { r = await call("new_team", { id: s.id, name: f.get("name").trim(), address: f.get("address").trim() || null }); } });
   if (!ok) return;
   await load();
-  await secret(`${r.team.name} is ready`, r.setup_link, SETUP_HELP);
+  await secret(`${r.team.name} is ready`, r.setup_link, setupHelp(r.days));
 }
 
 // Something shown once: it is a secret, so nothing here keeps it.
@@ -320,7 +322,7 @@ function people(s) {
   const out = el("p", { role: "status" });
   const find = el("input", { type: "search", "aria-label": "Find a person", placeholder: "Name or handle" });
   let choices, rows = [], next = null, asked = 0;
-  const names = (ids) => (ids.length ? ids.map((a) => choices.areas.find((x) => x.id === a)?.name || a).join(", ") : "Direct messages only");
+  const names = (ids) => ids.map((a) => choices.areas.find((x) => x.id === a)?.name || a).join(", ");
   const tell = (words) => { out.className = ""; out.textContent = words; };
 
   async function fill(more) {
@@ -347,7 +349,7 @@ function people(s) {
     const give = () => byHand(s, `Give ${m.name} more access?`, `people/${m.id}`, "Giving access back needs your own sign-in and password, so that a stolen key can't do it. The server's dashboard page opens in your browser at this person.");
     const send = (leave) => async () => { if (!more()) r = await call("set_access", { id: s.id, member: m.id, areas, leave }); };
     const more = () => m.areas && (areas === null || areas.some((a) => !m.areas.includes(a)));
-    let ok = await ask({ title: `What ${m.name} may use`, yes: "Save", body: pick.body, send: () => { areas = pick.read(); return areas === null && !m.areas ? undefined : send(false)(); } });
+    let ok = await ask({ title: `What ${m.name} may use`, yes: "Save", body: pick.body, send: async () => { areas = pick.read(); return areas === null && !m.areas ? undefined : send(false)(); } });
     if (!ok || (areas === null && !m.areas)) return;
     if (more()) { await give(); return; }
     if (r.confirm) {
@@ -370,7 +372,7 @@ function people(s) {
     const pick = picker(choices, null);
     let r, areas;
     const ok = await ask({ title: `Invite someone to ${s.name}`, yes: "Make an invite", body: pick.body, send: async () => { areas = pick.read(); r = await call("invite", { id: s.id, areas }); } });
-    if (ok) await secret("Invite code", r.code, `For one person, who may use ${!areas ? "everything a member can" : areas.length ? names(areas) : "direct messages only"}. It ends in ${plural(r.expires_in_days, "day")}.`);
+    if (ok) await secret("Invite code", r.code, `For one person, who may use ${areas ? names(areas) : "everything a member can"}. It ends in ${plural(r.expires_in_days, "day")}.`);
   }
 
   let typing;
@@ -395,13 +397,18 @@ function picker({ areas, presets }, now) {
     const p = presets.find((x) => x.id === kind.value);
     if (p) for (const [c] of boxes) c.checked = p.areas.includes(c.value);
     own.hidden = kind.value === "all";
-    about.textContent = p?.about || (kind.value === "own" ? "Direct messages always work. With nothing ticked, only those do." : "");
+    about.textContent = p?.about || (kind.value === "own" ? "Direct messages always work." : "");
   };
   kind.value = now ? presets.find((p) => same(p.areas, now))?.id || "own" : "all";
   kind.onchange = show;
   own.onchange = () => { kind.value = "own"; show(); };
   show();
-  return { body: [el("label", {}, "May use", kind), about, own], read: () => (kind.value === "all" ? null : boxes.filter(([c]) => c.checked).map(([c]) => c.value)) };
+  return { body: [el("label", {}, "May use", kind), about, own], read: () => {
+    if (kind.value === "all") return null;
+    const ids = boxes.filter(([c]) => c.checked).map(([c]) => c.value);
+    if (!ids.length) throw new Error("Tick at least one area.");
+    return ids;
+  } };
 }
 
 // --- tests ------------------------------------------------------------------------------------

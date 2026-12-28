@@ -6,7 +6,7 @@
 //!
 //!   BLASTFURNACE_SERVER_BIN=../../target/debug/blastfurnace-server cargo test -p pyrometer-core
 
-use pyrometer_core::api::{parse_address, Api, Fault, TeamAct, UPKEEP};
+use pyrometer_core::api::{parse_address, Api, Fault, TeamAct, AREAS, HOSTING, UPKEEP};
 use pyrometer_core::checks::{self, Check, MessageTest, Outcome};
 use serde_json::json;
 use std::path::PathBuf;
@@ -55,6 +55,7 @@ async fn start(bin: &PathBuf) -> Server {
         String::from_utf8(o.stdout).unwrap()
     };
     run(&["admin", "create", "--handle", "boss"]);
+    run(&["user", "add", "--handle", "ben"]);
     let key = run(&["admin-key", "--name", "Pyrometer"])
         .split_whitespace()
         .find(|w| w.starts_with("bfadm_"))
@@ -66,6 +67,9 @@ async fn start(bin: &PathBuf) -> Server {
         .arg(dir.path())
         .args(["serve", "--listen", &listen, "--name", "Throwaway"])
         .args(["--no-bonjour", "--tailscale", "off"])
+        // Backups go under it.
+        .env("HOME", dir.path())
+        .env_remove("BLASTFURNACE_BACKUP_DIR")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -233,6 +237,118 @@ async fn defaults_and_versions() {
         )
         .await;
     assert!(matches!(r, Err(Fault::Forbidden(_))), "{r:?}");
+}
+
+/// The team `id` in the list once `f` holds for it.
+async fn team_when(a: &Api, id: &str, f: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    let mut last = json!(null);
+    for _ in 0..240 {
+        let l = a.teams().await.unwrap();
+        let all = l["teams"].as_array().unwrap();
+        last = all.iter().find(|t| t["id"] == id).unwrap().clone();
+        if f(&last) {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("never: {last}");
+}
+
+#[tokio::test]
+async fn a_hosted_team_from_new_to_paused() {
+    let Some(bin) = bin() else { return };
+    let s = start(&bin).await;
+    let a = api(&s, Some(&s.key));
+    if a.well_known().await.unwrap()["features"][HOSTING].is_null() {
+        eprintln!("skipped: this server hosts no teams");
+        return;
+    }
+    assert_eq!(a.teams().await.unwrap()["teams"][0]["main"], true);
+
+    let made = a.new_team("Red", None).await.unwrap();
+    assert!(made["setup_link"].as_str().unwrap().contains("/join/"));
+    let id = made["team"]["id"].as_str().unwrap();
+    let again = a.new_team("Red", None).await;
+    assert!(matches!(again, Err(Fault::Answered(409, _))), "{again:?}");
+
+    let t = team_when(&a, id, |t| {
+        t["state"] == "running" && t["people"].is_number()
+    })
+    .await;
+    assert_eq!(t["needs_admin"], true);
+    // The main server's key opens nothing in the team.
+    let theirs = Api::new(
+        parse_address(t["url"].as_str().unwrap()).unwrap(),
+        Some(s.key.clone()),
+    )
+    .unwrap();
+    assert!(theirs.well_known().await.unwrap()["features"][HOSTING].is_null());
+    let r = theirs.dashboard(false).await;
+    assert!(matches!(r, Err(Fault::Refused(_))), "{r:?}");
+
+    let link = a.team_do(id, TeamAct::SetupLink).await.unwrap();
+    assert_ne!(link["setup_link"], made["setup_link"]);
+    let listed = t["listed"] == true;
+    a.list_team(id, !listed).await.unwrap();
+    team_when(&a, id, |t| t["listed"] == !listed).await;
+    a.team_do(id, TeamAct::Backup).await.unwrap();
+    team_when(&a, id, |t| {
+        t["backup"]["ok"] == true && t["backup"]["checked"] == true
+    })
+    .await;
+    a.team_do(id, TeamAct::Restart).await.unwrap();
+    team_when(&a, id, |t| {
+        t["state"] == "running" && t["people"].is_number()
+    })
+    .await;
+    a.team_do(id, TeamAct::Pause).await.unwrap();
+    team_when(&a, id, |t| t["state"] == "paused").await;
+}
+
+#[tokio::test]
+async fn a_member_limited_with_a_key() {
+    let Some(bin) = bin() else { return };
+    let s = start(&bin).await;
+    let a = api(&s, Some(&s.key));
+    if a.well_known().await.unwrap()["features"][AREAS].is_null() {
+        eprintln!("skipped: this server limits nobody");
+        return;
+    }
+    let choices = a.access().await.unwrap();
+    assert!(choices["presets"][0]["areas"].is_array(), "{choices}");
+
+    let l = a.members("be", None).await.unwrap();
+    assert_eq!((&l["total"], &l["next"]), (&json!(1), &json!(null)));
+    let ben = &l["members"][0];
+    assert_eq!(
+        (&ben["handle"], &ben["areas"]),
+        (&json!("ben"), &json!(null))
+    );
+    let ben = ben["id"].as_str().unwrap();
+
+    let only = |l: &[&str]| l.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+    let r = a.set_access(ben, &only(&["support"]), false).await.unwrap();
+    assert_eq!(r["areas"], json!(["support"]));
+    let r = a
+        .set_access(ben, &only(&["support", "calendar"]), false)
+        .await;
+    assert!(matches!(r, Err(Fault::Forbidden(_))), "{r:?}");
+    let l = a.members("", None).await.unwrap();
+    let l = l["members"].as_array().unwrap();
+    let who = |h: &str| l.iter().find(|m| m["handle"] == h).unwrap();
+    assert_eq!(who("ben")["areas"], json!(["support"]));
+
+    let boss = who("boss")["id"].as_str().unwrap();
+    let r = a.set_access(boss, &only(&["support"]), false).await;
+    assert!(matches!(r, Err(Fault::Answered(400, _))), "{r:?}");
+
+    let i = a.invite(Some(&only(&["calendar"]))).await.unwrap();
+    assert_eq!(i["areas"], json!(["calendar"]));
+    assert!(
+        i["code"].is_string() && i["expires_in_days"].is_number(),
+        "{i}"
+    );
+    assert!(a.invite(None).await.unwrap()["code"].is_string());
 }
 
 /// A stand-in that gives one answer, for what released servers don't do yet.

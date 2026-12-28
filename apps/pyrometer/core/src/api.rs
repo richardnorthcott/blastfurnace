@@ -43,6 +43,10 @@ impl std::fmt::Display for Fault {
             Fault::Forbidden(m) => {
                 write!(f, "The server doesn't allow that with an admin key: {m}")
             }
+            // What was asked for can't be, in the server's own words.
+            Fault::Answered(400 | 409, m) => {
+                write!(f, "{}", m.strip_prefix("invalid: ").unwrap_or(m))
+            }
             Fault::Answered(c, m) => write!(f, "The server answered with an error ({c}): {m}"),
             Fault::Confirm(c) => write!(
                 f,
@@ -326,6 +330,16 @@ impl Api {
         };
         self.post(&format!("/v1/admin/teams/{}/{act}", id_part(team)?), None)
             .await
+    }
+
+    /// Whether the server names this team to people choosing where to sign in.
+    pub async fn list_team(&self, team: &str, listed: bool) -> Result<Value, Fault> {
+        self.call(
+            reqwest::Method::PUT,
+            &format!("/v1/admin/teams/{}", id_part(team)?),
+            Some(json!({ "listed": listed })),
+        )
+        .await
     }
 
     /// The areas a member can be limited to, and ready-made choices

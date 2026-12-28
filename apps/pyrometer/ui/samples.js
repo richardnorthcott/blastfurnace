@@ -88,16 +88,16 @@ const UPKEEP = {
 };
 
 const team = (id, name, o) => ({ id, name, url: id === "main" ? "https://foundry.example" : `https://${id}.foundry.example`, main: id === "main", state: "running", reason: null, health: "ok", people: 0, database_bytes: 0, data_bytes: 0, memory_bytes: 0, listed: true, needs_admin: false, forward_to: null, next_backup: null,
-  can: id === "main" ? ["backup", "restart"] : ["backup", "pause", "resume", "restart", "setup-link", "listed"], ...o, backup: { at: Date.now() - 7 * HOUR, ok: true, checked: true, error: null, running: false, ...o.backup } });
-const TEAMS = () => ({ address: { needed: false, help: "Leave it empty for an address under this server's own." }, backups: { folder: "/var/backups/blastfurnace", key_on_same_disk: false }, teams: [
+  can: id === "main" ? ["backup"] : ["backup", "pause", "resume", "restart", "listed"], ...o, backup: { at: Date.now() - 7 * HOUR, ok: true, checked: true, error: null, running: false, ...o.backup } });
+const TEAMS = () => ({ address: { needed: false, help: "Leave it empty for an address under this server's own." }, backups: { folder: "/var/backups/blastfurnace", key_on_same_disk: false }, memory: { each_bytes: .06 * GB }, teams: [
   team("main", "Foundry", { people: 46, database_bytes: 18.3 * GB, memory_bytes: .33 * GB }),
   team("bellows", "Bellows Design", { people: 12, database_bytes: 2.1 * GB, memory_bytes: .12 * GB }),
   team("anvil", "Anvil Repairs", { people: 7, database_bytes: .4 * GB, memory_bytes: .08 * GB, health: "warn", backup: { ok: false, error: "the backup disk is full" } }),
-  team("archive", "Old Harbour project", { state: "paused", health: null, people: 5, database_bytes: .9 * GB, backup: { at: Date.now() - 21 * DAY } }),
+  team("archive", "Old Harbour project", { state: "paused", health: null, people: null, database_bytes: null, memory_bytes: null, backup: { at: Date.now() - 21 * DAY } }),
 ] });
 
 const ACCESS = {
-  areas: [{ id: "calendar", name: "Calendar", about: "Calendars and booking rooms." }, { id: "support", name: "Support", about: "The support desk and its user forum." }, { id: "community", name: "Community", about: "Public community workspaces." }],
+  areas: [{ id: "calendar", name: "Calendars", about: "Calendars and booking rooms." }, { id: "support", name: "Support", about: "The support desk and its user forum." }, { id: "community", name: "Communities", about: "Public community workspaces." }],
   presets: [{ id: "support_staff", name: "Support staff", about: "The calendar, the support desk and the communities, and nothing of the development work.", areas: ["calendar", "support", "community"] }],
 };
 const PEOPLE = [["aiko", "Aiko Mori", { admin: true }], ["ben", "Ben Okafor", {}], ["chitose", "Chitose Arai", { areas: ["calendar", "support", "community"] }], ["dana", "Dana Whitlock", { areas: ["support"] }], ["emil", "Emil Sand", {}], ["furnace-helper", "Build helper", { agent: true }], ["grace", "Grace Lindqvist", { disabled: true }]]
@@ -166,13 +166,14 @@ export function sampleApp(tell) {
       const t = team(`team${one("a").teams.teams.length}`, name, { needs_admin: true, backup: { at: null, ok: null } });
       if (address) t.url = address.includes("://") ? address : `https://${address}`;
       one("a").teams.teams.push(t);
-      return { team: structuredClone(t), setup_link: `${t.url}/setup#sample-link`, app_link: null };
+      return { team: structuredClone(t), setup_link: `${t.url}/join/sample-link`, app_link: null, days: 7 };
     },
+    list_team: ({ team: id, listed }) => { one("a").teams.teams.find((x) => x.id === id).listed = listed; tell("changed"); return { ok: true }; },
     team_do: async ({ team: id, act }) => {
       const t = one("a").teams.teams.find((x) => x.id === id);
-      if (act === "setup-link") return { setup_link: `${t.url}/setup#sample-link` };
-      if (act === "pause") t.state = "paused";
-      if (act === "resume" || act === "restart") { t.state = "running"; t.health ??= "ok"; }
+      if (act === "setup-link") return { setup_link: `${t.url}/join/sample-link`, days: 7 };
+      if (act === "pause") Object.assign(t, { state: "paused", health: null, people: null });
+      if (act === "resume" || act === "restart") Object.assign(t, { state: "running", health: "ok", people: t.people ?? 5, database_bytes: t.database_bytes ?? .9 * GB, memory_bytes: t.memory_bytes ?? .06 * GB });
       if (act === "backup") {
         t.backup.running = true;
         setTimeout(() => { t.backup = { at: Date.now(), ok: true, checked: true, error: null, running: false }; tell("changed"); }, 1500);
