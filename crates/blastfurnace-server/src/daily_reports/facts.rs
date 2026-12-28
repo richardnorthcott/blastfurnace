@@ -64,7 +64,7 @@ pub fn usable(s: &Store, space: &str, account: &str) -> Result<bool> {
         .transpose()?;
     Ok(kind.is_some_and(|k| k != "dm")
         && !s.space_e2ee(space)?.unwrap_or(false)
-        && s.role(space, account)?.is_some())
+        && super::reaches(s, space, account)?)
 }
 
 /// One person's day from `from` to `to` (ms, the server's clock).

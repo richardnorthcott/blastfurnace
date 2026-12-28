@@ -30,7 +30,7 @@ pub use basecamp::{
     SCHEMA as BASECAMP_SCHEMA, STATE as BASECAMP_STATE,
 };
 
-use crate::{auth, blocking, db, workflow, ApiResult, Server, Shared};
+use crate::{areas, auth, blocking, db, workflow, ApiResult, Server, Shared};
 use anyhow::{bail, ensure, Context, Result};
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
@@ -42,6 +42,7 @@ use facts::Fact;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::time::Duration;
 use words::words;
 
@@ -280,6 +281,17 @@ fn mine(s: &Store, space: &str, account: &str) -> Result<Mine> {
         .unwrap_or_default())
 }
 
+/// Whether someone is in a space and, when their account is limited to
+/// areas, those open it. The store takes a limited account out of the
+/// others, but for one shared with another server that can take a while.
+fn reaches(s: &Store, space: &str, account: &str) -> Result<bool> {
+    Ok(s.role(space, account)?.is_some()
+        && match areas::of(s, account)? {
+            Some(a) => areas::opens(s, &a.areas, space)?,
+            None => true,
+        })
+}
+
 /// The people a space asks who can still sign in, by handle.
 fn people(s: &Store, space: &str, st: &Settings) -> Result<Vec<String>> {
     let all: Vec<String> = s
@@ -292,10 +304,13 @@ fn people(s: &Store, space: &str, st: &Settings) -> Result<Vec<String>> {
         )?
         .query_map([space], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(all
-        .into_iter()
-        .filter(|a| st.who.is_empty() || st.who.contains(a))
-        .collect())
+    let mut out = vec![];
+    for a in all {
+        if (st.who.is_empty() || st.who.contains(&a)) && reaches(s, space, &a)? {
+            out.push(a);
+        }
+    }
+    Ok(out)
 }
 
 // MARK: The day
@@ -532,6 +547,34 @@ fn take_down(srv: &Server, s: &mut Store, space: &str, comment: Option<&str>) ->
 
 // MARK: Drafts
 
+/// Drops what a draft holds from spaces its person no longer reaches: they
+/// left one, or their account was limited to other areas. Whether there was
+/// any; then the draft is made again on the next pass.
+fn drop_closed(s: &Store, space: &str, day: &str, account: &str) -> Result<bool> {
+    let Some(r) = report(s, space, day, account)? else {
+        return Ok(false);
+    };
+    let mut open = HashMap::new();
+    let mut keep = vec![];
+    for f in &r.facts {
+        if !open.contains_key(&f.space) {
+            open.insert(f.space.clone(), facts::usable(s, &f.space, account)?);
+        }
+        if open[&f.space] {
+            keep.push(f);
+        }
+    }
+    if keep.len() == r.facts.len() {
+        return Ok(false);
+    }
+    s.conn().execute(
+        "UPDATE srv_daily_reports SET facts = ?4, draft = NULL, model = NULL, problem = NULL
+         WHERE space = ?1 AND day = ?2 AND account = ?3",
+        params![space, day, account, serde_json::to_string(&keep)?],
+    )?;
+    Ok(true)
+}
+
 /// Reads the record again, up to `now`.
 fn gather(s: &Store, space: &str, day: &str, account: &str, now: i64) -> Result<Report> {
     let r =
@@ -602,13 +645,15 @@ fn ai_may(s: &Store, space: &str, facts: &[Fact], local: bool) -> Result<()> {
 async fn draft(srv: &Shared, space: &str, day: &str, account: &str, now: i64) -> Result<()> {
     let (sp, dy, ac) = (space.to_string(), day.to_string(), account.to_string());
     let s2 = srv.clone();
-    let (st, facts, ai) = tokio::task::spawn_blocking(move || {
+    let (st, facts, read, ai) = tokio::task::spawn_blocking(move || {
         s2.with_store(|s| {
             let r = gather(s, &sp, &dy, &ac, now)?;
             let (st, _) = settings(s, &sp)?;
             let f = r.kept();
             let cfg = crate::ai::get(s)?;
+            // An account limited to areas has no use of the server's AI.
             let ai = (cfg.enabled()
+                && !areas::limited(s, &ac)?
                 && facts::any_done(&f)
                 && s.tools_up().is_ok()
                 && ai_may(s, &sp, &f, cfg.local()).is_ok())
@@ -620,7 +665,7 @@ async fn draft(srv: &Shared, space: &str, day: &str, account: &str, now: i64) ->
                 ))
             })
             .transpose()?;
-            Ok((st, f, ai))
+            Ok((st, f, serde_json::to_string(&r.facts)?, ai))
         })
     })
     .await??;
@@ -663,10 +708,12 @@ async fn draft(srv: &Shared, space: &str, day: &str, account: &str, now: i64) ->
         }
     }
     srv.with_store(|s| {
+        // Not when the record changed meanwhile: part of it may be closed
+        // to its person now.
         s.conn().execute(
             "UPDATE srv_daily_reports SET draft = ?4, model = ?5, problem = ?6
-             WHERE space = ?1 AND day = ?2 AND account = ?3",
-            params![space, day, account, text, model, problem],
+             WHERE space = ?1 AND day = ?2 AND account = ?3 AND facts = ?7",
+            params![space, day, account, text, model, problem, read],
         )?;
         Ok(())
     })
@@ -694,7 +741,8 @@ fn send_for(
     post: &str,
     account: &str,
 ) -> Result<()> {
-    if !may_send(s, space, day, account)? {
+    // Wording it took a while: what was open then may not be now.
+    if !may_send(s, space, day, account)? || drop_closed(s, space, day, account)? {
         return Ok(());
     }
     let r = report(s, space, day, account)?.context("not found")?;
@@ -847,7 +895,12 @@ fn pass_space(
         )?
         .query_map([space, day.as_str()], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let asked = people(s, space, &st)?;
     for (account, drafted) in waiting {
+        // Asked this morning, and gone since: nothing more reaches them.
+        if !asked.contains(&account) {
+            continue;
+        }
         let send = may_send(s, space, &day, &account)?;
         if send && now >= due {
             // Nothing recorded: a report that says nothing helps nobody.
@@ -921,6 +974,7 @@ fn member(s: &Store, space: &str, account: &str) -> Result<()> {
     let role = s
         .role(space, account)?
         .context("not found: no such space")?;
+    ensure!(reaches(s, space, account)?, "not found: no such space");
     ensure!(
         role != "agent" && !s.person(account)?.agent,
         "forbidden: daily reports are for people"
@@ -936,7 +990,16 @@ pub fn view(srv: &Server, s: &mut Store, viewer: &str, space: &str) -> Result<Va
     member(s, space, viewer)?;
     let (st, saved) = settings(s, space)?;
     let admin = workflow::can_manage(s, space, viewer)?;
-    let me = mine(s, space, viewer)?;
+    let mut me = mine(s, space, viewer)?;
+    let mut include = vec![];
+    for x in me.include {
+        if facts::usable(s, &x, viewer)? {
+            include.push(x);
+        }
+    }
+    me.include = include;
+    // The server's AI and its connections aren't in any area.
+    let limited = areas::limited(s, viewer)?;
     let asked = people(s, space, &st)?;
     let mut set = serde_json::to_value(&st)?;
     set["who"] = json!(st.who.iter().map(|a| person(s, a)).collect::<Vec<_>>());
@@ -944,11 +1007,11 @@ pub fn view(srv: &Server, s: &mut Store, viewer: &str, space: &str) -> Result<Va
     set["standard_questions"] = json!(st.questions.is_empty());
     let mut v = json!({
         "space": space, "settings": set, "ever_set": saved > 0, "can_edit": admin,
-        "ai": {"set": crate::ai::get(s)?.enabled(), "allowed": crate::guard::ai_allowed(s, space, crate::ai::get(s)?.local()).is_ok()},
+        "ai": {"set": crate::ai::get(s)?.enabled() && !limited, "allowed": crate::guard::ai_allowed(s, space, crate::ai::get(s)?.local()).is_ok()},
         "me": {"asked": asked.iter().any(|a| a == viewer), "automatic": me.automatic && st.automatic,
                "include": me.include, "away_until": me.away_until},
         "today": Value::Null,
-        "basecamp": basecamp::view(s, space, viewer)?,
+        "basecamp": if limited { Value::Null } else { basecamp::view(s, space, viewer)? },
     });
     if let Some((day, _, _, _)) = latest(s, space)? {
         settle(srv, s, space, &day)?;
@@ -1002,6 +1065,9 @@ pub fn open_for(srv: &Server, s: &mut Store, viewer: &str) -> Result<Value> {
         .collect::<rusqlite::Result<_>>()?;
     let mut out = vec![];
     for (space, name) in spaces {
+        if !reaches(s, &space, viewer)? {
+            continue;
+        }
         let Some((day, post, _, due)) = latest(s, &space)? else {
             continue;
         };
@@ -1147,6 +1213,7 @@ fn draft_view(srv: &Server, s: &mut Store, me: &str, space: &str) -> Result<Valu
     let (day, post, _, due) =
         latest(s, space)?.context("not found: no daily report has been asked for here yet")?;
     settle(srv, s, space, &day)?;
+    drop_closed(s, space, &day, me)?;
     let r = report(s, space, &day, me)?.context("not found: no report is asked of you that day")?;
     let (st, _) = settings(s, space)?;
     let w = words(&st.language);
@@ -1201,7 +1268,12 @@ fn withdraw(
     space: &str,
     comment: Option<&str>,
 ) -> Result<Value> {
-    // Also for someone who has left the space since: it's about them.
+    // Also for someone who has left the space since: it's about them. Not
+    // for one their account is now closed out of; its admins can.
+    ensure!(
+        !areas::limited(s, me)? || reaches(s, space, me)?,
+        "not found: no such space"
+    );
     let row: Option<(String, String)> = s
         .conn()
         .query_row(

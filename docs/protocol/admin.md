@@ -207,8 +207,8 @@ has its own.
 | Area | What it opens |
 |---|---|
 | `calendar` | the team's calendars, bookings and meeting times |
-| `support` | the support desks (Counters) the person is a member of, with their tickets and user forums (Forecourts) |
-| `community` | the public communities they are a member of |
+| `support` | the support desks (Counters) the person is a member of, with their tickets, user forums (Forecourts) and daily reports |
+| `community` | the public communities they are a member of, with their daily reports |
 
 The ready-made choice `support_staff` is all three. Direct messages always
 work, and so does the account itself (password, devices, status, saved

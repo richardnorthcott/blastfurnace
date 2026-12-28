@@ -361,7 +361,8 @@ fn outgoing(s: &Store, space: &str, open: Option<&str>, now: i64) -> Result<Vec<
         })?
         .collect::<rusqlite::Result<_>>()?;
     for (id, account, person, tried, failed) in people {
-        if failed && now - tried < EVERY {
+        // Like every token that acts for a limited account, it rests.
+        if failed && now - tried < EVERY || areas::limited(s, &account)? {
             continue;
         }
         let ours: Vec<AnswerRow> = s

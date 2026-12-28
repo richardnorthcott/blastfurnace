@@ -93,6 +93,15 @@ which that day's isn't sent again, or send their own, which replaces it.
 Anyone else with a report still open at `due_at` gets one direct message.
 While tools are down nothing is asked, drafted or sent.
 
+**Accounts limited to areas** (`access.areas`, [admin.md](admin.md#accounts-limited-to-areas-accessareas)).
+With `support` or `community` these requests work in the support desks and
+communities the person is in, and nowhere else; with `calendar` alone they
+are refused. Limiting someone ends what was open elsewhere: nothing more is
+asked, reminded or sent there, and a draft that drew on a space they lost
+is made again without it. Their drafts are lists, since the server's AI is
+in no area (`ai.set` is false; `own_ai` may still be there), and Basecamp is
+closed to them (`basecamp` is null, their sign-in rests).
+
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `GET /v1/daily-reports?space=` | | `{space, settings, ever_set, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting\|sent\|none, how?: person\|automatic\|basecamp, comment?}]}, basecamp: {connections, question?: {connection, id, title, project, url, error?}, me: {connected, name?, error?}}}` (`daily_reports`). Without `space`: the caller's own open ones, `[{space, space_name, day, post, due_at, ready, automatic}]` |

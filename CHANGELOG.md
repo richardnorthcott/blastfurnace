@@ -36,7 +36,8 @@ All notable changes are recorded here. The format follows
   chooses to have it sent by itself, which a space can forbid; a report AI
   wrote says so. Direct messages and encrypted spaces are never read. Tied
   to a check-in question in Basecamp (`daily_reports.basecamp`), one answer
-  serves both, each under its person's own Basecamp sign-in. See
+  serves both, each under its person's own Basecamp sign-in. An account
+  limited to areas has them only in its own support desks and communities. See
   [docs/protocol/bellows.md](docs/protocol/bellows.md#daily-reports-daily_reports).
 
 ## [1.0.7] - 2026-12-29

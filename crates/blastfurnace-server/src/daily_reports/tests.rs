@@ -466,6 +466,112 @@ async fn agents_work_counts_for_who_it_was_done_for() {
     assert!(!t.draft(&t.aiko).to_string().contains("green again"));
 }
 
+/// Limits Ken to support desks, as a server admin does.
+fn only_support(t: &Team) {
+    t.srv
+        .with_store(|s| areas::limit_new(s, &t.ken.id, &["support".into()], &t.aiko.id))
+        .unwrap();
+    // Takes them out of the other spaces.
+    areas::settle(&t.srv).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limited_account_is_asked_nothing_outside_its_areas() {
+    let t = Team::new();
+    t.post(&t.ken, &t.space, "Secret merger");
+    t.me(&t.ken, json!({"automatic": true})).unwrap();
+    t.at(t.ask).await;
+    let day = day_of(&t);
+    draft(&t.srv, &t.space, &day, &t.ken.id, t.ask)
+        .await
+        .unwrap();
+    only_support(&t);
+    // Neither sent for them, nor a word about it, though it was asked.
+    t.at(t.due).await;
+    assert!(t.replies().is_empty());
+    assert!(!t.reminders().contains(&t.ken.id));
+    t.srv
+        .with_store(|s| {
+            let (srv, me, sp) = (&t.srv, &t.ken.id, &t.space);
+            assert!(view(srv, s, me, sp).is_err());
+            assert!(draft_view(srv, s, me, sp).is_err());
+            assert!(none_today(srv, s, me, sp, true).is_err());
+            assert!(withdraw(srv, s, me, sp, None).is_err());
+            assert_eq!(open_for(srv, s, me)?, json!([]));
+            Ok(())
+        })
+        .unwrap();
+    assert!(t.me(&t.ken, json!({"away_until": ""})).is_err());
+    assert!(t.try_set(json!({"who": ["ken"]})).is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limited_accounts_report_forgets_what_it_no_longer_reaches() {
+    let t = Team::new();
+    t.sql(&format!(
+        "INSERT INTO srv_desks(space, slug, config, email_secret) VALUES ('{}', 'help', '{{}}', 'x')",
+        t.space
+    ));
+    let other = new_id("s");
+    t.make_space(&other, SpaceKind::Closed);
+    t.post(&t.ken, &other, "Secret merger");
+    t.post(&t.ken, &t.space, "Refund answered");
+    t.me(&t.ken, json!({"automatic": true, "include": [other]}))
+        .unwrap();
+    t.at(t.ask).await;
+    let day = day_of(&t);
+    draft(&t.srv, &t.space, &day, &t.ken.id, t.ask)
+        .await
+        .unwrap();
+    assert!(t.draft(&t.ken).to_string().contains("Secret merger"));
+
+    only_support(&t);
+    // The draft from before the limit isn't shown again, or sent.
+    let d = t.draft(&t.ken);
+    assert!(!d.to_string().contains("Secret merger"), "{d}");
+    assert_eq!(d["ready"], false, "{d}");
+    let v = t.view(&t.ken);
+    assert_eq!(v["me"]["include"], json!([]), "{v}");
+    assert_eq!(v["basecamp"], Value::Null, "{v}");
+    assert!(t.me(&t.ken, json!({"include": [other]})).is_err());
+    t.at(t.due).await;
+    let r = t.replies();
+    assert!(
+        r.len() == 1 && r[0].1.contains("Refund answered") && !r[0].1.contains("merger"),
+        "{r:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limit_set_while_a_draft_is_worded_keeps_it_back() {
+    let t = Team::new();
+    let other = new_id("s");
+    t.make_space(&other, SpaceKind::Closed);
+    t.post(&t.ken, &other, "Secret merger");
+    t.me(&t.ken, json!({"automatic": true, "include": [other]}))
+        .unwrap();
+    t.at(t.ask).await;
+    let day = day_of(&t);
+    draft(&t.srv, &t.space, &day, &t.ken.id, t.due)
+        .await
+        .unwrap();
+    // Out of the other space between the wording and the sending.
+    t.by(
+        &t.aiko,
+        &other,
+        Op::MemberRemove {
+            account: t.ken.id.clone(),
+        },
+    );
+    t.srv
+        .with_store(|s| {
+            let (_, post, _, _) = latest(s, &t.space)?.unwrap();
+            send_for(&t.srv, s, &t.space, &day, &post, &t.ken.id)
+        })
+        .unwrap();
+    assert!(t.replies().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn away_tools_down_and_a_late_start_ask_nothing() {
     let t = Team::new();
@@ -789,6 +895,26 @@ async fn a_report_is_its_persons_own_answer_in_basecamp() {
     t.at(t.ask + 12 * 60_000).await;
     assert!(bc.shown().is_empty());
     assert_eq!(bc.did(), ["Ken T changes", "Ken T takes back"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_limited_accounts_reports_stay_out_of_basecamp() {
+    let t = Team::new();
+    t.sql(&format!(
+        "INSERT INTO srv_desks(space, slug, config, email_secret) VALUES ('{}', 'help', '{{}}', 'x')",
+        t.space
+    ));
+    let bc = t.tie().await;
+    t.at(t.ask).await;
+    t.ken_signs_in().await;
+    only_support(&t);
+    t.reply(&t.ken, "Answered a refund.", true);
+    t.at(t.ask + 60_000).await;
+    assert!(bc.did().is_empty());
+    // Lifted again, their sign-in works as before.
+    t.sql("DELETE FROM srv_access");
+    t.at(t.ask + 90_000).await;
+    assert_eq!(bc.did(), ["Ken T answers"]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
