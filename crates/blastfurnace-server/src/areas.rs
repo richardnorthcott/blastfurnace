@@ -1087,6 +1087,8 @@ const CLOSED: &[&str] = &[
     "/v1/meetings/",
     "/v1/memory",
     "/v1/memory/",
+    // Full members and admins tell of an old server.
+    "/v1/needs",
     "/v1/outside-agents",
     "/v1/outside-agents/",
     "/v1/portfolios",
