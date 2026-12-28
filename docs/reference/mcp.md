@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 218 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 219 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -67,8 +67,8 @@ do what the connection may not do itself.
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 10 |
-| `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 86 |
+| `credentials` | Create, read or change tokens, keys and passwords | denied | 72 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 90 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
 | `person` | Answer in a person's place | denied | 51 |
 <!-- generated:mcp-capabilities end -->
@@ -486,6 +486,7 @@ don't edit by hand.
 | `community_template` | `{space}` | a template made from a community: its settings (no notify_url), starter posts and apps by handle and manifest digest (space admins) |  | read-only | yes | yes |
 | `community_from_template` | `{name, template: id \| template}` | a new community from a template: the space, its settings, starter posts (opened to guests where the template says) and its apps where this server has the same manifest -> {space, community, posts, apps_installed, apps_missing} | `manage_space` |  | no | yes |
 | `credits_grant` | `{app, handle, amount, note?}` | give (or take, negative) credits (the app's owner or server admins) | `manage_space` |  | no | yes |
+| `hosting_teams` | `{server?}` | the teams on a server that runs several (feature hosting) and shows them, for someone choosing which to sign in to; works signed out with server -> {teams: [{name, url}]}, empty where the server is one team |  | read-only | no | yes |
 | `quotas` | `{subject?}` | resource budgets (feature quotas): the server's defaults, and for subject (an account, agent or integration id; yours by default; others' for server admins) its limits, its own settings and what it uses -> {defaults, set, limits, used} |  | read-only | no | yes |
 | `meeting_sources` | `{space?}` | meeting-notes connections: [{id, space, provider, name, last_sync, error}] |  | read-only | yes | yes |
 | `meetings_sync` | `{meetings}` | read new meetings now | `manage_space` |  | no | yes |
@@ -633,6 +634,7 @@ A `tools/call` for one answers "no tool called …".
 `files_sign_in`, `flux_identity_finish`, `flux_identity_start`,
 `flux_node`, `flux_rotate`, `forge_connection_token`,
 `forge_hook_secret`, `forge_token`, `git_people`, `git_verify`, `help`,
+`hosting_do`, `hosting_list`, `hosting_new`, `hosting_remove`,
 `hub_publish`, `hub_push_register`, `hub_settings`, `hub_sync`,
 `hub_verify_domain`, `identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_revoke`,

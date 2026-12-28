@@ -2832,6 +2832,46 @@
         ],
         "type": "object"
       },
+      "hosting.ChangeB": {
+        "properties": {
+          "listed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "listed"
+        ],
+        "type": "object"
+      },
+      "hosting.NewB": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "listed": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "hosting.RemoveB": {
+        "properties": {
+          "confirm": {
+            "description": "The team's name, typed by the person.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "type": "object"
+      },
       "hub.routes.LookupQ": {
         "properties": {
           "domain": {
@@ -6299,7 +6339,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 749 operations on 599 paths. Of 346 request bodies, 209 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 147 query extractors, 134 are typed. Answers are built with `json!`, so 466 of 670 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 755 operations on 604 paths. Of 349 request bodies, 212 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 147 query extractors, 134 are typed. Answers are built with `json!`, so 470 of 674 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -11449,6 +11489,269 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "sso::r_admin_put"
+      }
+    },
+    "/v1/admin/teams": {
+      "get": {
+        "externalDocs": {
+          "description": "Several teams on one server (hosting)",
+          "url": "../protocol/admin.md#several-teams-on-one-server-hosting"
+        },
+        "operationId": "get_v1_admin_teams",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "address": {
+                      "type": "object"
+                    },
+                    "backups": {
+                      "type": "object"
+                    },
+                    "memory": {
+                      "type": "object"
+                    },
+                    "most": {},
+                    "teams": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "hosting"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "hosting::r_list"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Several teams on one server (hosting)",
+          "url": "../protocol/admin.md#several-teams-on-one-server-hosting"
+        },
+        "operationId": "post_v1_admin_teams",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/hosting.NewB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "hosting"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "hosting::r_new"
+      }
+    },
+    "/v1/admin/teams/{id}": {
+      "put": {
+        "externalDocs": {
+          "description": "Several teams on one server (hosting)",
+          "url": "../protocol/admin.md#several-teams-on-one-server-hosting"
+        },
+        "operationId": "put_v1_admin_teams_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/hosting.ChangeB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "hosting"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "hosting::r_change"
+      }
+    },
+    "/v1/admin/teams/{id}/remove": {
+      "post": {
+        "externalDocs": {
+          "description": "Several teams on one server (hosting)",
+          "url": "../protocol/admin.md#several-teams-on-one-server-hosting"
+        },
+        "operationId": "post_v1_admin_teams_id_remove",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/hosting.RemoveB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Removes a team: an admin in person, with a fresh password (`sessions::SENSITIVE`), typing its name.",
+        "tags": [
+          "hosting"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "hosting::r_remove"
+      }
+    },
+    "/v1/admin/teams/{id}/{what}": {
+      "post": {
+        "operationId": "post_v1_admin_teams_id_what",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "array"
+            }
+          },
+          {
+            "in": "path",
+            "name": "what",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "running": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "hosting"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "hosting::r_do"
       }
     },
     "/v1/admin/tools-down": {
@@ -32573,8 +32876,8 @@
     "/v1/public/join/{code}": {
       "get": {
         "externalDocs": {
-          "description": "Communities",
-          "url": "../protocol/communities.md#communities"
+          "description": "Several teams on one server (hosting)",
+          "url": "../protocol/admin.md#several-teams-on-one-server-hosting"
         },
         "operationId": "get_v1_public_join_code",
         "parameters": [
@@ -32654,6 +32957,42 @@
         ],
         "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "community::r_stamp"
+      }
+    },
+    "/v1/public/teams": {
+      "get": {
+        "description": "The teams here that want to be found, for someone choosing which to sign in to. Only names and addresses.",
+        "externalDocs": {
+          "description": "Several teams on one server (hosting)",
+          "url": "../protocol/admin.md#several-teams-on-one-server-hosting"
+        },
+        "operationId": "get_v1_public_teams",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "teams": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "The teams here that want to be found, for someone choosing which to sign in to.",
+        "tags": [
+          "hosting"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "hosting::r_public"
       }
     },
     "/v1/radicle": {
@@ -45128,6 +45467,9 @@
     },
     {
       "name": "forms"
+    },
+    {
+      "name": "hosting"
     },
     {
       "name": "hub"
