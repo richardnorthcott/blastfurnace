@@ -407,6 +407,63 @@ fn a_change_waits_for_the_person_whose_sign_in_it_uses() {
 }
 
 #[test]
+fn a_limited_account_reaches_none_of_it() {
+    let t = team();
+    let (at, did) = connector();
+    // Ken's own sign-in, which agents use, and a question waiting for him.
+    ok(&t.ken, json!({"action": "sync"}));
+    let add = || json!({"action": "mcp_add", "space": t.space, "name": "FrontierStack", "url": at, "token": "fs-token", "changes": "ask"});
+    let id = ok(&t.ken, add())["id"].as_str().unwrap().to_string();
+    ok(
+        &t.ken,
+        json!({"action": "mcp_grant", "mcp": id, "account": "@builder"}),
+    );
+    let (r, w) = t.run();
+    let card = t.card(&r);
+    ok(&t.ken, json!({"action": "sync"}));
+
+    // The space is a support desk, so he stays one of those who run it.
+    ok(
+        &t.aiko,
+        json!({"action": "counter_setup", "space": t.space, "slug": "help", "name": "Help", "open": true}),
+    );
+    let ken = t.ken.session().unwrap().unwrap().account;
+    ok(
+        &t.aiko,
+        json!({"action": "access_set", "account": ken, "areas": ["support"], "leave": true}),
+    );
+    for ask in [
+        json!({"action": "mcp_servers", "space": t.space}),
+        json!({"action": "mcp_call", "mcp": id, "tool": "list_frontierstack_macs"}),
+        json!({"action": "mcp_changes", "mcp": id, "changes": "read"}),
+        json!({"action": "card_action", "target": card["id"], "id": "approve", "confirmed": true}),
+        add(),
+    ] {
+        let e = err(&t.ken, ask.clone());
+        assert!(e.to_string().contains("outside_areas"), "{ask} {e}");
+    }
+    // His sign-in stops for the others too, reading included.
+    let e = err(
+        &t.aiko,
+        json!({"action": "mcp_call", "mcp": id, "tool": "list_frontierstack_macs"}),
+    );
+    assert_eq!(e["code"], "forbidden", "{e}");
+    assert!(e["error"].as_str().unwrap().contains("is limited"), "{e}");
+    w.join().unwrap();
+    assert!(did.lock().unwrap().restarts.is_empty());
+
+    // He gets it back with his full access.
+    ok(
+        &t.aiko,
+        json!({"action": "access_set", "account": ken, "areas": null}),
+    );
+    ok(
+        &t.aiko,
+        json!({"action": "mcp_call", "mcp": id, "tool": "list_frontierstack_macs"}),
+    );
+}
+
+#[test]
 fn one_post_per_problem_from_several_macs() {
     let (url, _sd) = start_server();
     let dir = tempfile::tempdir().unwrap();
