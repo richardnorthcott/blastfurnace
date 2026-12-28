@@ -149,6 +149,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("counter.sla", 1),
     ("counter.widget", 1),
     ("daily_reports", 1),
+    ("daily_reports.basecamp", 1),
     ("dashboard", 1),
     ("devices.log", 1),
     ("devices.verify", 1),

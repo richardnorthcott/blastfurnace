@@ -95,7 +95,7 @@ While tools are down nothing is asked, drafted or sent.
 
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
-| `GET /v1/daily-reports?space=` | | `{space, settings, ever_set, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting\|sent\|none, how?: person\|automatic, comment?}]}}` (`daily_reports`). Without `space`: the caller's own open ones, `[{space, space_name, day, post, due_at, ready, automatic}]` |
+| `GET /v1/daily-reports?space=` | | `{space, settings, ever_set, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting\|sent\|none, how?: person\|automatic\|basecamp, comment?}]}, basecamp: {connections, question?: {connection, id, title, project, url, error?}, me: {connected, name?, error?}}}` (`daily_reports`). Without `space`: the caller's own open ones, `[{space, space_name, day, post, due_at, ready, automatic}]` |
 | `PUT /v1/daily-reports` | `{space, on?, days?: [mon…sun], ask_at?, due_at?: "HH:MM", time_zone?, who?: [handle], questions?, automatic?, language?}` | The same; space admins. What is left out keeps. Empty `who`: every person but guests; empty `questions`: the standard three; at most five (`daily_reports_set`) |
 | `PUT /v1/daily-reports/me` | `{space, automatic?, include?: [space], away_until?: "YYYY-MM-DD" or ""}` | The same; the caller's own choices. `automatic: true` is refused from an admin key and from an integration (`daily_reports_me`) |
 | `POST /v1/daily-reports/ask` | `{space}` | The same; space admins ask now, once a day (`daily_reports_ask`) |
@@ -109,6 +109,36 @@ An app sends a report as an ordinary comment (`daily_report_send`) with
 `fields` empty when the person wrote it. `own_ai` is there while no AI has
 worded the draft and every space in it allows any AI: an app may put it to
 the person's own AI, when they ask for that.
+
+### Daily reports and Basecamp (`daily_reports.basecamp`)
+
+A space connected to Basecamp ([integrations.md](integrations.md#basecamp-basecamp))
+can tie its daily reports to one question of Basecamp's Automatic Check-ins,
+so one answer serves both. Every five minutes while a day is open, and once
+more when it is due, the server reads that day's answers.
+
+- **From Basecamp.** Each answer is a comment by @furnace on the day's post,
+  with a `basecamp_answer` card and its writer's name in the text; it follows
+  changes and deletions there. When its writer is known, it is their report
+  (`how: basecamp`).
+- **To Basecamp.** A report of someone who signed in there is also their
+  answer to the question for that day, within a minute, and is changed or put
+  in the trash when the report is. An AI's part is said in the answer as it is
+  on the card. When the person has answered there already, nothing is written.
+
+Basecamp writes an answer in the name of whoever's token is used. So the
+space's connection only reads, each person signs in themselves for their own
+answers, and only that sign-in says who someone is there: names and addresses
+are never matched. Another question, or none, ends every sign-in. An answer
+sent from here and then changed in Basecamp isn't changed here, since the
+report is signed by its person.
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/daily-reports/basecamp?space=` | | `[{connection, id, title, project, url, paused, days, hour, minute}]`, the questions to choose from; space admins (`daily_reports_basecamp`) |
+| `PUT /v1/daily-reports/basecamp` | `{space, question?, connection?}` | As `GET /v1/daily-reports`; space admins. Without `question` it is untied (`daily_reports_basecamp_set`) |
+| `POST /v1/daily-reports/basecamp/sign_in` | `{space, code?}` | `{sign_in}`, then with the code the browser shows `{status: "connected", name}`; the caller's own, in person (`daily_reports_basecamp_sign_in`) |
+| `DELETE /v1/daily-reports/basecamp/sign_in?space=` | | `{ok: true}`; what was sent stays in Basecamp |
 
 ## The team calendar (`calendar`)
 

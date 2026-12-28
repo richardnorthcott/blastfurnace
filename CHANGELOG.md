@@ -34,7 +34,9 @@ All notable changes are recorded here. The format follows
   chosen days what they did, and the server drafts each answer from the
   record, agents' work included. A person checks and sends their own, or
   chooses to have it sent by itself, which a space can forbid; a report AI
-  wrote says so. Direct messages and encrypted spaces are never read. See
+  wrote says so. Direct messages and encrypted spaces are never read. Tied
+  to a check-in question in Basecamp (`daily_reports.basecamp`), one answer
+  serves both, each under its person's own Basecamp sign-in. See
   [docs/protocol/bellows.md](docs/protocol/bellows.md#daily-reports-daily_reports).
 
 ## [1.0.7] - 2026-12-29

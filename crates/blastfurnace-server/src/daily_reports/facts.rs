@@ -46,6 +46,14 @@ pub fn clip(t: &str, max: usize) -> String {
     one.chars().take(max - 1).collect::<String>() + "…"
 }
 
+/// Cut, with its lines as they are.
+pub fn clip_lines(t: &str, max: usize) -> String {
+    if t.chars().count() <= max {
+        return t.to_string();
+    }
+    t.chars().take(max - 1).collect::<String>() + "…"
+}
+
 /// Whether a space's record may go into a report of someone in it.
 pub fn usable(s: &Store, space: &str, account: &str) -> Result<bool> {
     let kind: Option<String> = s

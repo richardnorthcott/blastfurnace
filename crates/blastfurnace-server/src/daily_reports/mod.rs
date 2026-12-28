@@ -21,11 +21,17 @@
 //! Encrypted spaces and direct messages never are. Admins see who has sent,
 //! who has none that day and who is still to come, nothing more.
 
+mod basecamp;
 mod facts;
 mod words;
 
+pub use basecamp::{
+    connection_removed as basecamp_removed, finish as basecamp_signed_in,
+    SCHEMA as BASECAMP_SCHEMA, STATE as BASECAMP_STATE,
+};
+
 use crate::{auth, blocking, db, workflow, ApiResult, Server, Shared};
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
 use axum::routing::{get, post, put};
@@ -70,7 +76,7 @@ CREATE TABLE IF NOT EXISTS srv_daily_reports(
     account TEXT NOT NULL,
     -- waiting, sent or none (they said they have none)
     state TEXT NOT NULL DEFAULT 'waiting',
-    -- 'person' or 'automatic'
+    -- 'person', 'automatic', or 'basecamp' (answered there)
     how TEXT,
     comment TEXT,
     from_at INTEGER NOT NULL,
@@ -467,7 +473,9 @@ fn settle(srv: &Server, s: &mut Store, space: &str, day: &str) -> Result<()> {
         .collect::<rusqlite::Result<_>>()?;
     for (account, state, how, comment) in rows {
         let sent_for_them = how.as_deref() == Some("automatic");
-        let strict = sent_for_them || (st.automatic && mine(s, space, &account)?.automatic);
+        let strict = sent_for_them
+            || how.as_deref() == Some("basecamp")
+            || (st.automatic && mine(s, space, &account)?.automatic);
         let own: Option<String> = s
             .conn()
             .query_row(
@@ -867,11 +875,12 @@ fn pass_space(
 }
 
 async fn run_once(srv: &Shared, now: i64) -> Result<()> {
+    let first = srv.with_store(|s| s.last_seq())?;
+    basecamp::pass(srv, now).await?;
     let s2 = srv.clone();
     let todo = tokio::task::spawn_blocking(move || {
-        let before = s2.with_store(|s| s.last_seq())?;
         let todo = s2.with_store(|s| pass(&s2, s, now))?;
-        if s2.with_store(|s| s.last_seq())? != before {
+        if s2.with_store(|s| s.last_seq())? != first {
             s2.notify_pub();
         }
         anyhow::Ok(todo)
@@ -939,6 +948,7 @@ pub fn view(srv: &Server, s: &mut Store, viewer: &str, space: &str) -> Result<Va
         "me": {"asked": asked.iter().any(|a| a == viewer), "automatic": me.automatic && st.automatic,
                "include": me.include, "away_until": me.away_until},
         "today": Value::Null,
+        "basecamp": basecamp::view(s, space, viewer)?,
     });
     if let Some((day, _, _, _)) = latest(s, space)? {
         settle(srv, s, space, &day)?;
@@ -1245,6 +1255,7 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/daily-reports/none", post(post_none))
         .route("/v1/daily-reports/withdraw", post(post_withdraw))
         .route("/v1/daily-reports/ask", post(post_ask))
+        .merge(basecamp::routes())
 }
 
 #[derive(Deserialize)]

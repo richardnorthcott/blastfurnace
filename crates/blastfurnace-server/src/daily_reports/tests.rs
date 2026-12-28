@@ -532,3 +532,330 @@ fn settings_that_cant_work_are_refused() {
     assert_eq!(at("2026-03-06T12:00:00Z"), "2026-03-06T22:00:00Z");
     assert_eq!(at("2026-03-09T12:00:00Z"), "2026-03-09T21:00:00Z");
 }
+
+// MARK: Basecamp
+
+/// Basecamp's sign-in and check-ins, stood in for. Keeps the answers, and
+/// who wrote what.
+#[derive(Clone, Default)]
+struct Basecamp {
+    answers: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
+    did: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Basecamp {
+    async fn serve(&self) -> String {
+        let bc = self.clone();
+        let app = Router::new().fallback(
+            move |m: axum::http::Method, u: axum::http::Uri, h: HeaderMap, b: String| {
+                let bc = bc.clone();
+                async move {
+                    let (status, v) = bc.answer(m.as_str(), &u, &h, &b);
+                    (axum::http::StatusCode::from_u16(status).unwrap(), Json(v))
+                }
+            },
+        );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        base
+    }
+
+    fn answer(&self, m: &str, u: &axum::http::Uri, h: &HeaderMap, b: &str) -> (u16, Value) {
+        let q = u.query().unwrap_or("");
+        if u.path() == "/authorization/token" {
+            assert!(
+                q.contains("client_secret=shh") && q.contains("code=ken"),
+                "{q}"
+            );
+            return (
+                200,
+                json!({"access_token": "bt-ken", "refresh_token": "r", "expires_in": 1209600}),
+            );
+        }
+        let (who, name) = match h.get("authorization").and_then(|v| v.to_str().ok()) {
+            Some("Bearer bt-space") => (1, "Mia"),
+            Some("Bearer bt-ken") => (5, "Ken T"),
+            _ => return (401, json!({})),
+        };
+        let mut all = self.answers.lock().unwrap();
+        let body: Value = serde_json::from_str(b).unwrap_or(Value::Null);
+        let content = body["question_answer"]["content"].clone();
+        let question = json!({"id": 42, "title": "What did you work on today?", "app_url": "https://3.basecamp.com/99/q/42",
+            "bucket": {"id": 7, "name": "Studio"}, "paused": false, "schedule": {"days": [1, 2], "hour": 17, "minute": 0}});
+        match (m, u.path()) {
+            ("GET", "/99/my/profile.json") => (200, json!({"id": who, "name": name})),
+            ("GET", "/99/projects.json") => (
+                200,
+                json!([{"id": 7, "dock": [{"id": 8, "name": "questionnaire", "enabled": true}]}]),
+            ),
+            ("GET", "/99/questionnaires/8/questions.json") => (200, json!([question])),
+            ("GET", "/99/questions/42.json") => (200, question),
+            ("GET", "/99/questions/42/answers.json") => {
+                assert!(q.contains("date="), "{q}");
+                let only = q
+                    .split('&')
+                    .find_map(|p| p.strip_prefix("creator_id="))
+                    .map(str::to_string);
+                let v: Vec<&Value> = all
+                    .iter()
+                    .filter(|a| {
+                        a["status"] == "active"
+                            && only
+                                .as_ref()
+                                .is_none_or(|o| a["creator"]["id"].as_u64() == o.parse().ok())
+                    })
+                    .collect();
+                (200, json!(v))
+            }
+            ("POST", "/99/questions/42/answers.json") => {
+                let id = 100 + all.len();
+                self.did.lock().unwrap().push(format!("{name} answers"));
+                let a = json!({"id": id, "status": "active", "content": content, "group_on": body["question_answer"]["group_on"],
+                    "creator": {"id": who, "name": name}, "updated_at": "1", "app_url": format!("https://3.basecamp.com/99/a/{id}")});
+                all.push(a.clone());
+                (201, a)
+            }
+            ("PUT", p) => {
+                let id = p
+                    .split('/')
+                    .find_map(|x| {
+                        x.trim_end_matches(".json")
+                            .parse::<u64>()
+                            .ok()
+                            .filter(|n| *n >= 100)
+                    })
+                    .unwrap();
+                let Some(a) = all.iter_mut().find(|a| a["id"] == id) else {
+                    return (404, json!({}));
+                };
+                assert_eq!(a["creator"]["id"], who, "somebody else's answer");
+                if p.ends_with("/status/trashed.json") {
+                    a["status"] = json!("trashed");
+                    self.did.lock().unwrap().push(format!("{name} takes back"));
+                } else {
+                    a["content"] = content;
+                    self.did.lock().unwrap().push(format!("{name} changes"));
+                }
+                (200, a.clone())
+            }
+            _ => (404, json!({})),
+        }
+    }
+
+    /// Someone answers in Basecamp itself.
+    fn write(&self, id: u64, who: u64, name: &str, text: &str, day: &str, at: &str) {
+        let mut all = self.answers.lock().unwrap();
+        all.retain(|a| a["id"] != id);
+        all.push(json!({"id": id, "status": "active", "content": format!("<div>{text}</div>"), "group_on": day,
+            "creator": {"id": who, "name": name}, "updated_at": at, "app_url": format!("https://3.basecamp.com/99/a/{id}")}));
+    }
+
+    fn shown(&self) -> Vec<String> {
+        self.answers
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a["status"] == "active")
+            .map(|a| a["content"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    fn did(&self) -> Vec<String> {
+        std::mem::take(&mut *self.did.lock().unwrap())
+    }
+}
+
+impl Team {
+    async fn tie(&self) -> Basecamp {
+        let bc = Basecamp::default();
+        let base = bc.serve().await;
+        self.srv
+            .with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO srv_basecamp(id, space, name, config, secret, api, status, created_by, created_at)
+                     VALUES ('bc_1', ?1, 'Basecamp', ?2, ?3, ?4, 'connected', ?5, 1)",
+                    params![
+                        self.space,
+                        json!({"client_id": "app", "launchpad": base}).to_string(),
+                        json!({"client_secret": "shh", "access_token": "bt-space"}).to_string(),
+                        format!("{base}/99"),
+                        self.aiko.id
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let q = basecamp::questions(&self.srv, &self.space).await.unwrap();
+        assert_eq!(q[0]["project"], "Studio", "{q}");
+        let b = |who: &str| {
+            let b = serde_json::from_value(json!({"space": self.space, "question": "42"})).unwrap();
+            let (srv, who) = (self.srv.clone(), who.to_string());
+            async move { basecamp::choose(&srv, &who, b).await }
+        };
+        assert!(b(&self.ken.id).await.is_err(), "only admins");
+        let v = b(&self.aiko.id).await.unwrap();
+        assert_eq!(v["basecamp"]["question"]["id"], "42", "{v}");
+        bc
+    }
+
+    fn enter(&self, p: &Person, code: Option<&str>) -> Result<Value> {
+        self.srv
+            .with_store(|s| basecamp::sign_in(&self.srv, s, &p.id, &self.space, code))
+    }
+
+    async fn ken_signs_in(&self) {
+        let v = self.enter(&self.ken, None).unwrap();
+        let state = v["sign_in"]
+            .as_str()
+            .unwrap()
+            .split("state=")
+            .nth(1)
+            .unwrap()
+            .to_string();
+        let id = state.split('.').next().unwrap().to_string();
+        assert!(basecamp::finish(&self.srv, &id, "dbp_x.wrong", "ken")
+            .await
+            .is_err());
+        let page = basecamp::finish(&self.srv, &id, &state, "ken")
+            .await
+            .unwrap();
+        let code: String = page
+            .split("Blastfurnace: ")
+            .nth(1)
+            .unwrap()
+            .chars()
+            .take(7)
+            .collect();
+        // Not signed in until the code is typed, by the one who started.
+        assert_eq!(self.view(&self.ken)["basecamp"]["me"]["connected"], false);
+        assert!(self.enter(&self.aiko, Some(&code)).is_err());
+        self.enter(&self.ken, Some(&code)).unwrap();
+        assert_eq!(self.view(&self.ken)["basecamp"]["me"]["name"], "Ken T");
+    }
+
+    fn state_of(&self, handle: &str) -> (String, String) {
+        let v = self.view(&self.aiko);
+        let p = v["today"]["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["person"]["handle"] == handle)
+            .unwrap()
+            .clone();
+        (
+            p["state"].as_str().unwrap_or("").into(),
+            p["how"].as_str().unwrap_or("").into(),
+        )
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_report_is_its_persons_own_answer_in_basecamp() {
+    let t = Team::new();
+    let bc = t.tie().await;
+    t.at(t.ask).await;
+    t.reply(&t.aiko, "Mended the roof.", true);
+    t.at(t.ask + 30_000).await;
+    // Aiko hasn't signed in: nothing goes out in anyone else's name.
+    assert!(bc.did().is_empty());
+
+    t.ken_signs_in().await;
+    t.reply(&t.ken, "- Fixed [Login](blastfurnace://post/p_1)", true);
+    t.at(t.ask + 60_000).await;
+    t.at(t.ask + 90_000).await;
+    assert_eq!(bc.did(), ["Ken T answers"]);
+    assert_eq!(bc.shown(), ["<ul><li>Fixed Login</li></ul>"]);
+    // It doesn't come back as a second one.
+    t.at(t.ask + 10 * 60_000).await;
+    assert_eq!(t.replies().len(), 2);
+
+    // Changed here, changed there; taken back here, gone there.
+    let c = t.view(&t.ken)["today"]["mine"]["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    t.by(
+        &t.ken,
+        &t.space,
+        Op::CommentEdit {
+            comment: c.clone(),
+            body: "Fixed it all.".into(),
+        },
+    );
+    t.at(t.ask + 11 * 60_000).await;
+    assert_eq!(bc.shown(), ["<div>Fixed it all.</div>"]);
+    t.by(&t.ken, &t.space, Op::Delete { target: c });
+    t.at(t.ask + 12 * 60_000).await;
+    assert!(bc.shown().is_empty());
+    assert_eq!(bc.did(), ["Ken T changes", "Ken T takes back"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_in_basecamp_is_the_report_of_who_signed_in() {
+    let t = Team::new();
+    let bc = t.tie().await;
+    t.me(&t.ken, json!({"automatic": true})).unwrap();
+    let post = t.post(&t.ken, &t.space, "Login");
+    t.task(&t.ken, &post, "Fix login", &t.ken, TaskStatus::Done);
+    t.at(t.ask).await;
+    let day = day_of(&t);
+    bc.write(100, 5, "Ken T", "Did it, @aiko", &day, "1");
+    bc.write(101, 9, "aiko", "Not her", &day, "1");
+    t.at(t.ask + 6 * 60_000).await;
+    // A name that looks right makes nobody anyone.
+    assert_eq!(t.state_of("aiko").0, "waiting");
+    assert_eq!(t.state_of("ken").0, "waiting");
+    let r = t.replies();
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert!(r.iter().all(|x| x.0 == t.srv.bot.account));
+    assert!(r[0].1.starts_with("**Ken T** on Basecamp:"), "{r:?}");
+    assert!(blastfurnace_proto::text::mentions(&r[0].1).is_empty());
+
+    t.ken_signs_in().await;
+    t.at(t.ask + 7 * 60_000).await;
+    assert_eq!(t.state_of("ken"), ("sent".into(), "basecamp".into()));
+    // So none goes out for them, here or there.
+    t.at(t.due).await;
+    t.at(t.due + 60_000).await;
+    assert_eq!(t.replies().len(), 2);
+    assert_eq!(t.reminders().len(), 1);
+    assert!(bc.did().is_empty());
+
+    // Changed there, changed here; deleted there, gone here.
+    bc.write(100, 5, "Ken T", "Did more", &day, "2");
+    t.at(t.due + 10 * 60_000).await;
+    assert!(t.replies().iter().any(|r| r.1.contains("Did more")));
+    bc.answers.lock().unwrap().retain(|a| a["id"] != 100);
+    t.at(t.due + 20 * 60_000).await;
+    assert_eq!(t.replies().len(), 1);
+    assert_eq!(t.state_of("ken").0, "waiting");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_who_answered_in_both_keeps_both_and_untying_forgets_the_sign_ins() {
+    let t = Team::new();
+    let bc = t.tie().await;
+    t.ken_signs_in().await;
+    t.at(t.ask).await;
+    let day = day_of(&t);
+    bc.write(100, 5, "Ken T", "Wrote it there", &day, "1");
+    t.reply(&t.ken, "And here.", true);
+    t.at(t.ask + 30_000).await;
+    assert!(bc.did().is_empty(), "their own answer stands");
+    assert_eq!(bc.shown(), ["<div>Wrote it there</div>"]);
+
+    let off = serde_json::from_value(json!({"space": t.space})).unwrap();
+    let v = basecamp::choose(&t.srv, &t.aiko.id, off).await.unwrap();
+    assert!(v["basecamp"]["question"].is_null());
+    let left: i64 = t
+        .srv
+        .with_store(|s| {
+            Ok(s.conn()
+                .query_row("SELECT count(*) FROM srv_daily_basecamp_people", [], |r| {
+                    r.get(0)
+                })?)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+}

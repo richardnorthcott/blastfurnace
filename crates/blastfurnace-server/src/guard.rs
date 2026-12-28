@@ -167,6 +167,7 @@ pub fn ai_allowed(s: &Store, space: &str, local: bool) -> Result<()> {
 pub const UNTRUSTED_CARDS: &[&str] = &[
     "app_card",
     "app_reply",
+    "basecamp_answer",
     "email",
     "email_approval",
     "kintone_comment",
