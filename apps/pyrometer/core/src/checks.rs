@@ -369,7 +369,7 @@ async fn access(api: &Api, add: &mut impl FnMut(Check)) -> Option<Value> {
     // The same question with no key: a server or proxy that answers it
     // shows its state to anyone.
     add(match api.with_key(None).dashboard(false).await {
-        Err(Fault::Refused(_)) => check(
+        Err(Fault::Refused(_) | Fault::Forbidden(_)) => check(
             "strangers",
             ACCESS,
             "Strangers are kept out",

@@ -185,6 +185,60 @@ fn addresses() {
     }
 }
 
+#[tokio::test]
+async fn defaults_and_versions() {
+    let Some(bin) = bin() else { return };
+    let s = start(&bin).await;
+    let a = api(&s, Some(&s.key));
+    let up = a.upkeep().await.unwrap();
+    if up.is_null() {
+        eprintln!("skipped: this server has no admin.upkeep");
+        return;
+    }
+    assert_eq!(up["update"]["automatic"], false);
+    assert!(
+        up["restart"]["possible"] == true || up["restart"]["by_hand"].is_string(),
+        "{up}"
+    );
+    let value = |v: &serde_json::Value, key: &str| {
+        let l = v["settings"].as_array().unwrap();
+        let f = l.iter().find(|f| f["key"] == key).unwrap();
+        (f["value"].clone(), f["default"].clone())
+    };
+
+    a.set_setting("digest_hour", json!(6)).await.unwrap();
+    let now = a.settings().await.unwrap();
+    assert_eq!(value(&now, "digest_hour"), (json!(6), json!(9)));
+    a.restore_setting("digest_hour", false).await.unwrap();
+    let now = a.settings().await.unwrap();
+    assert_eq!(value(&now, "digest_hour").0, 9);
+
+    // One that may cut an admin off asks first and changes nothing yet.
+    let there = "https://forge.example";
+    a.set_setting("public_url", json!(there)).await.unwrap();
+    let r = a.restore_setting("public_url", false).await;
+    assert!(
+        matches!(&r, Err(Fault::Confirm(w)) if w[0]["why"].is_string()),
+        "{r:?}"
+    );
+    let now = a.settings().await.unwrap();
+    assert_eq!(value(&now, "public_url").0, there);
+    a.restore_setting("public_url", true).await.unwrap();
+    let now = a.settings().await.unwrap();
+    // Unset, it reads as the address the server listens on.
+    assert_ne!(value(&now, "public_url").0, there);
+
+    // Restarting is a person's: the key is fine, the act isn't.
+    let r = a
+        .call(
+            reqwest::Method::POST,
+            "/v1/admin/restart",
+            Some(json!({"confirm": true})),
+        )
+        .await;
+    assert!(matches!(r, Err(Fault::Forbidden(_))), "{r:?}");
+}
+
 /// A stand-in that gives one answer, for what released servers don't do yet.
 async fn canned(status: &str, body: serde_json::Value) -> (Api, tokio::task::JoinHandle<String>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

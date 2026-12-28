@@ -23,6 +23,8 @@ pub enum Fault {
     Unreachable(String),
     /// The key is wrong, ended or was revoked.
     Refused(String),
+    /// The key works, but may not do this.
+    Forbidden(String),
     /// The server answered with another error.
     Answered(u16, String),
     /// It wants a yes first: `[{key, why}]`.
@@ -34,6 +36,9 @@ impl std::fmt::Display for Fault {
         match self {
             Fault::Unreachable(m) => write!(f, "The server can't be reached: {m}"),
             Fault::Refused(m) => write!(f, "The server refused the key: {m}"),
+            Fault::Forbidden(m) => {
+                write!(f, "The server doesn't allow that with an admin key: {m}")
+            }
             Fault::Answered(c, m) => write!(f, "The server answered with an error ({c}): {m}"),
             Fault::Confirm(_) => write!(f, "The server wants a confirmation first"),
         }
@@ -192,7 +197,8 @@ impl Api {
             .take(300)
             .collect::<String>();
         Err(match status.as_u16() {
-            401 | 403 => Fault::Refused(m),
+            401 => Fault::Refused(m),
+            403 => Fault::Forbidden(m.trim_start_matches("forbidden: ").into()),
             c => Fault::Answered(c, m),
         })
     }
@@ -215,6 +221,11 @@ impl Api {
     pub async fn dashboard(&self, history: bool) -> Result<Value, Fault> {
         self.get(&format!("/v1/admin/dashboard?history={history}"))
             .await
+            // Every working key may read this one.
+            .map_err(|f| match f {
+                Fault::Forbidden(m) => Fault::Refused(m),
+                f => f,
+            })
     }
     pub async fn health(&self) -> Result<Value, Fault> {
         self.get("/v1/admin/health").await
