@@ -12,7 +12,10 @@ use std::collections::BTreeSet;
 
 /// Client actions made since 1.0.5 that work whatever the server is, each
 /// with why.
-const NEED_NO_SERVER: &[(&str, &str)] = &[];
+const NEED_NO_SERVER: &[(&str, &str)] = &[(
+    "hosting_teams",
+    "a server without the feature is one team, so the list is empty",
+)];
 /// Server routes made since 1.0.5 that no app calls, each with why.
 const NEED_NO_APP: &[(&str, &str)] = &[];
 

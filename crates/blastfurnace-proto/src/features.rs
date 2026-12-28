@@ -53,18 +53,59 @@ pub struct Needs {
 }
 
 /// Every feature added or raised since 1.0.5, sorted by name and version.
-pub const NEEDS: &[Needs] = &[Needs {
-    feature: "needs",
-    version: 1,
-    title: "Update notices to admins",
-    server: NEXT,
-    app: None,
-    can_be_off: false,
-    // Works without the server's part too: then it says so.
-    actions: &[],
-    ops: &[],
-    routes: &["/v1/needs"],
-}];
+pub const NEEDS: &[Needs] = &[
+    Needs {
+        feature: "access.areas",
+        version: 1,
+        title: "Accounts limited to areas",
+        server: "1.0.7",
+        app: Some("1.0.7"),
+        can_be_off: false,
+        actions: &["access", "access_members", "access_set"],
+        ops: &[],
+        routes: &[
+            "/v1/admin/access",
+            "/v1/admin/members",
+            "/v1/admin/members/{id}/access",
+        ],
+    },
+    Needs {
+        feature: "hosting",
+        version: 1,
+        title: "Several teams on one server",
+        server: "1.0.7",
+        app: Some("1.0.7"),
+        // Only the main server runs teams; a team's own server doesn't.
+        can_be_off: true,
+        // `hosting_teams` asks any server, also signed out.
+        actions: &[
+            "hosting_do",
+            "hosting_list",
+            "hosting_new",
+            "hosting_remove",
+        ],
+        ops: &[],
+        routes: &[
+            "/v1/admin/teams",
+            "/v1/admin/teams/{id}",
+            "/v1/admin/teams/{id}/remove",
+            "/v1/admin/teams/{id}/{what}",
+            "/v1/public/teams",
+        ],
+    },
+    Needs {
+        feature: "needs",
+        version: 1,
+        title: "Update notices to admins",
+        server: NEXT,
+        app: None,
+        can_be_off: false,
+        // Works without the server's part too: then it says so.
+        actions: &[],
+        ops: &[],
+        routes: &["/v1/needs"],
+    },
+];
 
 /// Features of 1.0.5 and before that a host can leave off, so a server
 /// without one isn't an old server.
