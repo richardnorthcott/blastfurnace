@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.7] - 2026-12-29
+
 ### Added
 - **Several teams on one server** (feature `hosting`): an admin adds a team
   on the dashboard, in an app or through the API, and sends its first
@@ -1995,7 +1997,8 @@ release candidate, and the outside security review is in progress).
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.6...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.7...HEAD
+[1.0.7]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.3...v1.0.4

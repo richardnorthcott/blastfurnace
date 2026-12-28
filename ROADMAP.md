@@ -7,9 +7,9 @@ latest.
 ## 1.0: the protocol, the server and the CLI (released)
 
 1.0.0 came out on 23 December 2026, 1.0.1 on 24 December, 1.0.2 and
-1.0.3 on 27 December, and 1.0.4, 1.0.5 and 1.0.6 on 28 December. 1.0 is the
-first version whose protocol and HTTP API we promise to keep compatible.
-It brought:
+1.0.3 on 27 December, 1.0.4, 1.0.5 and 1.0.6 on 28 December, and 1.0.7
+on 29 December. 1.0 is the first version whose protocol and HTTP API
+we promise to keep compatible. It brought:
 
 - The protocol specification as its own versioned document, with a
   conformance suite any client or server can run.
@@ -49,7 +49,7 @@ API, so it also shows how to build one.
 
 ### Several teams on one server
 
-Done, to be released with the next version
+Done in 1.0.7
 ([RUNNING.md](docs/RUNNING.md#several-teams-on-one-server)): one
 Blastfurnace hosts more than one team, each wholly apart, with its own
 database, key, address, accounts, admins and backups. Someone in several
