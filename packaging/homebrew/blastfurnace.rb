@@ -10,8 +10,8 @@
 class Blastfurnace < Formula
   desc "Open protocol and server for team posts, tasks and agents"
   homepage "https://github.com/richardnorthcott/blastfurnace"
-  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v1.0.5.tar.gz"
-  sha256 "481a9a30970255582b06d3932a092cdc88fd96c379e4dcbda1301694b31bbe54"
+  url "https://github.com/richardnorthcott/blastfurnace/archive/refs/tags/v1.0.6.tar.gz"
+  sha256 "bc3d817365a5a6cc1c4966dba933ba8a023e58f11357e909f9bdba6032c6f2d8"
   license all_of: ["AGPL-3.0-or-later", "GPL-3.0-or-later"]
   head "https://github.com/richardnorthcott/blastfurnace.git", branch: "main"
 
@@ -23,8 +23,8 @@ class Blastfurnace < Formula
   end
 
   resource "web" do
-    url "https://github.com/richardnorthcott/blastfurnace/releases/download/v1.0.5/blastfurnace-web-v1.0.5.wasm"
-    sha256 "3062a56036c8c5eb4fa097357e8aca1d8be3dd8af1419cea6b647c7c29f38367"
+    url "https://github.com/richardnorthcott/blastfurnace/releases/download/v1.0.6/blastfurnace-web-v1.0.6.wasm"
+    sha256 "6e7d533d9cbf414efe190ae537bbb2397a30a31b86f9b525d759b2e4968a6e42"
   end
 
   def install
