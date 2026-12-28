@@ -333,11 +333,20 @@ fn talked(s: &Store, me: &str, space: &str, from: i64, to: i64, out: &mut Vec<Fa
         .collect::<rusqlite::Result<_>>()?;
     let mine: HashSet<String> = posts.iter().map(|p| p.0.clone()).collect();
     for (post, title, body) in posts {
+        // A post made for a task has its title: one line for both.
+        let title = clip(&title, 160);
+        if let Some(t) = out
+            .iter_mut()
+            .find(|f| f.id.starts_with("task:") && f.post == post && f.title == title)
+        {
+            t.said = clip(&body, 300);
+            continue;
+        }
         out.push(Fact {
             id: format!("post:{post}"),
             kind: "talked".into(),
             what: "Posted".into(),
-            title: clip(&title, 160),
+            title,
             post,
             space: space.into(),
             said: clip(&body, 300),

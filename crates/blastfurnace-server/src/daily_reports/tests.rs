@@ -438,6 +438,28 @@ fn day_of(t: &Team) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_task_and_the_post_made_for_it_are_one_line() {
+    let t = Team::new();
+    let post = t.post(&t.ken, &t.space, "Order valves");
+    t.task(&t.ken, &post, "Order valves", &t.ken, TaskStatus::Todo);
+    let plan = t.post(&t.ken, &t.space, "Pump plan");
+    t.task(&t.ken, &plan, "Draw the pump", &t.ken, TaskStatus::Done);
+    t.at(t.ask).await;
+    let d = t.draft(&t.ken);
+    let titles: Vec<&str> = d["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["title"].as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        ["Draw the pump", "Order valves", "Pump plan"],
+        "{d}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn agents_work_counts_for_who_it_was_done_for() {
     let t = Team::new();
     let post = t.post(&t.aiko, &t.space, "Nightly build");
