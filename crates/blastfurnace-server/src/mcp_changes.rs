@@ -269,6 +269,8 @@ pub(crate) struct Call<'a> {
     pub mcp: &'a str,
     pub name: &'a str,
     pub run: &'a str,
+    /// Who makes the call for the run.
+    pub account: &'a str,
     pub tool: &'a str,
     pub arguments: &'a Value,
 }
@@ -302,21 +304,29 @@ fn step(srv: &Server, s: &mut Store, c: &Call) -> Result<Step> {
         rule == Rule::Ask,
         "forbidden: the rule for this MCP server changed"
     );
+    // Nor does a yes outlive the run, or the Apprentice's use of the server.
+    crate::mcp::allowed(s, c.account, c.mcp, Some(c.run))?;
     let digest = c.digest();
     // The yes must still come from whoever the connection acts as.
-    let last: Option<(String, String)> = s
+    let last: Option<(String, String, i64)> = s
         .conn()
         .query_row(
-            "SELECT id, state FROM srv_mcp_asks
-             WHERE run = ?1 AND digest = ?2 AND person = ?3 AND (expires_at > ?4 OR state = 'declined')
+            "SELECT id, state, expires_at FROM srv_mcp_asks
+             WHERE run = ?1 AND digest = ?2 AND person = ?3
              ORDER BY asked_at DESC, rowid DESC LIMIT 1",
-            params![c.run, digest, person, now],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            params![c.run, digest, person],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
     let who = handle(s, &person);
+    if !crate::mcp::can_manage(s, &crate::mcp::space_of(s, c.mcp)?, &person)? {
+        return Ok(Step::No(format!(
+            "Nothing was done: {} uses the sign-in of @{who}, who no longer runs this space. A space admin has to sign in to it again.",
+            c.name
+        )));
+    }
     match last {
-        Some((id, state)) if state == "approved" => {
+        Some((id, state, until)) if state == "approved" && until > now => {
             let n = s.conn().execute(
                 "UPDATE srv_mcp_asks SET state = 'used' WHERE id = ?1 AND state = 'approved'",
                 [&id],
@@ -324,20 +334,25 @@ fn step(srv: &Server, s: &mut Store, c: &Call) -> Result<Step> {
             ensure!(n == 1, "invalid: that yes was used already");
             return Ok(Step::Go(id));
         }
-        Some((_, state)) if state == "pending" => return Ok(Step::Wait),
-        Some((_, state)) if state == "declined" => {
+        Some((_, state, until)) if state == "pending" && until > now => return Ok(Step::Wait),
+        // Nobody was there. It is said once, so that an agent that keeps
+        // calling doesn't put the same question on the post again and again.
+        Some((id, state, _)) if state == "pending" => {
+            s.conn().execute(
+                "UPDATE srv_mcp_asks SET state = 'lapsed' WHERE id = ?1",
+                [&id],
+            )?;
+            return Ok(Step::No(format!(
+                "Nothing was done: @{who} didn't answer within 10 minutes. Say what you would change and why, and leave it. Ask again only when a person tells you to."
+            )));
+        }
+        Some((_, state, _)) if state == "declined" => {
             return Ok(Step::No(format!(
                 "Nothing was done: @{who} said no to {}. Don't ask for it again in this run.",
                 c.tool
             )))
         }
         _ => {}
-    }
-    if !crate::mcp::can_manage(s, &crate::mcp::space_of(s, c.mcp)?, &person)? {
-        return Ok(Step::No(format!(
-            "Nothing was done: {} uses the sign-in of @{who}, who no longer runs this space. A space admin has to sign in to it again.",
-            c.name
-        )));
     }
     let asked: i64 = s.conn().query_row(
         "SELECT count(*) FROM srv_mcp_asks WHERE run = ?1",
@@ -440,17 +455,18 @@ pub(crate) async fn permission(
     srv: &Shared,
     mcp: &str,
     name: &str,
-    run: &str,
+    (account, run): (&str, &str),
     tool: &str,
     arguments: &Value,
 ) -> Result<Step, ApiError> {
     let until = tokio::time::Instant::now() + HOLD;
     let mut first = true;
     loop {
-        let (s2, m, n, r, t, a) = (
+        let (s2, m, n, by, r, t, a) = (
             srv.clone(),
             mcp.to_string(),
             name.to_string(),
+            account.to_string(),
             run.to_string(),
             tool.to_string(),
             arguments.clone(),
@@ -464,6 +480,7 @@ pub(crate) async fn permission(
                         mcp: &m,
                         name: &n,
                         run: &r,
+                        account: &by,
                         tool: &t,
                         arguments: &a,
                     },
@@ -523,6 +540,25 @@ pub(crate) fn says_nothing_ran(m: &Value) -> bool {
         && m["result"]["content"][0]["text"]
             .as_str()
             .is_some_and(|t| t.starts_with("Nothing has run yet"))
+}
+
+/// The sign-in a yes is for, as it is now: waiting for the yes takes a
+/// while, and someone else may have signed in meanwhile.
+pub(crate) fn secret_for(s: &Store, ask: &str) -> Result<String> {
+    s.conn()
+        .query_row(
+            "SELECT m.secret FROM srv_mcp m JOIN srv_mcp_asks a ON a.mcp = m.id
+             WHERE a.id = ?1 AND a.person = COALESCE(m.signed_by, m.created_by)",
+            [ask],
+            |r| r.get(0),
+        )
+        .optional()?
+        .context("forbidden: someone else signed in to this MCP server meanwhile")
+}
+
+/// What an agent is told when a change was sent and no answer came back.
+pub(crate) fn unknown(tool: &str) -> String {
+    format!("No answer came back, so {tool} may or may not have been done. Look at how things stand before you ask for it again, and say that you don't know.")
 }
 
 /// Gives a yes back when the MCP server did nothing with the call.

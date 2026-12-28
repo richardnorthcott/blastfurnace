@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex};
 struct Did {
     restarts: Vec<Value>,
     calls: usize,
+    /// Restarts, and hangs up without an answer.
+    hang_up: bool,
 }
 
 /// The connector: it wants its own token, and its owner's answer before
@@ -55,6 +57,10 @@ fn connector() -> (String, Arc<Mutex<Did>>) {
                     }
                     "service_action" => {
                         did.restarts.push(m["params"]["arguments"].clone());
+                        if did.hang_up {
+                            drop(did);
+                            panic!("hangs up, as a Mac does that goes to sleep");
+                        }
                         match did.restarts.len() {
                             1 => say("Nothing has run yet. The owner must answer. Code ABC123.\n\nLink for the owner: https://frontierstack.example/approve", true),
                             _ => say("Restarted on Air.", false),
@@ -265,6 +271,17 @@ impl Team {
             !found.is_null()
         });
         found
+    }
+
+    /// As if the ten minutes were over.
+    fn ten_minutes_later(&self) {
+        let db = self._dirs.1.path().join("server.db");
+        let n = blastfurnace_engine::Store::open(&db, &[9u8; 32])
+            .unwrap()
+            .conn()
+            .execute("UPDATE srv_mcp_asks SET expires_at = 1", [])
+            .unwrap();
+        assert_eq!(n, 1);
     }
 
     fn said(&self, run: &str) -> String {
@@ -478,4 +495,72 @@ fn one_post_per_problem_from_several_macs() {
     send(&secret, &alert("Air", "recovered", "", false));
     let (_, x) = send(&secret, &alert("Air", "problem", "", false));
     assert_eq!(x["did"], "posted", "{x}");
+}
+
+#[test]
+fn a_question_nobody_answers_is_asked_once() {
+    let t = team();
+    let (_, did) = t.connect("ask");
+    let (r, w) = t.run();
+    let card = t.card(&r);
+    t.ten_minutes_later();
+    assert_eq!(w.join().unwrap(), Outcome::Done);
+    let said = t.said(&r);
+    assert!(
+        said.contains("@aiko didn't answer within 10 minutes"),
+        "{said}"
+    );
+    // A yes that comes too late does nothing.
+    ok(&t.aiko, json!({"action": "sync"}));
+    err(
+        &t.aiko,
+        json!({"action": "card_action", "target": card["id"], "id": "approve", "confirmed": true}),
+    );
+    let post = floor_run(&t.aiko, &r)["post"].as_str().unwrap().to_string();
+    let asked = comments(&t.aiko, &post)
+        .iter()
+        .filter(|c| c["card"]["kind"] == "mcp_change")
+        .count();
+    assert_eq!(asked, 1);
+    assert!(did.lock().unwrap().restarts.is_empty());
+}
+
+#[test]
+fn a_yes_doesnt_outlive_the_apprentices_use_of_the_server() {
+    let t = team();
+    let (id, did) = t.connect("ask");
+    let (r, w) = t.run();
+    let card = t.card(&r);
+    ok(
+        &t.ken,
+        json!({"action": "mcp_grant", "mcp": id, "account": "@builder", "on": false}),
+    );
+    ok(&t.aiko, json!({"action": "sync"}));
+    // Too late or not, it changes nothing.
+    t.aiko.call_json(
+        &json!({"action": "card_action", "target": card["id"], "id": "approve", "confirmed": true})
+            .to_string(),
+    );
+    assert_eq!(w.join().unwrap(), Outcome::Done);
+    let said = t.said(&r);
+    assert!(said.contains("isn't granted to that Apprentice"), "{said}");
+    assert!(did.lock().unwrap().restarts.is_empty());
+}
+
+#[test]
+fn a_mac_that_goes_away_mid_change_isnt_sent_it_twice() {
+    let t = team();
+    let (_, did) = t.connect("ask");
+    did.lock().unwrap().hang_up = true;
+    let (r, w) = t.run();
+    let card = t.card(&r);
+    ok(&t.aiko, json!({"action": "sync"}));
+    ok(
+        &t.aiko,
+        json!({"action": "card_action", "target": card["id"], "id": "approve", "confirmed": true}),
+    );
+    assert_eq!(w.join().unwrap(), Outcome::Done);
+    let said = t.said(&r);
+    assert!(said.contains("may or may not have been done"), "{said}");
+    assert_eq!(did.lock().unwrap().restarts.len(), 1);
 }
