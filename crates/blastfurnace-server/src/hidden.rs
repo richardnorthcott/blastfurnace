@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS srv_stand_ins(
 "#;
 
 const STAND_IN_HANDLE: &str = "server-admin";
-const STAND_IN_NAME: &str = "Server admin";
+const STAND_IN_NAME: &str = blastfurnace_engine::HIDDEN_NAME;
 
 /// The accounts that are hidden, oldest first.
 pub fn ids(s: &Store) -> Result<Vec<String>> {
@@ -269,6 +269,8 @@ pub fn set(s: &Store, account: &str, hide: bool) -> Result<()> {
             avatar: None,
         })?;
     }
+    // The names of direct messages with them, for the web app and mail.
+    s.rename_direct_messages(&ids(s)?)?;
     db::bump_directory(s)?;
     db::audit(
         s,

@@ -1362,6 +1362,9 @@ struct EventsQuery {
     /// The `access.rev` the caller has: another one answers at once.
     #[serde(default)]
     access: Option<i64>,
+    /// The `directory_version` the caller has: another one answers at once.
+    #[serde(default)]
+    directory: Option<i64>,
 }
 
 async fn get_events(
@@ -1401,7 +1404,8 @@ async fn get_events(
             .tools_down
             .zip(down["rev"].as_i64())
             .is_some_and(|(has, now)| has != now)
-            || q.access.is_some_and(|has| access["rev"] != has);
+            || q.access.is_some_and(|has| access["rev"] != has)
+            || q.directory.is_some_and(|has| dir != has);
         if !entries.is_empty() || news || Instant::now() >= deadline {
             let next = entries.last().map(|e| e.seq).unwrap_or(last.max(q.since));
             return Ok(Json(json!({

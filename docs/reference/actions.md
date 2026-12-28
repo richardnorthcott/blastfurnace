@@ -99,7 +99,7 @@ don't edit it by hand.
 | `identity_link` | `{ticket}` | link the address or Git account a ticket proves to your account, so a later ticket finds it | `account` |
 | `identity_unlink` | `{host?}` | unlink your address, or the Git account at host | `account` |
 | `sign_out` | `{erase?}` | end the session; erase deletes the local library | `account` |
-| `sync` | `{wait?}` | send queued changes and fetch new ones | `read`<br>`publish` |
+| `sync` | `{wait?}` | send queued changes and fetch new ones; people_changed: true when someone joined, or has another name or picture | `read`<br>`publish` |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused | `read` |
 | `discard` | `{id}` | drop a refused change from the outbox | `person` |
 | `retry` |  | Try refused changes again | `publish` |

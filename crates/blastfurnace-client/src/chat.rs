@@ -367,7 +367,10 @@ fn dm(c: &Client, r: &Value) -> Result<Value> {
     c.submit_now(
         &space,
         Op::SpaceCreate {
-            name: name.chars().take(100).collect(),
+            name: name
+                .chars()
+                .take(blastfurnace_engine::DM_NAME_MAX)
+                .collect(),
             topic: String::new(),
             space_kind: SpaceKind::Dm,
             project: false,

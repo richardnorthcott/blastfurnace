@@ -89,7 +89,7 @@ pub const ACTIONS: &[Action] = &[
     ("identity_link", "{ticket}: link the address or Git account a ticket proves to your account, so a later ticket finds it", &[Cap::ManageAccount]),
     ("identity_unlink", "{host?}: unlink your address, or the Git account at host", &[Cap::ManageAccount]),
     ("sign_out", "{erase?}: end the session; erase deletes the local library", &[Cap::ManageAccount]),
-    ("sync", "{wait?}: send queued changes and fetch new ones", &[Cap::ReadMessages, Cap::PublishMessages]),
+    ("sync", "{wait?}: send queued changes and fetch new ones; people_changed: true when someone joined, or has another name or picture", &[Cap::ReadMessages, Cap::PublishMessages]),
     ("outbox", "Changes waiting to be sent, and ones the server refused", &[Cap::ReadMessages]),
     ("discard", "{id}: drop a refused change from the outbox", &[Cap::PersonsDecision]),
     ("retry", "Try refused changes again", &[Cap::PublishMessages]),
@@ -1156,6 +1156,12 @@ impl Client {
         let who = who.trim();
         if who.starts_with("a_") {
             return Ok(who.to_string());
+        }
+        // You go by the handle you sign in with, also while your account is
+        // hidden and the directory has another one for it.
+        let own = who.trim_start_matches('@').to_lowercase();
+        if let Some(me) = self.session()?.filter(|me| me.handle == own) {
+            return Ok(me.account);
         }
         self.with_store(|s| {
             s.account_by_handle(who)?

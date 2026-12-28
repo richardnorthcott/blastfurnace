@@ -92,7 +92,7 @@ don't edit by hand.
 | `device_history` | `{account?}` | a device log's entries, checked -> {account, valid, entries: [{n, gen, kind, role, device, name, by, basis, ts, head}]} |  | read-only | no | yes |
 | `people_keys` | `{account? or space?}` | people's device logs as this device pinned them (feature devices.log) -> [{account, handle, state: none\|ok\|changed\|conflict, log?: {gen, n, head}, unapproved: [device], note?}]. Only approved devices go into encrypted spaces; changed (they started again) and conflict (the server showed a log that isn't an extension of the one here) keep all their devices out |  | read-only | no | yes |
 | `verify_show` | `{account}` | what to compare with a person to verify them (feature devices.verify) -> {url: your own blastfurnace://verify link for a QR code, number: the safety number of you two (60 digits), person: as people_keys} |  | read-only | no | yes |
-| `sync` | `{wait?}` | send queued changes and fetch new ones |  |  | yes | yes |
+| `sync` | `{wait?}` | send queued changes and fetch new ones; people_changed: true when someone joined, or has another name or picture |  |  | yes | yes |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused |  | read-only | no | yes |
 | `retry` |  | Try refused changes again |  |  | no | yes |
 | `spaces` |  | Your spaces with unread counts; muted: true for spaces you muted, folder and folder_name for your own folders |  | read-only | yes | yes |

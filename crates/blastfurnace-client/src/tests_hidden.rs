@@ -108,6 +108,18 @@ fn the_team_no_longer_sees_a_hidden_admin() {
     let members = json!({"action": "members", "space": t.space});
     assert!(has(&ok(ken, members.clone()), "Rikkado Boss"));
 
+    // Direct messages with the admin, one of them a group with its own name.
+    register(&client(&t.dir, "mei"), &t.url, "mei", "Mei");
+    ok(ken, json!({"action": "sync"}));
+    ok(ken, json!({"action": "dm", "handles": ["rikkado"]}));
+    ok(
+        ken,
+        json!({"action": "dm", "handles": ["rikkado", "mei"], "name": "Launch crew"}),
+    );
+
+    // What Ken wrote comes back once; after this there is no news.
+    ok(ken, json!({"action": "sync"}));
+
     // Only server admins may.
     assert_eq!(
         ok(ken, json!({"action": "account_hidden"}))["can_hide"],
@@ -120,7 +132,14 @@ fn the_team_no_longer_sees_a_hidden_admin() {
     assert_eq!(v["hidden"], true);
     assert_eq!(v["signs_in_as"], "rikkado");
     assert_eq!(v["shown_as"]["handle"], "server-admin");
-    ok(ken, json!({"action": "sync"}));
+    // Ken's app is told, though nothing was written.
+    let r = ok(ken, json!({"action": "sync"}));
+    assert_eq!(
+        (&r["people_changed"], &r["applied"]),
+        (&json!(true), &json!(0)),
+        "{r}"
+    );
+    assert_eq!(ok(ken, json!({"action": "sync"}))["people_changed"], false);
 
     // Ken's device finds the admin in no list, and what the admin wrote is
     // a stand-in's.
@@ -166,9 +185,41 @@ fn the_team_no_longer_sees_a_hidden_admin() {
         assert!(e.to_string().contains("taken"), "{e}");
     }
 
-    // Shown again, everything is as it was.
-    hide(boss, false);
+    // Direct messages from before say who they're with by the new name, also
+    // on a device that reads them for the first time.
+    let phone = client(&t.dir, "phone");
+    ok(&phone, sign_in(&t.url, "ken"));
+    ok(&phone, json!({"action": "sync"}));
+    for c in [ken, &phone] {
+        for action in ["spaces", "lanes", "activity"] {
+            let v = ok(c, json!({"action": action})).to_string();
+            assert!(!v.contains("ikkado"), "{action}: {v}");
+        }
+        let v = ok(c, json!({"action": "spaces"})).to_string();
+        assert!(v.contains(r#""name":"Server admin""#), "{v}");
+        assert!(v.contains("Launch crew"), "{v}");
+    }
+    let v = read(ken, "/v1/view/spaces");
+    assert!(!v.contains("ikkado"), "{v}");
+
+    // Shown again, everything is as it was, and an app that waits for news
+    // hears it at once. (The phone's sign-in was news too.)
     ok(ken, json!({"action": "sync"}));
+    let began = std::time::Instant::now();
+    let r = std::thread::scope(|s| {
+        let waits = s.spawn(|| ken.sync(20).unwrap());
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        hide(boss, false);
+        waits.join().unwrap()
+    });
+    assert_eq!(r["people_changed"], true, "{r}");
+    let took = began.elapsed().as_secs();
+    assert!((1..10).contains(&took), "it took {took} s");
+    let v = ok(ken, json!({"action": "spaces"})).to_string();
+    assert!(
+        v.contains(r#""name":"Rikkado Boss""#) && !v.contains("Server admin"),
+        "{v}"
+    );
     assert!(has(&ok(ken, members), "Rikkado Boss"));
     assert_eq!(
         ok(ken, json!({"action": "account_hidden", "space": t.space}))["unlisted_here"],
@@ -207,6 +258,15 @@ fn a_hidden_admin_can_be_reached_and_keeps_working() {
         ok(&t.ken, json!({"action": "account_hidden", "space": dm}))["unlisted_here"],
         0
     );
+    // The admin still goes by their own handle to themselves; to Ken it's nobody's.
+    let task = json!({"action": "task", "space": t.space, "title": "Valves", "owner": "@rikkado"});
+    ok(&t.boss, task.clone());
+    err(&t.ken, task);
+    let presence = json!({"action": "presence", "handles": ["rikkado"]});
+    let v = ok(&t.boss, presence.clone());
+    assert_eq!(v.as_array().map(Vec::len), Some(1), "{v}");
+    let v = ok(&t.ken, presence);
+    assert_eq!(v.as_array().map(Vec::len), Some(0), "{v}");
     // Writing while hidden goes out under the stand-in's name.
     ok(
         &t.boss,

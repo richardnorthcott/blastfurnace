@@ -3021,6 +3021,10 @@
             "description": "The `access.rev` the caller has: another one answers at once.",
             "type": "integer"
           },
+          "directory": {
+            "description": "The `directory_version` the caller has: another one answers at once.",
+            "type": "integer"
+          },
           "limit": {
             "type": "integer"
           },
@@ -20839,6 +20843,16 @@
             }
           },
           {
+            "description": "The `directory_version` the caller has: another one answers at once.",
+            "in": "query",
+            "name": "directory",
+            "required": false,
+            "schema": {
+              "description": "The `directory_version` the caller has: another one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -38328,6 +38342,16 @@
             "required": false,
             "schema": {
               "description": "The `access.rev` the caller has: another one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `directory_version` the caller has: another one answers at once.",
+            "in": "query",
+            "name": "directory",
+            "required": false,
+            "schema": {
+              "description": "The `directory_version` the caller has: another one answers at once.",
               "type": "integer"
             }
           },

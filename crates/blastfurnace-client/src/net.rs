@@ -967,8 +967,16 @@ impl Client {
                 tools_down: v["tools_down_changed"].as_bool().unwrap_or(false),
                 caps: v["capabilities_changed"].as_bool().unwrap_or(false),
                 access: v["access_changed"].as_bool().unwrap_or(false),
+                people: v["people_changed"].as_bool().unwrap_or(false),
             })
-            .filter(|k| !k.notes.is_empty() || k.applied > 0 || k.tools_down || k.caps || k.access))
+            .filter(|k| {
+                !k.notes.is_empty()
+                    || k.applied > 0
+                    || k.tools_down
+                    || k.caps
+                    || k.access
+                    || k.people
+            }))
     }
 
     /// A kept note whose event was deleted since, or whose space this
@@ -1030,6 +1038,7 @@ impl Client {
         let down = out["tools_down_changed"].as_bool().unwrap_or(false);
         let caps = out["capabilities_changed"].as_bool().unwrap_or(false);
         let access = out["access_changed"].as_bool().unwrap_or(false);
+        let people = out["people_changed"].as_bool().unwrap_or(false);
         let kept = self.kept(account)?;
         if deliver {
             if let Some(k) = kept {
@@ -1044,11 +1053,12 @@ impl Client {
                 out["tools_down_changed"] = json!(down || k.tools_down);
                 out["capabilities_changed"] = json!(caps || k.caps);
                 out["access_changed"] = json!(access || k.access);
+                out["people_changed"] = json!(people || k.people);
                 self.with_store(|s| s.meta_delete(KEPT_NOTES))?;
             }
             return Ok(());
         }
-        if new.is_empty() && applied == 0 && !down && !caps && !access {
+        if new.is_empty() && applied == 0 && !down && !caps && !access && !people {
             return Ok(());
         }
         let k = kept.unwrap_or_default();
@@ -1059,7 +1069,7 @@ impl Client {
         let v = json!({
             "account": account, "notes": all, "applied": k.applied + applied,
             "tools_down_changed": k.tools_down || down, "capabilities_changed": k.caps || caps,
-            "access_changed": k.access || access,
+            "access_changed": k.access || access, "people_changed": k.people || people,
         })
         .to_string();
         self.with_store(|s| s.meta_set(KEPT_NOTES, &v))?;
@@ -1086,6 +1096,7 @@ impl Client {
         let mut caps_changed = false;
         let mut down_changed = false;
         let mut access_changed = false;
+        let mut people_changed = false;
         let mut wait = if pushed > 0 { 0 } else { wait.min(55) };
         // A second round when an MLS commit or a stale refusal needs the
         // outbox sent again and the space's state brought up to date.
@@ -1106,15 +1117,22 @@ impl Client {
                 let r = self.get(
                     &sess,
                     &format!(
-                        "/v1/events?since={cursor}&wait={wait}&limit=500&tools_down={}&access={}",
+                        "/v1/events?since={cursor}&wait={wait}&limit=500&tools_down={}&access={}{}",
                         self.tools_down_notice()?
                             .map_or(0, |t| t["rev"].as_i64().unwrap_or(0)),
-                        self.access_rev(&sess)?
+                        self.access_rev(&sess)?,
+                        // Not while it's unknown: every answer would come at once.
+                        if dirv >= 0 {
+                            format!("&directory={dirv}")
+                        } else {
+                            String::new()
+                        }
                     ),
                     Duration::from_secs(wait + 20),
                 )?;
                 if r["directory_version"].as_i64().unwrap_or(0) != dirv {
                     self.refresh_directory(&sess)?;
+                    people_changed = true;
                 }
                 // User groups and keywords, for the lanes: every few minutes.
                 let mine_at: i64 = self
@@ -1154,6 +1172,12 @@ impl Client {
                 wait = 0;
             }
 
+            if applied > 0 || people_changed {
+                self.with_store(|s| {
+                    let (_, hidden) = Client::hidden_accounts(s)?;
+                    s.rename_direct_messages(&hidden)
+                })?;
+            }
             self.check_redactions()?;
             if round == 1 {
                 break;
@@ -1202,7 +1226,7 @@ impl Client {
             }
         }
         let (pending, failed) = self.pending_count()?;
-        let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "tools_down_changed": down_changed, "access_changed": access_changed, "read_marks": read_marks });
+        let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "tools_down_changed": down_changed, "access_changed": access_changed, "people_changed": people_changed, "read_marks": read_marks });
         self.tell_newer(&mut out)?;
         Ok(out)
     }
@@ -1219,6 +1243,7 @@ struct KeptForApp {
     tools_down: bool,
     caps: bool,
     access: bool,
+    people: bool,
 }
 /// The most kept: a device away for long shows the newest.
 const KEPT_NOTES_MAX: usize = 200;

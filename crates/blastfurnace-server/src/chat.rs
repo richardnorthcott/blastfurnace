@@ -588,15 +588,17 @@ fn status_of(s: &Store, account: &str, handle: &str) -> Result<Value> {
 pub fn statuses(s: &Store, viewer: &str, handles: Option<&str>) -> Result<Value> {
     let mut out = vec![];
     let unlisted = crate::hidden::unlisted_for(s, viewer)?;
+    // You find yourself by the handle you sign in with, also while hidden.
+    let own = crate::hidden::own(s, viewer)?.map(|a| a.handle);
     for a in s.accounts()? {
         if a.handle == db::BOT_HANDLE || unlisted.contains(&a.id) {
             continue;
         }
         if let Some(hs) = handles {
             if !hs.split(',').any(|h| {
-                h.trim()
-                    .trim_start_matches('@')
-                    .eq_ignore_ascii_case(&a.handle)
+                let h = h.trim().trim_start_matches('@');
+                h.eq_ignore_ascii_case(&a.handle)
+                    || a.id == viewer && own.as_ref().is_some_and(|o| h.eq_ignore_ascii_case(o))
             }) {
                 continue;
             }

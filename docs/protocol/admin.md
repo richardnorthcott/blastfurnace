@@ -324,6 +324,10 @@ sign-in and invites, and what the first team's admins see of the others name
 nobody, or the stand-in. `GET /v1/admin/members` gives server admins the real
 name, with `hidden: true`.
 
+`GET /v1/events?…&directory=<version>` answers at once when the directory's
+version is another one, so waiting apps change the name right away; `sync`
+answers `people_changed`.
+
 Client actions: `account_hidden`, `account_hide`; `people` and `members`
 leave hidden accounts out, and mark them `hidden: true` for server admins.
 
