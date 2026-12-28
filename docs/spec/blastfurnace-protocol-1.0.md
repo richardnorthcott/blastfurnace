@@ -966,6 +966,7 @@ first (below):
 | `event_rsvp` | answer the community event the post announces: going, interested or none (*feature `events.rsvp`*) | no |
 | `forge_action` | comment on, label, close or reopen the pull request or issue the post is linked to; merge or review the pull request; merge the stack it is in, put it in or take it out of the merge queue, or approve, close or queue every open change of the swarm the post is | every press whose `do` isn't `comment` (close, reopen, label, merge, review, …) |
 | `form_submissions` | list a form's responses (space admins) | no |
+| `mcp_answer` | let an agent's run make the one change the card shows through a remote MCP server, or not; servers MUST take it only from the person whose sign-in the MCP server uses, once (*feature `mcp.changes`*) | every press whose `approve` isn't `false` |
 | `meeting_tasks` | make the meeting's action items to-dos on the post | no |
 | `poll_vote` | vote in the poll on the post (*feature `polls`*) | no |
 | `react` | react to the post or comment | no |
@@ -1875,13 +1876,14 @@ These features are specified, for now, only in the protocol reference
 `forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
 `forge.swarms`, `forge.tasks`, `forge.write`, `forms`, `hosting`,
 `integrations`, `integrations.events`, `keywords`, `library`, `logs`,
-`machines.search`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
-`needs`, `noise`, `pairing`, `pins`, `pins.mine`, `portfolios`,
-`quotas`, `reach`, `receipts`, `recurring`, `reminders`, `routing`,
-`run.chat`, `saved`, `scheduled`, `scim`, `search`, `signin.code`,
-`signin.email`, `signin.mfa`, `signin.passkey`, `signin.sso`,
-`signup.git`, `slack`, `smelter`, `sms.send`, `space_export`, `spend`,
-`sprints`, `sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
+`machines.search`, `mcp`, `mcp.changes`, `mcp.remote`, `meetings`,
+`memory`, `mute`, `needs`, `noise`, `pairing`, `pins`, `pins.mine`,
+`portfolios`, `quotas`, `reach`, `receipts`, `recurring`, `reminders`,
+`routing`, `run.chat`, `saved`, `scheduled`, `scim`, `search`,
+`signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
+`signin.sso`, `signup.git`, `slack`, `smelter`, `sms.send`,
+`space_export`, `space_hooks.frontierstack`, `spend`, `sprints`,
+`sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
 `tasks.subtask_rules`, `tasks.triage`, `tasks.versions`, `tasks.views`,
 `teams`, `terminals`, `time`, `tongs`, `tongs.kintone`, `tools`,
 `tools_down`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
