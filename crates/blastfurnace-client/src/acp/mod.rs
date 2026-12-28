@@ -17,6 +17,7 @@
 //! the client.
 
 pub mod docker;
+pub(crate) mod mcp;
 pub(crate) mod rpc;
 pub mod run;
 pub(crate) mod sandbox;

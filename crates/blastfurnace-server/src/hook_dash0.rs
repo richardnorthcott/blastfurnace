@@ -76,15 +76,15 @@ struct Issue {
 
 /// What a delivery makes of its issue's post.
 #[derive(Debug, PartialEq)]
-struct Shown {
-    title: String,
-    body: String,
-    card: Value,
-    done: bool,
+pub(crate) struct Shown {
+    pub title: String,
+    pub body: String,
+    pub card: Value,
+    pub done: bool,
 }
 
 /// At most `max` bytes of `t`, cut between characters.
-fn clip(t: &str, max: usize) -> String {
+pub(crate) fn clip(t: &str, max: usize) -> String {
     let t = t.trim();
     if t.len() <= max {
         return t.to_string();
@@ -96,7 +96,7 @@ fn clip(t: &str, max: usize) -> String {
     format!("{}…", &t[..end])
 }
 
-fn given(t: &Option<String>) -> Option<&str> {
+pub(crate) fn given(t: &Option<String>) -> Option<&str> {
     t.as_deref().map(str::trim).filter(|t| !t.is_empty())
 }
 
@@ -200,18 +200,19 @@ fn show(hook: &str, d: &Delivery) -> Result<Shown> {
     })
 }
 
-struct Known {
+pub(crate) struct Known {
     post: String,
     shown: String,
-    done: bool,
+    pub done: bool,
     /// Someone deleted the post, or it moved away.
-    gone: bool,
+    pub gone: bool,
+    pub at: i64,
 }
 
-fn known(s: &Store, hook: &str, issue: &str) -> Result<Option<Known>> {
+pub(crate) fn known(s: &Store, hook: &str, issue: &str) -> Result<Option<Known>> {
     s.conn()
         .query_row(
-            "SELECT i.post, i.shown, i.done, COALESCE(p.deleted, 1) FROM srv_hook_issues i
+            "SELECT i.post, i.shown, i.done, COALESCE(p.deleted, 1), i.at FROM srv_hook_issues i
              LEFT JOIN posts p ON p.id = i.post WHERE i.hook = ?1 AND i.issue = ?2",
             [hook, issue],
             |r| {
@@ -220,6 +221,7 @@ fn known(s: &Store, hook: &str, issue: &str) -> Result<Option<Known>> {
                     shown: r.get(1)?,
                     done: r.get(2)?,
                     gone: r.get::<_, i64>(3)? != 0,
+                    at: r.get(4)?,
                 })
             },
         )
@@ -241,6 +243,20 @@ fn keep(s: &Store, hook: &str, issue: &str, post: &str, shown: &str, done: bool)
     Ok(())
 }
 
+/// Drops what is known of an issue: its next delivery makes a new post.
+pub(crate) fn forget(s: &Store, hook: &str, issue: &str) -> Result<()> {
+    for table in ["srv_hook_issues", "srv_hook_seen_by"] {
+        s.conn().execute(
+            &format!("DELETE FROM {table} WHERE hook = ?1 AND issue = ?2"),
+            [hook, issue],
+        )?;
+    }
+    Ok(())
+}
+
+/// One delivery at a time, so two about a new issue don't both post it.
+pub(crate) static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Takes one delivery, its secret already checked.
 pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, ApiError> {
     let bad = |e: String| ApiError(StatusCode::BAD_REQUEST, format!("invalid: {e}"));
@@ -251,6 +267,18 @@ pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, Ap
         return Err(bad("data.issue.id is empty or too long".into()));
     }
     let new = show(&row.name, &d)?;
+    let _one = ONE.lock().await;
+    write(srv, row, Some(issue), new).await
+}
+
+/// Makes an issue's post, or brings it up to date; without an issue, a post
+/// of its own. [`ONE`] is held by the caller.
+pub(crate) async fn write(
+    srv: &Shared,
+    row: Row,
+    issue: Option<String>,
+    new: Shown,
+) -> Result<Value, ApiError> {
     let print = hex::encode(Sha256::digest(
         json!([new.title, new.body, new.card, new.done])
             .to_string()
@@ -259,12 +287,14 @@ pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, Ap
     let space = row.spaces.first().cloned().unwrap_or_default();
     let hook = row.id.clone();
 
-    // One delivery at a time, so two about a new issue don't both post it.
-    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _one = ONE.lock().await;
-
     let (s2, h2, i2) = (srv.clone(), hook.clone(), issue.clone());
-    let before = blocking(move || s2.with_store(|s| known(s, &h2, &i2))).await?;
+    let before = blocking(move || {
+        s2.with_store(|s| match &i2 {
+            Some(i) => known(s, &h2, i),
+            None => Ok(None),
+        })
+    })
+    .await?;
     let answer = |post: &str, what: &str| json!({"post": post, "link": link(post), "did": what});
     if let Some(k) = &before {
         if k.gone {
@@ -305,7 +335,9 @@ pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, Ap
         .await?;
     }
     let (s2, p2, done) = (srv.clone(), post.clone(), new.done);
-    blocking(move || s2.with_store(|s| keep(s, &hook, &issue, &p2, &print, done))).await?;
+    if let Some(issue) = issue {
+        blocking(move || s2.with_store(|s| keep(s, &hook, &issue, &p2, &print, done))).await?;
+    }
     Ok(answer(&post, what))
 }
 

@@ -616,7 +616,8 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   to apps (`butter:`, `mailto:`; the admin's list), never to
   `javascript:`, `data:` or `file:`. Features `integrations`,
   `rest.writes`, `space_hooks`, `space_hooks.dash0` (Dash0 alerts, one
-  post per issue), `cards.links`; guide in
+  post per issue), `space_hooks.frontierstack` (FrontierStack alerts, one
+  post per problem from several Macs), `cards.links`; guide in
   [INTEGRATIONS.md](INTEGRATIONS.md).
 - **Automations with n8n and Zapier.** An integration token with the
   `events` scope hears of new posts, replies, tasks, finished tasks,
@@ -757,7 +758,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   Apprentices that may use it. Calls go through the server, which holds
   the tokens, and every tool call is in the run's log. `mcp_config` gives
   Claude Code or Codex workers a configuration that goes through
-  Blastfurnace. Feature `mcp`.
+  Blastfurnace. Feature `mcp`. Each server is read-only for agents, asks
+  the person whose sign-in it uses before each change, or allows
+  everything (`mcp_changes`, feature `mcp.changes`). ACP Apprentices get
+  the servers granted to them when a run starts.
 - **Jujutsu changes.** Posts link to a jj change rather than a commit, so
   the link survives every amend and rebase. `jj_publish` tells the server
   which commits belong to which change; a pull request's post then links

@@ -17,6 +17,19 @@ All notable changes are recorded here. The format follows
   repeats for the same server version. Actions a server is too old for are
   refused before they are sent (`server_too_old`). A test fails when a new
   feature, action, op or route doesn't declare its versions.
+- **What agents may change through an MCP server** (`mcp.changes`): each
+  remote MCP server has a rule, set with `mcp_changes` or when it is added.
+  `read` passes only tools the MCP server marks as reading, `ask` also
+  others, each call once the person whose sign-in it uses allows it on the
+  post, and `allow` everything, as before. Servers added earlier stay on
+  `allow`.
+- **MCP servers reach ACP Apprentices**: an agent that takes MCP servers
+  over HTTP gets the ones granted to its Apprentice when a run starts,
+  through an address on the node that is good for that run. It is given no
+  token, and a run whose policy allows no network gets none.
+- **Alerts from FrontierStack** (`space_hooks.frontierstack`): a space hook
+  of kind `frontierstack` keeps one post per problem, however many Macs
+  report it, and resolves it when none does any more.
 
 ## [1.0.7] - 2026-12-29
 

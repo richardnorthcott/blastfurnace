@@ -377,9 +377,10 @@ doc comment, if it has one.
 | `/v1/mail/status` | POST: `status_route` | [9.4 Project mail and email replies](../spec/blastfurnace-protocol-1.0.md#94-project-mail-and-email-replies)<br>[Project mail (mail)](../protocol/mail.md#project-mail-mail) | [mail/delivery.rs](../../crates/blastfurnace-server/src/mail/delivery.rs) |
 | `/v1/mail/unsubscribe/{token}` | GET: `unsub_page`<br>POST: `unsub_post` | [Project mail (mail)](../protocol/mail.md#project-mail-mail) | [mail/unsubscribe.rs](../../crates/blastfurnace-server/src/mail/unsubscribe.rs) |
 | `/v1/mcp` | GET: `list_route`<br>POST: `add_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
+| `/v1/mcp-asks/{id}` | POST: `answer_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/calls` | GET: `calls_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/oauth` | GET: `oauth_back` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
-| `/v1/mcp/{id}` | DELETE: `remove_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
+| `/v1/mcp/{id}` | DELETE: `remove_route`<br>PUT: `set_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/grants` | PUT: `grant_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/rpc` | POST: `rpc` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/sign_in` | POST: `sign_in_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |

@@ -166,6 +166,12 @@ struct Driver<'a> {
     asking: Option<Instant>,
     /// Where it asks for secrets (feature `agents.secret_requests`).
     desk: Rc<RefCell<Option<Desk<'a>>>>,
+    iso: std::sync::Arc<crate::isolation::Wrapper>,
+    space: String,
+    /// Where the agent reaches its MCP servers when nothing holds the run to
+    /// a port, and the session they are asked with.
+    mcp_port: Option<crate::isolation::proxy::Proxy>,
+    mcp_session: Option<super::mcp::Session>,
 }
 
 /// Status reactions on the ask (or the post): 👀 picked up, then ✅ or ❌.
@@ -472,6 +478,10 @@ pub fn work_lent(
             cut_short: false,
             asking: None,
             desk: desk.clone(),
+            iso: iso.clone(),
+            space: space.clone(),
+            mcp_port: None,
+            mcp_session: None,
         };
         let r = d.converse(&prompt);
         match r {
@@ -794,9 +804,13 @@ impl Driver<'_> {
             self.team = Some(Default::default());
         }
         self.log.push(json!({"kind": "agent", "info": init["agentInfo"], "capabilities": init["agentCapabilities"]}));
+        let servers = match init["agentCapabilities"]["mcpCapabilities"]["http"] == true {
+            true => self.mcp_servers(),
+            false => json!([]),
+        };
         let id = self.conn.request(
             "session/new",
-            json!({"cwd": self.sb.root, "mcpServers": []}),
+            json!({"cwd": self.sb.root, "mcpServers": servers}),
         )?;
         let new = match self.wait(id, Some(SETUP), "session/new")? {
             Some(v) => v,
@@ -852,6 +866,52 @@ impl Driver<'_> {
             self.cur.clear();
             self.sign(&self.state_now(), &self.summary_now());
         }
+    }
+
+    /// The MCP servers granted to the agent, as `session/new` takes them. A
+    /// run goes on without them if they can't be had.
+    fn mcp_servers(&mut self) -> Value {
+        let none = json!([]);
+        let network = self.iso.enforced.network.clone();
+        if network == "none" {
+            return none;
+        }
+        let agent = self.run["agent"]["id"].as_str().unwrap_or("");
+        let super::mcp::Way {
+            relay,
+            paths,
+            session,
+        } = match super::mcp::relay(self.c, &self.space, agent, &self.run_id) {
+            Ok(Some(x)) => x,
+            Ok(None) => return none,
+            Err(e) => {
+                self.log
+                    .push(json!({"kind": "mcp", "error": e.to_string()}));
+                return none;
+            }
+        };
+        let port = match self.iso.own_port() {
+            Some(p) => {
+                p.relay(relay);
+                p.port()
+            }
+            // Nothing holds the run to one port, so it has its own, which
+            // leads to no other host.
+            None => match crate::isolation::proxy::Proxy::start(vec![]) {
+                Ok(p) => {
+                    p.relay(relay);
+                    let port = p.port();
+                    self.mcp_port = Some(p);
+                    port
+                }
+                Err(_) => return none,
+            },
+        };
+        self.mcp_session = Some(session);
+        self.log.push(
+            json!({"kind": "mcp", "servers": paths.iter().map(|(n, _)| n).collect::<Vec<_>>()}),
+        );
+        super::mcp::servers(port, &paths)
     }
 
     fn secret_waits(&self) -> bool {
@@ -1324,6 +1384,9 @@ impl Driver<'_> {
     /// Looks at the run. `false`: drop it.
     fn check(&mut self) -> Result<bool> {
         self.last_check = Instant::now();
+        if let Some(s) = &self.mcp_session {
+            s.renew(self.c);
+        }
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
             self.timed_out = true;
             return Ok(false);
