@@ -113,15 +113,18 @@ question is a comment by @furnace on the run's post, with a card of kind
 known secrets blacked out. A yes is for the same tool and arguments, in
 that run, once, for ten minutes. The call waits up to 45 seconds for it,
 then tells the agent to call again. Without a run there is nowhere to ask,
-so the call is refused. Removing the server, a new sign-in or another rule
-ends what was asked or allowed.
+so the call is refused. Removing the server, taking it
+from the Apprentice, the run's end, a new sign-in or another rule ends what
+was asked or allowed. When nobody answers in ten minutes the question
+lapses, and the agent is told to leave the change for later.
 
 The MCP server's own approvals come after this. When it answers that its
 owner has to open a page first and nothing has run yet
 (`URLElicitationRequiredError`, `input_required`, or a tool error that
 starts with "Nothing has run yet"), the yes still counts for the same call
 afterwards, and the agent gets the page's address as text. After any other
-answer, or none, it is used up, so nothing is done twice.
+answer, or none, it is used up, so nothing is done twice. When none came,
+the agent is told that the change may or may not have been made.
 
 **ACP agents.** A node gives an agent whose `initialize` answer has
 `mcpCapabilities.http` the servers granted to its Apprentice, in

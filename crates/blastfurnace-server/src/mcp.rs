@@ -533,7 +533,7 @@ pub fn remove(s: &Store, actor: &str, id: &str) -> Result<()> {
 }
 
 /// Who a call is for: `(agent, run)`, or an error when nothing was granted.
-fn allowed(
+pub(crate) fn allowed(
     s: &Store,
     account: &str,
     id: &str,
@@ -911,12 +911,22 @@ async fn rpc(
                 let step = match (rule, &run) {
                     (Rule::Ask, Some(run)) => {
                         let args = &parsed["params"]["arguments"];
-                        mcp_changes::permission(&srv, &id, &name, run, &tool, args).await?
+                        mcp_changes::permission(&srv, &id, &name, (&a.account, run), &tool, args)
+                            .await?
                     }
                     _ => Step::No(mcp_changes::read_only(&name, &tool)),
                 };
                 match step {
-                    Step::Go(ask) => yes = Some(ask),
+                    Step::Go(ask) => {
+                        let (srv2, ask2) = (srv.clone(), ask.clone());
+                        let now = blocking(move || {
+                            srv2.with_store(|s| mcp_changes::secret_for(s, &ask2))
+                        })
+                        .await?;
+                        let now: Value = serde_json::from_str(&now).unwrap_or_default();
+                        token = now["access_token"].as_str().map(str::to_string);
+                        yes = Some(ask);
+                    }
                     Step::No(why) => {
                         if let Some(c) = called {
                             c.note(&srv, 0, Some(why.chars().take(300).collect()))
@@ -964,9 +974,18 @@ async fn rpc(
         }
         r.send()
     };
-    let mut resp = send(token.clone())
-        .await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the MCP server: {e}")))?;
+    let mut resp = match send(token.clone()).await {
+        Ok(r) => r,
+        Err(e) if yes.is_some() && !e.is_connect() => {
+            return lost(&srv, called, started, &parsed["id"], &e.to_string()).await
+        }
+        Err(e) => {
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("the MCP server: {e}"),
+            ))
+        }
+    };
     if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
         if let Some(t) = refresh(&srv, &id).await? {
             resp = send(Some(t))
@@ -987,9 +1006,18 @@ async fn rpc(
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
     let mut ctype = ctype;
-    let mut bytes = crate::outbound::read_capped(resp, MAX_ANSWER)
-        .await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the MCP server: {e}")))?;
+    let mut bytes = match crate::outbound::read_capped(resp, MAX_ANSWER).await {
+        Ok(b) => b,
+        Err(e) if yes.is_some() => {
+            return lost(&srv, called, started, &parsed["id"], &e.to_string()).await
+        }
+        Err(e) => {
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("the MCP server: {e}"),
+            ))
+        }
+    };
     if let Some(ask) = yes {
         // Its own approval comes first: nothing has run, so the yes given
         // here still counts for the same call after that.
@@ -1038,6 +1066,23 @@ async fn rpc(
         out.headers_mut().insert("mcp-session-id", sid);
     }
     Ok(out)
+}
+
+/// A change someone said yes to was sent, and the answer never came.
+async fn lost(
+    srv: &Shared,
+    called: Option<Called>,
+    started: std::time::Instant,
+    id: &Value,
+    why: &str,
+) -> Result<Response, ApiError> {
+    let tool = called.as_ref().map(|c| c.tool.clone()).unwrap_or_default();
+    if let Some(c) = called {
+        let err = format!("no answer: {why}").chars().take(300).collect();
+        c.note(srv, started.elapsed().as_millis() as i64, Some(err))
+            .await?;
+    }
+    Ok(Json(mcp_changes::told(id, &mcp_changes::unknown(&tool))).into_response())
 }
 
 /// The tool calls of a run, or of a server (space admins).
