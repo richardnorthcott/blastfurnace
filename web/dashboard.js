@@ -135,7 +135,7 @@ async function api(method, path, body, token = session?.token) {
   // Sensitive admin changes need the password typed in the last few
   // minutes: ask for it once, then try again.
   if (r.status === 403 && v.code === "reauth_required" && token && path !== "/v1/session/reauth") {
-    const password = window.prompt("This change needs your password again.");
+    const password = await askPassword();
     if (password) {
       try {
         await api("POST", "/v1/session/reauth", { password }, token);
@@ -166,6 +166,7 @@ function clear() {
   $("invite-out").hidden = true;
   $("invite-code").value = "";
   if ($("confirm").open) $("confirm").close("no");
+  if ($("reauth").open) $("reauth").close("no");
   if ($("access").open) $("access").close("no");
   choices = null;
   people = [];
@@ -698,6 +699,23 @@ $("team-form").addEventListener("submit", async (e) => {
 });
 
 // --- administration ------------------------------------------------------------------------
+
+// The password, typed hidden, or "" when cancelled.
+function askPassword() {
+  const d = $("reauth");
+  const input = $("reauth-password");
+  input.value = "";
+  d.returnValue = "no";
+  d.showModal();
+  input.focus();
+  return new Promise((ok) => {
+    d.addEventListener("close", () => {
+      const v = d.returnValue === "yes" ? input.value : "";
+      input.value = "";
+      ok(v);
+    }, { once: true });
+  });
+}
 
 // typed: a word to type before the answer can be yes.
 function ask(title, text, yes, typed = "") {

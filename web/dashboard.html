@@ -143,6 +143,14 @@
       <div class="row end"><button value="no" class="quiet">Cancel</button> <button value="yes" id="confirm-yes"></button></div>
     </form>
   </dialog>
+  <dialog id="reauth" aria-labelledby="reauth-title">
+    <form method="dialog">
+      <h2 id="reauth-title">Your password again</h2>
+      <p>This change needs your password again.</p>
+      <label>Password <input id="reauth-password" type="password" autocomplete="current-password"></label>
+      <div class="row end"><button value="no" class="quiet">Cancel</button> <button value="yes">Go on</button></div>
+    </form>
+  </dialog>
   <dialog id="access" aria-labelledby="access-title">
     <form method="dialog">
       <h2 id="access-title"></h2>

@@ -173,9 +173,28 @@ pub struct Report {
     pub shared_port: Option<u16>,
 }
 
-/// The memory this process uses now (on macOS and elsewhere, the most it
-/// has used).
+/// The memory this process uses now (resident; elsewhere than Linux and
+/// macOS, the most it has used).
 pub fn memory_now() -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_taskinfo is plain numbers; all zeros is a valid value.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        // SAFETY: proc_pidinfo writes at most `size` bytes into `info`.
+        let n = unsafe {
+            libc::proc_pidinfo(
+                std::process::id() as libc::c_int,
+                libc::PROC_PIDTASKINFO,
+                0,
+                (&mut info as *mut libc::proc_taskinfo).cast(),
+                size,
+            )
+        };
+        if n == size {
+            return Some(info.pti_resident_size);
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         let t = std::fs::read_to_string("/proc/self/statm").ok()?;
@@ -1653,6 +1672,34 @@ pub fn routes() -> Router<Shared> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a Mac, "now" is what the process holds now, not its peak: it
+    /// goes down again after a large block is given back.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn memory_now_is_not_the_peak_on_a_mac() {
+        const LEN: usize = 256 << 20;
+        let before = memory_now().unwrap();
+        // SAFETY: an anonymous private mapping, written within its length
+        // and unmapped once.
+        unsafe {
+            let p = libc::mmap(
+                std::ptr::null_mut(),
+                LEN,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            );
+            assert_ne!(p, libc::MAP_FAILED);
+            std::ptr::write_bytes(p.cast::<u8>(), 1, LEN);
+            let during = memory_now().unwrap();
+            assert!(during > before + (LEN as u64 / 2), "{before} {during}");
+            libc::munmap(p, LEN);
+            let after = memory_now().unwrap();
+            assert!(after + (LEN as u64 / 2) < during, "{during} {after}");
+        }
+    }
 
     fn plan() -> Plan {
         Plan {
