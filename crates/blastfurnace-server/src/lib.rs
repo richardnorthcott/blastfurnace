@@ -62,6 +62,7 @@ pub mod forms;
 pub mod guard;
 mod hook_dash0;
 pub mod hosting;
+mod hook_frontierstack;
 pub mod hub;
 pub mod integration_events;
 pub mod integrations;
@@ -72,6 +73,7 @@ pub mod logs;
 pub mod machines;
 pub mod mail;
 pub mod mcp;
+mod mcp_changes;
 pub mod meetings;
 pub mod mesh;
 pub mod mfa;
@@ -789,6 +791,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("machines.search", 1),
     ("mail", 2),
     ("mcp", 1),
+    ("mcp.changes", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
     ("memory", 1),
@@ -835,6 +838,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("space_export", 1),
     ("space_hooks", 1),
     ("space_hooks.dash0", 1),
+    ("space_hooks.frontierstack", 1),
     ("spend", 1),
     ("sprints", 1),
     ("sprints.schedule", 1),

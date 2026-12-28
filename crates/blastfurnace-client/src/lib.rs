@@ -195,6 +195,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("machines.search", 1),
     ("mail", 2),
     ("mcp", 1),
+    ("mcp.changes", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
     ("memory", 1),
@@ -241,6 +242,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("space_export", 1),
     ("space_hooks", 1),
     ("space_hooks.dash0", 1),
+    ("space_hooks.frontierstack", 1),
     ("spend", 1),
     ("sprints", 1),
     ("sprints.schedule", 1),
@@ -810,6 +812,8 @@ mod tests_e2ee;
 mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
+#[cfg(test)]
+mod tests_frontierstack;
 #[cfg(test)]
 mod tests_gitcafe;
 #[cfg(test)]

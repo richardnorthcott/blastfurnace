@@ -1553,6 +1553,7 @@ pub const CARD_ACTIONS: &[&str] = &[
     "event_rsvp",
     "forge_action",
     "form_submissions",
+    "mcp_answer",
     "meeting_tasks",
     "poll_vote",
     "react",

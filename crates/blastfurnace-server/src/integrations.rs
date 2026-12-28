@@ -93,7 +93,7 @@ pub const TOKEN_PREFIX: &str = "bfit_";
 pub const SCOPES: &[&str] = &["comment", "events", "post", "read", "sms", "task", "upload"];
 
 /// What a space hook makes.
-pub const HOOK_KINDS: &[&str] = &["card", "comment", "dash0", "post"];
+pub const HOOK_KINDS: &[&str] = &["card", "comment", "dash0", "frontierstack", "post"];
 
 /// How far a hook delivery's timestamp may be from the server's clock.
 const HOOK_WINDOW_SECS: i64 = 300;
@@ -724,7 +724,7 @@ pub fn create_hook(
     let kind = req["kind"].as_str().unwrap_or("post");
     ensure!(
         HOOK_KINDS.contains(&kind),
-        "invalid: kind is post, comment, card or dash0"
+        "invalid: kind is post, comment, card, dash0 or frontierstack"
     );
     let n: i64 = s.conn().query_row(
         "SELECT count(*) FROM srv_integrations WHERE kind = 'hook' AND spaces = ?1",
@@ -1565,8 +1565,11 @@ fn verify_hook(
         return Ok(Err(ApiError(StatusCode::NOT_FOUND, "not found".into())));
     };
     let secret = r.secret.clone().unwrap_or_default();
-    if r.scopes.iter().any(|k| k == "dash0") {
-        // Dash0 can't sign, only send a header it was given. Digests are
+    if r.scopes
+        .iter()
+        .any(|k| k == "dash0" || k == "frontierstack")
+    {
+        // These can't sign, only send a header it was given. Digests are
         // compared, so how long that takes says nothing about the secret.
         if bearer.is_empty() || sha(bearer) != sha(&secret) {
             return Ok(Err(ApiError(
@@ -1656,6 +1659,9 @@ async fn deliver(
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, format!("invalid: JSON: {e}")))?;
     if row.scopes.iter().any(|k| k == "dash0") {
         return Ok(Json(crate::hook_dash0::take(&srv, row, raw).await?));
+    }
+    if row.scopes.iter().any(|k| k == "frontierstack") {
+        return Ok(Json(crate::hook_frontierstack::take(&srv, row, raw).await?));
     }
     if raw.get("actions").is_some() || raw.get("card").is_some() {
         return Err(ApiError(

@@ -705,3 +705,50 @@ fn a_whole_machine_is_only_a_preference() {
     let min = policy(serde_json::json!({"isolation_min": "process"}));
     assert!(level(&whole(Level::None, true), &min) >= Level::Process);
 }
+
+/// The filter's port answers for the run too, however the agent's program
+/// asks, and still leads nowhere else.
+#[test]
+fn the_filters_port_answers_for_the_run() {
+    use super::proxy::{Asked, Proxy, Relay, Told};
+    use std::io::{Read, Write};
+    let p = Proxy::start(vec![]).unwrap();
+    let ask = |t: String| {
+        let mut c = std::net::TcpStream::connect(("127.0.0.1", p.port())).unwrap();
+        c.write_all(t.as_bytes()).unwrap();
+        let mut s = String::new();
+        let _ = c.read_to_string(&mut s);
+        s
+    };
+    let post = |target: &str, rest: &str| format!("POST {target} HTTP/1.1\r\nHost: x\r\n{rest}");
+    assert!(ask(post("/mcp/s/1", "Content-Length: 2\r\n\r\nhi")).contains(" 403 "));
+    p.relay(Relay::new(16, |a: &Asked| {
+        (a.path == "/mcp/s/1").then(|| Told {
+            status: 200,
+            headers: vec![("content-type".into(), "text/plain".into())],
+            body: [b"got ", a.body.as_slice()].concat(),
+        })
+    }));
+    let own = format!("http://127.0.0.1:{}/mcp/s/1", p.port());
+    for target in ["/mcp/s/1", own.as_str()] {
+        assert!(ask(post(target, "Content-Length: 2\r\n\r\nhi")).ends_with("got hi"));
+    }
+    assert!(ask(post(
+        "/mcp/s/1",
+        "Transfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n1\r\n!\r\n0\r\n\r\n"
+    ))
+    .ends_with("got hi!"));
+    assert!(ask(post("/mcp/s/1", "Content-Length: 17\r\n\r\n")).contains(" 400 "));
+    assert!(ask(post(
+        "/mcp/s/1",
+        "Transfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n"
+    ))
+    .contains(" 400 "));
+    assert!(ask(post("/mcp/x/1", "Content-Length: 0\r\n\r\n")).contains(" 404 "));
+    assert!(ask(post(
+        "http://example.com/mcp/s/1",
+        "Content-Length: 0\r\n\r\n"
+    ))
+    .contains(" 403 "));
+    assert!(ask("CONNECT example.com:443 HTTP/1.1\r\n\r\n".into()).contains(" 403 "));
+}

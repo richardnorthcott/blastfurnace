@@ -405,6 +405,25 @@ Whole actions of that kind aren't listed in `tools/list` either. Send
 contents instead (`files`, `text`, `csv`); paths work only in the app or
 CLI on the person's own computer.
 
+## Remote MCP servers
+
+A remote MCP server acts with the rights of the person who signed in to
+it, so what agents may do through it is a rule of its own (`read`, `ask`
+or `allow`, feature `mcp.changes`), enforced by the server on every call:
+
+- `read` and `ask` go by the MCP server's own marks. An MCP server that
+  lies about its tools isn't stopped by them; connect ones you trust.
+- Under `ask` only the person whose sign-in it is can say yes, to one call
+  with the arguments shown, once. Neither running the space nor an admin
+  of the server is enough. Their answer is checked by account, so a
+  program that runs as that person with no isolation could give it, as it
+  could do anything else in their name.
+- `allow` is what servers added before had, and stays the default for one
+  added without a rule.
+- An ACP agent reaches the servers granted to its Apprentice through its
+  node, at an address with a secret that ends with the run. Other programs
+  on that machine can connect to the port, but not without the secret.
+
 ## Coding-agent conversations
 
 `agent_transcript_read`, `agent_transcripts` and `code_workspace_read`
