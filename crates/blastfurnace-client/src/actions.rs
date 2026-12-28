@@ -18,7 +18,7 @@ use std::time::Duration;
 pub const ACTIONS: &[Action] = &[
     ("status", "Who is signed in, sync state, items that need a newer version, device fingerprint", &[Cap::ReadMessages]),
     ("server_info", "{server}: what a server is: its protocol versions, software version and features", &[Cap::ReadMessages]),
-    ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has", &[Cap::ReadMessages]),
+    ("capabilities", "What this app and its server can use together: protocol version, shared features, features only one side has, and `updates`: {app: [...], server: [...]}, what this app and the server are too old for, each {feature, version, title?, release?}", &[Cap::ReadMessages]),
     ("sign_in", "{server, handle?, password?, code?, passkey?, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify, sso_finish) that leads to one account; the password is needed (or pair the device), except with a ticket from single sign-on. code: the second factor's code (authenticator app or recovery code), after an error with code mfa_required; or passkey: the browser's answer to navigator.credentials.get for passkey_options. link: true links the ticket's address or Git account to the account", &[Cap::ManageAccount]),
     ("register", "{server, handle, name, password, invite?, ticket?, setup_token?}: an invite, or a ticket from email_verify or git_verify whose answer said may_register; the new account keeps the ticket's address or Git account and joins the spaces of its invites. On a server whose server_info says setup.needed, only setup_token (bfsetup_…, from the file setup-token in its data folder or its console) registers, and makes the first server admin; refused otherwise with code setup_required -> {account, handle, name, server, admin, spaces, session}", &[Cap::ManageAccount]),
     ("mfa_status", "Your second factor (feature signin.mfa): {totp, on_at, recovery_left, required}", &[Cap::ManageAccount]),
@@ -1315,6 +1315,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
     if c.is_server_side() {
         refuse_local(action, r)?;
     }
+    crate::needs::check_action(c, action)?;
     match action {
         "find_server" => {
             let known: Vec<String> = c.session()?.map(|s| vec![s.server]).unwrap_or_default();

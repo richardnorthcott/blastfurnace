@@ -75,6 +75,7 @@ pub mod mcp;
 pub mod meetings;
 pub mod mesh;
 pub mod mfa;
+pub mod needs;
 pub mod onboarding;
 pub mod outbound;
 pub mod outside;
@@ -588,6 +589,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(quotas::routes())
         .merge(dashboard::routes())
         .merge(upkeep::routes())
+        .merge(needs::routes())
         .merge(meetings::routes())
         .merge(onboarding::routes())
         .merge(sso::routes())
@@ -792,6 +794,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("memory", 1),
     ("moderation", 1),
     ("mute", 1),
+    ("needs", 1),
     ("nodes", 1),
     ("noise", 1),
     ("pairing", 1),
@@ -907,7 +910,11 @@ fn capabilities_now(srv: &Server) -> Capabilities {
 }
 
 async fn well_known(State(srv): State<Shared>) -> Json<Value> {
-    let mut v = serde_json::to_value(capabilities_now(&srv)).unwrap_or_else(|_| json!({}));
+    let caps = capabilities_now(&srv);
+    let mut v = serde_json::to_value(&caps).unwrap_or_else(|_| json!({}));
+    // Outside the digest: both follow from the features and the software.
+    v["needs"] = blastfurnace_proto::features::for_apps(&caps);
+    v["off"] = json!(blastfurnace_proto::features::off(&caps));
     if let Ok(o) = srv.with_store(|s| onboarding::well_known(s)) {
         v["onboarding"] = o;
     }

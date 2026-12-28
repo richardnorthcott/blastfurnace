@@ -199,6 +199,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   admin can reword while it holds. It outlives a restart, and only a person
   lifts it; the paused runs then go on, or wait to be resumed one by one.
   `tools_down`, `tools_down_order`, `tools_down_notice`, `tools_down_lift`.
+- **Who needs updating** (`needs`). When an app is older than what the
+  server offers, it can say which features an update brings. When the
+  server is the older one, its admins get one message from @furnace with
+  what's missing and how to update, whoever ran into it first.
 - **Intake forms.** A space admin builds a form (in the server's form
   builder page, or with actions): title, description, up to 20 fields
   (short or long text, choice, multiple choice, email, date, number,

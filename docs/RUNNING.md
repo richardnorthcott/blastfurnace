@@ -834,7 +834,9 @@ be reachable by everyone:
 version, and, if you turn on "Look for new versions" (`update_check`; it
 asks GitHub once a day and sends nothing about the server), when a newer
 one is out and the steps to update this install. The server never updates
-itself. Restart Server works where something starts the server again:
+itself. When people's apps have
+features this server is too old for, each admin gets one direct message from
+@furnace saying which, with the same steps. Restart Server works where something starts the server again:
 Homebrew's service (`brew services start blastfurnace`) does, and so do
 the Docker Compose file and a systemd unit with `Restart=always` once you
 tell the server so with `BLASTFURNACE_SUPERVISOR`:

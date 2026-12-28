@@ -655,6 +655,11 @@ fn to_close(s: &str, at: usize) -> &str {
     &s[at..]
 }
 
+/// The paths of [`http_routes`], for `tests_needs`.
+pub(crate) fn route_paths() -> BTreeSet<String> {
+    http_routes().into_iter().map(|r| r.path).collect()
+}
+
 /// Every `.route("PATH", method(handler)…)` in the server's code (tests
 /// left out), sorted by path. Axum keeps its table private, so the
 /// routes are read from the source; every route is a string literal.

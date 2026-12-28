@@ -66,6 +66,7 @@ impl Client {
             "mfa_required",
             "setup_required",
             "outside_areas",
+            "app_too_old",
         ] {
             if body["code"] == code {
                 let rest = msg
@@ -355,6 +356,7 @@ impl Client {
             "server": info,
             "client": client,
             "agreement": agreement,
+            "updates": crate::needs::updates(&info),
             "fresh": fresh,
         }))
     }
@@ -1168,6 +1170,12 @@ impl Client {
         // Secrets given to runs that have ended since.
         if let Err(e) = crate::secrets::tidy(self) {
             eprintln!("secrets: {e:#}");
+        }
+        // What the server is too old for, once.
+        if let Err(e) = crate::needs::tell(self, &sess) {
+            if !e.to_string().starts_with("offline") {
+                eprintln!("needs: {e:#}");
+            }
         }
         let (pending, failed) = self.pending_count()?;
         let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "tools_down_changed": down_changed, "access_changed": access_changed, "read_marks": read_marks });

@@ -1,0 +1,330 @@
+// SPDX-FileCopyrightText: 2026 Enfour, Inc.
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception
+
+//! What each new feature needs from the app and from the server.
+//!
+//! [`capabilities`](crate::capabilities) says which features each side has.
+//! This table adds, for every feature made or raised after 1.0.5, the first
+//! release that has it on each side, so whoever is too old can be told:
+//!
+//! - **The app is too old:** the server lists what each feature needs from
+//!   an app in its well-known document (`needs`), so an app from before the
+//!   feature can still name it and say that it wants updating.
+//! - **The server is too old:** the client core refuses an action before it
+//!   is sent, with the code `server_too_old`, and tells the server once
+//!   (`POST /v1/needs`), which tells its admins.
+//!
+//! A feature is declared here in the same change that adds its name to
+//! `FEATURES` and `CLIENT_FEATURES`. Tests fail when a feature, a client
+//! action, an op or a route that wasn't in 1.0.5 isn't in this table.
+
+use crate::capabilities::Capabilities;
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+/// For `server` and `app`: the release being worked on. `scripts/release.sh`
+/// refuses to build until each is the release's own number.
+pub const NEXT: &str = "next";
+
+/// One feature at one version. A feature raised to version 2 has a second
+/// entry with what version 2 added.
+#[derive(Clone, Copy, Debug)]
+pub struct Needs {
+    /// Its name in `FEATURES`.
+    pub feature: &'static str,
+    /// The feature's version this entry is about.
+    pub version: u32,
+    /// What people call it, in a message to them ("Daily work reports").
+    pub title: &'static str,
+    /// The first Blastfurnace server with it.
+    pub server: &'static str,
+    /// The first client core an app needs for it, or `None` when any app
+    /// has all of it (it works on the server alone).
+    pub app: Option<&'static str>,
+    /// Whether a server that has it may still not offer it, because its host
+    /// switched it off. The server then names it in `off`.
+    pub can_be_off: bool,
+    /// The client actions it added; the core refuses them without it.
+    pub actions: &'static [&'static str],
+    /// The op kinds it added.
+    pub ops: &'static [&'static str],
+    /// The server routes it added, as declared in the server's router.
+    pub routes: &'static [&'static str],
+}
+
+/// Every feature added or raised since 1.0.5, sorted by name and version.
+pub const NEEDS: &[Needs] = &[Needs {
+    feature: "needs",
+    version: 1,
+    title: "Update notices to admins",
+    server: NEXT,
+    app: None,
+    can_be_off: false,
+    // Works without the server's part too: then it says so.
+    actions: &[],
+    ops: &[],
+    routes: &["/v1/needs"],
+}];
+
+/// Features of 1.0.5 and before that a host can leave off, so a server
+/// without one isn't an old server.
+pub const COULD_BE_OFF: &[&str] = &[
+    "open_registration",
+    "signin.email",
+    "signpost",
+    "signup.git",
+];
+
+/// The most features one request or notice names.
+pub const MAX_NAMED: usize = 40;
+
+/// A release number with three parts, or `None` (also for [`NEXT`]).
+pub fn release(v: &str) -> Option<(u32, u32, u32)> {
+    let mut it = v.split('.');
+    let mut n = || {
+        let p = it.next()?;
+        (p.len() <= 6 && !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| p.parse().ok())?
+    };
+    let out = (n()?, n()?, n()?);
+    it.next().is_none().then_some(out)
+}
+
+/// Whether a name can be a feature's: lower-case words joined by `.` or `_`.
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 48
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'_')
+}
+
+/// The entry an action belongs to, for those added since 1.0.5.
+pub fn of_action(action: &str) -> Option<&'static Needs> {
+    NEEDS.iter().find(|n| n.actions.contains(&action))
+}
+
+/// The well-known document's `needs`: what each new feature this server has
+/// needs from an app. Apps ignore it when they have the feature.
+pub fn for_apps(server: &Capabilities) -> Value {
+    for_apps_in(NEEDS, server)
+}
+
+pub fn for_apps_in(table: &[Needs], server: &Capabilities) -> Value {
+    let mut out = Map::new();
+    // Sorted by version, so the newest one a server has stands.
+    for n in table {
+        let Some(app) = n.app else { continue };
+        if server.has(n.feature, n.version) {
+            let mut v = json!({"version": n.version, "title": n.title});
+            if release(app).is_some() {
+                v["app"] = json!(app);
+            }
+            out.insert(n.feature.into(), v);
+        }
+    }
+    Value::Object(out)
+}
+
+/// The well-known document's `off`: features this server has but its host
+/// left switched off.
+pub fn off(server: &Capabilities) -> Vec<&'static str> {
+    let mut out: Vec<&str> = NEEDS
+        .iter()
+        .filter(|n| n.can_be_off)
+        .map(|n| n.feature)
+        .chain(COULD_BE_OFF.iter().copied())
+        .filter(|f| server.feature(f).is_none())
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// A feature one side is too old for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Missing {
+    pub feature: String,
+    /// The feature's version that is needed.
+    pub version: u32,
+    /// What to call it, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The first release with it, when known: the client core's when the
+    /// app is too old, the server's when the server is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release: Option<String>,
+}
+
+/// What the app is too old for: the server's own list, less what this
+/// client has. `document` is the server's well-known document; its words
+/// are checked, since any server may write them.
+pub fn app_too_old_for(client: &Capabilities, document: &Value) -> Vec<Missing> {
+    let mut out = vec![];
+    for (name, v) in document["needs"].as_object().into_iter().flatten() {
+        let version = v["version"].as_u64().and_then(|n| u32::try_from(n).ok());
+        let Some(version) = version.filter(|n| *n >= 1) else {
+            continue;
+        };
+        if !valid_name(name) || client.has(name, version) || out.len() >= MAX_NAMED {
+            continue;
+        }
+        out.push(Missing {
+            feature: name.clone(),
+            version,
+            title: v["title"]
+                .as_str()
+                .map(|t| t.chars().filter(|c| !c.is_control()).take(60).collect()),
+            release: v["app"]
+                .as_str()
+                .filter(|r| release(r).is_some())
+                .map(str::to_string),
+        });
+    }
+    out
+}
+
+/// What the server is too old for: features this client has and the server
+/// doesn't, or has at an older version. One its host switched off isn't
+/// among them.
+pub fn server_too_old_for(client: &Capabilities, document: &Value) -> Vec<Missing> {
+    server_too_old_in(NEEDS, client, document)
+}
+
+pub fn server_too_old_in(table: &[Needs], client: &Capabilities, document: &Value) -> Vec<Missing> {
+    let has = |f: &str| {
+        document["features"][f]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(0)
+    };
+    let off: Vec<&str> = document["off"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let mut out = vec![];
+    for (name, version) in &client.features {
+        if has(name) >= *version
+            || COULD_BE_OFF.contains(&name.as_str())
+            || off.contains(&name.as_str())
+        {
+            continue;
+        }
+        let n = table
+            .iter()
+            .find(|n| n.feature == name && n.version == *version);
+        out.push(Missing {
+            feature: name.clone(),
+            version: *version,
+            title: n.map(|n| n.title.to_string()),
+            release: n
+                .map(|n| n.server)
+                .filter(|r| release(r).is_some())
+                .map(str::to_string),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn needs(
+        feature: &'static str,
+        version: u32,
+        app: Option<&'static str>,
+        off: bool,
+    ) -> Needs {
+        Needs {
+            feature,
+            version,
+            title: "Daily work reports",
+            server: "1.2.0",
+            app,
+            can_be_off: off,
+            actions: &[],
+            ops: &[],
+            routes: &[],
+        }
+    }
+
+    #[test]
+    fn releases_and_names() {
+        assert_eq!(release("1.10.2"), Some((1, 10, 2)));
+        for bad in [
+            "",
+            "next",
+            "1.2",
+            "1.2.3.4",
+            "1.2.x",
+            "+1.2.3",
+            "1.2.3; rm",
+            "1.2.99999999",
+        ] {
+            assert_eq!(release(bad), None, "{bad}");
+        }
+        assert!(valid_name("reports.daily"));
+        for bad in ["", "Reports", "a b", "a\nb", "**a**", "@everyone"] {
+            assert!(!valid_name(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_app_learns_what_a_newer_server_needs() {
+        let table = [
+            needs("reports.daily", 1, Some("1.2.0"), false),
+            needs("reports.daily", 2, Some("1.3.0"), false),
+            needs("sweeping", 1, None, false),
+        ];
+        let server =
+            Capabilities::new("s/1", [("reports.daily", 2), ("sweeping", 1), ("posts", 1)]);
+        let doc = json!({"needs": for_apps_in(&table, &server)});
+        // Nothing about the one that needs nothing of an app.
+        assert_eq!(doc["needs"].as_object().unwrap().len(), 1);
+        let old = Capabilities::new("c/1", [("posts", 1), ("reports.daily", 1)]);
+        assert_eq!(
+            app_too_old_for(&old, &doc),
+            vec![Missing {
+                feature: "reports.daily".into(),
+                version: 2,
+                title: Some("Daily work reports".into()),
+                release: Some("1.3.0".into())
+            }]
+        );
+        let new = Capabilities::new("c/1", [("reports.daily", 2)]);
+        assert!(app_too_old_for(&new, &doc).is_empty());
+        // A server from before this said nothing.
+        assert!(app_too_old_for(&old, &json!({"features": {"x": 1}})).is_empty());
+        // What a server writes is checked.
+        let odd = json!({"needs": {"a b": {"version": 1}, "zero": {"version": 0}, "c": 3,
+            "ok": {"version": 1, "title": "Hi\u{0}\nthere", "app": "1; x"}}});
+        let m = app_too_old_for(&old, &odd);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].title.as_deref(), Some("Hithere"));
+        assert_eq!(m[0].release, None);
+    }
+
+    #[test]
+    fn a_switched_off_feature_is_not_an_old_server() {
+        let table = [needs("reports.daily", 1, Some("1.2.0"), true)];
+        let client = Capabilities::new(
+            "c/1",
+            [
+                ("posts", 1),
+                ("reports.daily", 1),
+                ("search", 2),
+                ("signin.email", 1),
+            ],
+        );
+        let doc = json!({"features": {"posts": 1, "search": 1}});
+        let m = server_too_old_in(&table, &client, &doc);
+        let names: Vec<&str> = m.iter().map(|m| m.feature.as_str()).collect();
+        assert_eq!(names, ["reports.daily", "search"]);
+        assert_eq!(m[0].release.as_deref(), Some("1.2.0"));
+        let doc = json!({"features": {"posts": 1, "search": 2}, "off": ["reports.daily"]});
+        assert!(server_too_old_in(&table, &client, &doc).is_empty());
+    }
+}

@@ -54,7 +54,10 @@ anything): Rust with the `wasm32-unknown-unknown` target, `cargo-deny`,
    every frozen vectors file checking with later code).
 2. Move the **Unreleased** entries in `CHANGELOG.md` under a new heading
    `## [X.Y.Z] - YYYY-MM-DD`, and set `version` in the root `Cargo.toml`
-   (then `cargo check` so `Cargo.lock` follows). Before 1.0, also go
+   (then `cargo check` so `Cargo.lock` follows). In
+   `crates/blastfurnace-proto/src/features.rs`, put X.Y.Z in place of each
+   `NEXT` in `NEEDS` (`server: NEXT`, `app: Some(NEXT)`): apps and admins
+   are told that number. Before 1.0, also go
    through `docs/release/1.0-CHECK.md` (or the newest such check) and
    clear its blockers.
 3. Commit as "Release X.Y.Z" (with `docs/reference/openapi-X.Y.Z.json` and `docs/spec/vectors-X.Y.Z.json`) and tag it with a signed, annotated tag:

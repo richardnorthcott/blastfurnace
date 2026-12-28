@@ -60,6 +60,11 @@ DIST=dist
 VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
 [ -n "$VERSION" ] || { echo "no version in Cargo.toml's [workspace.package]" >&2; exit 1; }
 TAG="v$VERSION"
+# What new features need is told to people with the release's number.
+if grep -nE '(server: |Some\()NEXT' crates/blastfurnace-proto/src/features.rs; then
+    echo "put $VERSION in place of NEXT in crates/blastfurnace-proto/src/features.rs (docs/RELEASING.md)" >&2
+    [ "$DRY" = 1 ] || exit 1
+fi
 
 step() { printf '\n== %s\n' "$*"; }
 # Runs a command, or only shows it with --dry-run.

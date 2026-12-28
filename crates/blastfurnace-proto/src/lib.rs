@@ -23,6 +23,7 @@ pub mod checks;
 pub mod devicelog;
 pub mod dht;
 pub mod e2ee;
+pub mod features;
 pub mod federation;
 pub mod files;
 pub mod firewall;

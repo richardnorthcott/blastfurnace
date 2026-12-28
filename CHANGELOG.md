@@ -7,6 +7,17 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Apps and servers say which of them needs updating** (feature `needs`):
+  every feature after 1.0.5 declares the first server and app release with
+  it. A server lists what its new features need of an app, so an older app
+  can say which update brings what. An app tells a server that is too old
+  once, and each admin gets one message from @furnace with what is missing
+  and the steps to update; it changes when more is asked for and never
+  repeats for the same server version. Actions a server is too old for are
+  refused before they are sent (`server_too_old`). A test fails when a new
+  feature, action, op or route doesn't declare its versions.
+
 ## [1.0.7] - 2026-12-29
 
 ### Added

@@ -57,6 +57,10 @@ where to start and which tests cover it.
   compile. A parameter that adds a capability goes in `PARAMS` there.
 - Feature names: add to both `FEATURES` (server `lib.rs`) and
   `CLIENT_FEATURES` (client `lib.rs`); the lists stay identical and sorted.
+  Declare what each new one (or a raised version) needs of the app and the
+  server in `NEEDS` (proto `features.rs`), with its new actions, ops and
+  routes; a test fails otherwise. How: `docs/protocol/basics.md`, "New
+  features say what they need".
 - Card buttons: a new action goes in `CARD_ACTIONS` (proto `lib.rs`), its
   confirm rule in client `cards.rs`, and its row in `CARD_ACTION_DOCS`
   (client `generated_docs.rs`), which writes spec §5.13's table.

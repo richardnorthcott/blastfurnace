@@ -42,6 +42,7 @@ pub mod logs;
 pub mod machines;
 pub mod mcp;
 mod moderation;
+mod needs;
 mod net;
 mod newer;
 mod onboarding;
@@ -199,6 +200,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("memory", 1),
     ("moderation", 1),
     ("mute", 1),
+    ("needs", 1),
     ("nodes", 1),
     ("noise", 1),
     ("pairing", 1),
@@ -607,7 +609,8 @@ impl Client {
     /// `{"ok": false, "error": "…", "code": "…"}`. Error codes: signed_out,
     /// offline, locked, forbidden, not_found, invalid, reauth_required
     /// (call `reauthenticate`, then retry), setup_required (the server
-    /// needs its setup token).
+    /// needs its setup token), server_too_old and app_too_old (one side
+    /// needs updating; `needs` names the feature where there is one).
     pub fn call_json(&self, input: &str) -> String {
         let out = match serde_json::from_str::<Value>(input) {
             Ok(req) => match self.call(&req) {
@@ -698,6 +701,15 @@ pub fn error_json(e: &anyhow::Error) -> Value {
     } else if let Some(rest) = msg.strip_prefix("confirm: ") {
         // A card button that needs the person's yes first (cards.rs).
         ("confirm", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("server_too_old: ") {
+        ("server_too_old", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("app_too_old: ") {
+        ("app_too_old", rest.to_string())
+    } else if msg.starts_with("too old: ") {
+        // No protocol version in common (`capabilities::negotiate`).
+        ("server_too_old", msg.clone())
+    } else if msg.starts_with("too new: ") {
+        ("app_too_old", msg.clone())
     } else if msg.starts_with("forbidden") {
         (
             "forbidden",
@@ -712,6 +724,10 @@ pub fn error_json(e: &anyhow::Error) -> Value {
     // Exactly what `worktree_remove` would lose.
     if let Some(w) = e.downcast_ref::<worktree::WouldLose>() {
         out["lost"] = w.lost.clone();
+    }
+    // Which feature the server is too old for.
+    if let Some(t) = e.downcast_ref::<needs::ServerTooOld>() {
+        out["needs"] = json!(t.missing);
     }
     out
 }
@@ -808,6 +824,8 @@ mod tests_linear;
 mod tests_machines;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_needs;
 #[cfg(test)]
 mod tests_newer;
 #[cfg(test)]
