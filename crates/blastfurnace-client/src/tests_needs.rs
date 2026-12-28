@@ -251,6 +251,12 @@ fn admins_hear_once_whoever_asks() {
     // Nothing is missing here, so a sync tells nobody anything.
     ok(&ken, json!({"action": "sync"}));
     assert_eq!(from_furnace(&aiko), vec![]);
+    // A server from before `needs` isn't asked.
+    let sess = ken.session().unwrap().unwrap();
+    let mut old = ken.server_info(&url).unwrap();
+    old["features"].as_object_mut().unwrap().remove("needs");
+    assert!(!needs::send(&ken, &sess, &old, &[missing("reports.daily")]).unwrap());
+    assert_eq!(from_furnace(&aiko), vec![]);
 
     assert!(ask(&ken, &["reports.daily"]));
     // Ken again, Mia, and the admin's own app: no second message.
