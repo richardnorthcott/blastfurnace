@@ -1068,16 +1068,14 @@ fn main() -> Result<()> {
                     println!("{}", serde_json::to_string_pretty(&a)?);
                 }
                 UserCmd::Password { handle } => {
-                    let a = store
-                        .account_by_handle(&handle)?
+                    let a = blastfurnace_server::hidden::by_own_handle(&store, &handle)?
                         .context("no such account")?;
                     db::set_password(&store, &a.id, &read_password()?)?;
                     db::audit(&store, "cli", "password_set", &a.handle)?;
                     println!("Password changed; {} is signed out everywhere.", a.handle);
                 }
                 UserCmd::Maester { handle, off } => {
-                    let a = store
-                        .account_by_handle(&handle)?
+                    let a = blastfurnace_server::hidden::by_own_handle(&store, &handle)?
                         .context("no such account")?;
                     blastfurnace_server::library::set_maester(&store, &a.id, !off)?;
                     db::audit(
@@ -1097,13 +1095,20 @@ fn main() -> Result<()> {
                     );
                 }
                 UserCmd::List => {
+                    let hidden = blastfurnace_server::hidden::ids(&store)?;
                     for a in store.accounts()? {
+                        let a = blastfurnace_server::hidden::own(&store, &a.id)?.unwrap_or(a);
                         println!(
-                            "{}\t@{}\t{}{}",
+                            "{}\t@{}\t{}{}{}",
                             a.id,
                             a.handle,
                             a.name,
-                            if a.agent { "\t(agent)" } else { "" }
+                            if a.agent { "\t(agent)" } else { "" },
+                            if hidden.contains(&a.id) {
+                                "\t(hidden)"
+                            } else {
+                                ""
+                            }
                         );
                     }
                 }
@@ -1313,9 +1318,11 @@ fn main() -> Result<()> {
                     a
                 }
                 AdminCmd::Grant { handle } => {
-                    let a = store
-                        .account_by_handle(handle.trim_start_matches('@'))?
-                        .context("no such account")?;
+                    let a = blastfurnace_server::hidden::by_own_handle(
+                        &store,
+                        handle.trim_start_matches('@'),
+                    )?
+                    .context("no such account")?;
                     ensure!(!a.agent, "an agent can't be a server admin");
                     ensure!(
                         !blastfurnace_server::areas::limited(&store, &a.id)?,
@@ -1411,10 +1418,11 @@ fn main() -> Result<()> {
             let store = open(&at)?;
             blastfurnace_server::db::migrate(&store)?;
             let account: String = match admin {
-                Some(h) => store
-                    .account_by_handle(h.trim_start_matches('@'))?
-                    .map(|a| a.id)
-                    .context("no such account")?,
+                Some(h) => {
+                    blastfurnace_server::hidden::by_own_handle(&store, h.trim_start_matches('@'))?
+                        .map(|a| a.id)
+                        .context("no such account")?
+                }
                 None => store
                     .conn()
                     .query_row(

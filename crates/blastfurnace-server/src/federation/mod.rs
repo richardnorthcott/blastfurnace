@@ -1147,7 +1147,7 @@ pub fn directory_for(
             json!({"id": a.id, "handle": handle, "name": a.name, "agent": a.agent, "home": home,
                    "avatar": a.avatar}),
         );
-        devices.extend(s.devices_of(&id)?);
+        devices.extend(crate::hidden::devices_for_others(s, &id)?);
     }
     Ok((accounts, devices))
 }
@@ -2362,7 +2362,7 @@ pub fn delegate_directory(
     let a = s.account(account)?.context("no such account")?;
     Ok((
         vec![json!({"id": a.id, "handle": a.handle, "name": a.name, "agent": a.agent, "home": me})],
-        s.devices_of(account)?,
+        crate::hidden::devices_for_others(s, account)?,
     ))
 }
 

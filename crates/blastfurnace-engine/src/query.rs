@@ -867,6 +867,29 @@ impl Store {
             .collect()
     }
 
+    /// The members of a space without the accounts in `hidden` (feature
+    /// `accounts.hidden`), and how many of those are in it. A direct message
+    /// and an encrypted space list everyone.
+    pub fn listed_members(
+        &self,
+        viewer: &str,
+        space: &str,
+        hidden: &[String],
+    ) -> Result<(Vec<Member>, usize)> {
+        let mut all = self.members(viewer, space)?;
+        let n = all.len();
+        let whole: bool = self.conn.query_row(
+            "SELECT kind = 'dm' OR e2ee FROM spaces WHERE id = ?1",
+            [space],
+            |r| r.get(0),
+        )?;
+        if !whole {
+            all.retain(|m| m.person.id == viewer || !hidden.contains(&m.person.id));
+        }
+        let unlisted = n - all.len();
+        Ok((all, unlisted))
+    }
+
     pub fn feed(&self, viewer: &str, q: &FeedQuery) -> Result<Vec<PostCard>> {
         if let Some(s) = &q.space {
             self.require_member(s, viewer)?;

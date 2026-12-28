@@ -532,9 +532,7 @@ async fn options(
             srv.with_store(|s| {
                 let account = match (who, &b.handle) {
                     (Some(a), _) => Some(a),
-                    (None, Some(hd)) => s
-                        .account_by_handle(hd.trim().trim_start_matches('@'))?
-                        .map(|a| a.id),
+                    (None, Some(hd)) => crate::hidden::by_own_handle(s, hd)?.map(|a| a.id),
                     _ => None,
                 };
                 match account.filter(|a| count(s, a).unwrap_or(0) > 0) {

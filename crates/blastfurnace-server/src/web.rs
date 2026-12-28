@@ -212,7 +212,11 @@ async fn lanes(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
 async fn members(State(srv): State<Shared>, h: HeaderMap, Path(space): Path<String>) -> ApiResult {
     let a = auth(&srv, &h).await?;
     let out = blocking(move || {
-        srv.with_store(|s| Ok(json!({ "members": s.members(&a.account, &space)? })))
+        srv.with_store(|s| {
+            let hidden = crate::hidden::unlisted_for(s, &a.account)?;
+            let (members, unlisted) = s.listed_members(&a.account, &space, &hidden)?;
+            Ok(json!({ "members": members, "unlisted_admins": unlisted }))
+        })
     })
     .await
     .map_err(hidden)?;

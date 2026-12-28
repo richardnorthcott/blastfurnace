@@ -671,3 +671,120 @@ fn names_share_one_https_port() {
     assert!(name("shop.example.com").is_err());
     assert_eq!(name("main.example.com"), Ok(json!("Main")));
 }
+
+#[test]
+fn a_hidden_admin_stays_hidden_with_several_teams() {
+    let (mut h, boss) = Host::new(&[]);
+    let made = h.team(&boss, "Kitchen");
+    let (id, url) = (
+        text(&made["team"], "id").to_string(),
+        text(&made["team"], "url").to_string(),
+    );
+    let chef = token(&register(&url, "rikkado", &code_of(&made["setup_link"])));
+    let link = |u: &str, t: &str| {
+        let (c, v) = call("POST", &format!("{u}/v1/invites/link"), t, Some(json!({})));
+        assert_eq!(c, 200, "{v}");
+        code_of(&v["link"])
+    };
+    let sent_before = link(&url, &chef);
+    let ken = token(&register(&url, "ken", &link(&url, &chef)));
+    let hide = |u: &str, t: &str| {
+        let r = call(
+            "PUT",
+            &format!("{u}/v1/account/hidden"),
+            t,
+            Some(json!({"hidden": true})),
+        );
+        assert_eq!((r.0, &r.1["hidden"]), (200, &json!(true)), "{}", r.1);
+        assert_eq!(r.1["shown_as"]["handle"], "server-admin");
+    };
+    let unlisted = |u: &str, t: &str| {
+        call("GET", &format!("{u}/v1/account/hidden"), t, None).1["unlisted_admins"].clone()
+    };
+    hide(&url, &chef);
+
+    // Hiding is that team's own: the first team knows nothing of it, and
+    // the name is free there, for someone who isn't hidden.
+    assert_eq!(
+        (unlisted(&url, &ken), unlisted(&h.url, &boss)),
+        (json!(1), json!(0))
+    );
+    let other = token(&register(&h.url, "rikkado", &link(&h.url, &boss)));
+    assert_eq!(unlisted(&h.url, &other), 0);
+    // The first team's admin hides too, with the same stand-in.
+    hide(&h.url, &boss);
+    assert_eq!(
+        (unlisted(&url, &ken), unlisted(&h.url, &other)),
+        (json!(1), json!(1))
+    );
+
+    let page = |u: String| {
+        let r = http().get(&u).send().unwrap();
+        assert!(r.status().is_success(), "{u}: {}", r.status());
+        r.text().unwrap()
+    };
+    let check = |h: &Host, url: &str, ken: &str, chef: &str| {
+        // An invite's page and answer, for one sent before and one after.
+        for code in [sent_before.clone(), link(url, chef)] {
+            let (c, v) = call("GET", &format!("{url}/v1/public/join/{code}"), "", None);
+            assert_eq!(
+                (c, &v["from"]["name"]),
+                (200, &json!("Server admin")),
+                "{v}"
+            );
+            assert!(!v.to_string().contains("rikkado"), "{v}");
+            let p = page(format!("{url}/join/{code}"));
+            assert!(p.contains("Server admin") && !p.contains("rikkado"), "{p}");
+        }
+        // What strangers read before they sign in to the team.
+        let hello = page(format!("{url}/.well-known/blastfurnace"));
+        assert!(!hello.contains("rikkado"), "{hello}");
+        // The team list, for strangers and for the host's admin, who isn't
+        // an admin of that team.
+        let (c, v) = call("GET", &format!("{}/v1/public/teams", h.url), "", None);
+        assert_eq!((c, v["teams"].as_array().unwrap().len()), (200, 2), "{v}");
+        assert!(!v.to_string().contains("rikkado"), "{v}");
+        let (c, v) = h.admin("GET", "", &boss, None);
+        assert_eq!(c, 200, "{v}");
+        assert!(!v.to_string().contains("rikkado"), "{v}");
+        // The team's own members.
+        let (c, v) = call("GET", &format!("{url}/v1/directory"), ken, None);
+        assert_eq!(c, 200, "{v}");
+        assert!(v.to_string().contains("Server admin"), "{v}");
+        assert!(!v.to_string().contains("rikkado"), "{v}");
+    };
+    check(&h, &url, &ken, &chef);
+    // The team has its admin, so nobody is offered a link to become one.
+    let row = until("the team's report", 40, || {
+        Some(h.row(&boss, &id)).filter(|r| r["people"] == 2)
+    });
+    assert_eq!(row["needs_admin"], false);
+    let (c, _) = h.admin("POST", &format!("/{id}/setup-link"), &boss, None);
+    assert_ne!(c, 200);
+
+    // All of it holds after both servers start again, and the admin still
+    // signs in to the team with their own handle.
+    let _ = h.child.kill();
+    let _ = h.child.wait();
+    until("the team to stop", 30, || {
+        processes(&h.data().display().to_string())
+            .is_empty()
+            .then_some(())
+    });
+    h.again();
+    h.wait_state(&boss, &id, "running");
+    check(&h, &url, &ken, &chef);
+    let sign_in = |handle: &str| {
+        let public = DeviceKey::generate().public().to_b64();
+        call(
+            "POST",
+            &format!("{url}/v1/login"),
+            "",
+            Some(json!({"handle": handle, "password": PASSWORD,
+                        "device": {"public": public, "name": "again"}})),
+        )
+        .0
+    };
+    assert_eq!(sign_in("rikkado"), 200);
+    assert_ne!(sign_in("server-admin"), 200);
+}

@@ -134,6 +134,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::workflow::SCHEMA)?;
     s.conn().execute_batch(crate::standing::SCHEMA)?;
     s.conn().execute_batch(crate::tools_down::SCHEMA)?;
+    s.conn().execute_batch(crate::hidden::SCHEMA)?;
     s.conn().execute_batch(crate::routing::SCHEMA)?;
     s.conn().execute_batch(crate::forms::SCHEMA)?;
     crate::files::migrate(s)?;
@@ -247,6 +248,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     }
     crate::sessions::migrate(s)?;
     crate::setup::migrate(s)?;
+    crate::hidden::settle(s)?;
     Ok(())
 }
 
@@ -418,11 +420,12 @@ pub fn check_password(s: &Store, handle: &str, password: &str) -> Result<Option<
 /// The account, its password's hash and whether it is disabled; for an
 /// unknown handle, a stand-in that is refused after the same work.
 fn password_row(s: &Store, handle: &str) -> Result<(Option<String>, String, bool)> {
+    let id = crate::hidden::by_own_handle(s, handle)?.map(|a| a.id);
     let row: Option<(String, Option<String>, bool)> = s
         .conn()
         .query_row(
-            "SELECT a.id, s.password, s.disabled FROM accounts a JOIN srv_accounts s ON s.id = a.id WHERE a.handle = ?1",
-            [handle.trim().trim_start_matches('@').to_lowercase()],
+            "SELECT id, password, disabled FROM srv_accounts WHERE id = ?1",
+            [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;

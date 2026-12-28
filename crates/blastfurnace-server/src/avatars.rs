@@ -179,6 +179,7 @@ pub fn holds_file(s: &Store, file: &str) -> Result<bool> {
 fn in_use(s: &Store, hash: &str) -> Result<bool> {
     Ok(s.conn().query_row(
         "SELECT EXISTS(SELECT 1 FROM accounts WHERE avatar = ?1)
+             OR EXISTS(SELECT 1 FROM srv_hidden_accounts WHERE avatar = ?1)
              OR EXISTS(SELECT 1 FROM srv_avatar_customers WHERE sha256 = ?1 AND choice = 'upload')
              OR EXISTS(SELECT 1 FROM srv_gravatars WHERE sha256 = ?1 AND status = 'ok')",
         [hash],
@@ -263,10 +264,7 @@ pub fn set_account(
 ) -> Result<Value> {
     may_set(s, actor, target, pic.is_none())?;
     let hash = pic.map(|p| store(srv, s, p)).transpose()?;
-    s.conn().execute(
-        "UPDATE accounts SET avatar = ?2 WHERE id = ?1",
-        params![target, hash],
-    )?;
+    crate::hidden::set_avatar(s, target, hash.as_deref())?;
     db::bump_directory(s)?;
     db::audit(
         s,

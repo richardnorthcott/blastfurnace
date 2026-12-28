@@ -25,6 +25,9 @@ pub(crate) fn patient(limit: Duration) -> Duration {
     }
 }
 
+/// What the directory said about hidden accounts: `{accounts, named}`.
+const HIDDEN_KEY: &str = "hidden_accounts";
+
 impl Client {
     pub(crate) fn url(&self, server: &str, path: &str) -> String {
         format!("{}{path}", self.way(server))
@@ -434,6 +437,9 @@ impl Client {
                 &format!("{}|{}", sess.server, sess.account),
             )?;
             s.upsert_account(&account)?;
+            // The answer names you by your own handle; to others a hidden
+            // account has another one, which the directory gives.
+            s.meta_delete("directory_version")?;
             s.meta_set("server_capabilities", &info.to_string())?;
             s.meta_set("capabilities_digest", &caps.digest)?;
             // An agent's session is rotated before it ends (`sync`).
@@ -446,6 +452,16 @@ impl Client {
         Ok(sess)
     }
 
+    /// Whether the directory names hidden accounts to you, and which they are.
+    pub(crate) fn hidden_accounts(s: &blastfurnace_engine::Store) -> Result<(bool, Vec<String>)> {
+        let v: Value = s
+            .meta_get(HIDDEN_KEY)?
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or(Value::Null);
+        let ids = serde_json::from_value(v["accounts"].clone()).unwrap_or_default();
+        Ok((v["named"] == true, ids))
+    }
+
     pub(crate) fn refresh_directory(&self, sess: &Session) -> Result<()> {
         let d = self.get(sess, "/v1/directory", Duration::from_secs(30))?;
         let accounts: Vec<AccountInfo> = serde_json::from_value(d["accounts"].clone())?;
@@ -453,6 +469,11 @@ impl Client {
         self.with_store(|s| {
             for a in &accounts {
                 s.upsert_account(a)?;
+            }
+            // Admins who hid their account (accounts.hidden).
+            match d.get("hidden") {
+                Some(h) => s.meta_set(HIDDEN_KEY, &h.to_string())?,
+                None => s.meta_delete(HIDDEN_KEY)?,
             }
             for dv in &devices {
                 // A key the server moves to another account is refused by the store.
@@ -803,7 +824,10 @@ impl Client {
                     _ => String::new(),
                 }
             };
-            let reason = if a.mentions.iter().any(|h| h == &sess.handle) {
+            // Mentions go by the directory's handle, which for a hidden
+            // account isn't the one it signs in with.
+            let me = s.person(&sess.account)?.handle;
+            let reason = if a.mentions.contains(&me) {
                 Some(format!("{} mentioned you", who.name))
             } else if a.reply_to.as_deref() == Some(&sess.account) {
                 Some(match &ev.event.op {

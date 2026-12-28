@@ -8,6 +8,14 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Hidden admins** (feature `accounts.hidden`): a server admin can hide
+  their own account from the rest of the team. It leaves the lists of people
+  and members, and its online status, and what it wrote is shown as written
+  by "Server admin". The server itself holds the name back, so older apps
+  don't get it either. Everyone can see that an admin isn't listed, other
+  server admins still see who it is, and direct messages and encrypted
+  spaces go on listing everyone in them. Actions `account_hidden` and
+  `account_hide`.
 - **Apps and servers say which of them needs updating** (feature `needs`):
   every feature after 1.0.5 declares the first server and app release with
   it. A server lists what its new features need of an app, so an older app

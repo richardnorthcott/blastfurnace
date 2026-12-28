@@ -90,6 +90,7 @@ pub struct Session {
 /// server lacks one, apps hide what needs it (see the `capabilities` action).
 pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("access.areas", 1),
+    ("accounts.hidden", 1),
     ("acp", 1),
     ("admin.health", 1),
     ("admin.keys", 1),
@@ -652,6 +653,7 @@ impl Client {
                 for k in [
                     "cursor",
                     "directory_version",
+                    "hidden_accounts",
                     "last_sync",
                     "mls_sig_pub",
                     "e2ee_upkeep_at",
@@ -812,6 +814,8 @@ mod tests_floor;
 mod tests_flux;
 #[cfg(test)]
 mod tests_gitcafe;
+#[cfg(test)]
+mod tests_hidden;
 #[cfg(test)]
 mod tests_imessage;
 #[cfg(test)]

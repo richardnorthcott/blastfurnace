@@ -585,10 +585,11 @@ fn status_of(s: &Store, account: &str, handle: &str) -> Result<Value> {
 }
 
 /// Status and presence of the people named by handle, or of everyone.
-pub fn statuses(s: &Store, handles: Option<&str>) -> Result<Value> {
+pub fn statuses(s: &Store, viewer: &str, handles: Option<&str>) -> Result<Value> {
     let mut out = vec![];
+    let unlisted = crate::hidden::unlisted_for(s, viewer)?;
     for a in s.accounts()? {
-        if a.handle == db::BOT_HANDLE {
+        if a.handle == db::BOT_HANDLE || unlisted.contains(&a.id) {
             continue;
         }
         if let Some(hs) = handles {
@@ -628,6 +629,9 @@ pub struct GroupReq {
 pub fn group_handle_taken(s: &Store, handle: &str) -> Result<bool> {
     let h = handle.trim().trim_start_matches('@').to_lowercase();
     if SPACE_WIDE.contains(&h.as_str()) {
+        return Ok(true);
+    }
+    if crate::hidden::reserved(s, &h)? {
         return Ok(true);
     }
     Ok(s.conn()
@@ -686,7 +690,7 @@ pub fn set_group(s: &Store, account: &str, r: &GroupReq) -> Result<Value> {
         }
         None => {
             ensure!(
-                s.account_by_handle(&handle)?.is_none(),
+                s.account_by_handle(&handle)?.is_none() && !crate::hidden::reserved(s, &handle)?,
                 "invalid: @{handle} is someone's handle"
             );
             let id = new_id("ug");
@@ -1022,9 +1026,9 @@ async fn status_get(
     h: HeaderMap,
     Query(q): Query<StatusQ>,
 ) -> ApiResult {
-    auth(&srv, &h).await?;
+    let a = auth(&srv, &h).await?;
     Ok(Json(
-        blocking(move || srv.with_store(|s| statuses(s, q.handles.as_deref()))).await?,
+        blocking(move || srv.with_store(|s| statuses(s, &a.account, q.handles.as_deref()))).await?,
     ))
 }
 

@@ -224,7 +224,12 @@ const ask = (title, label) => dialog((close) => {
 });
 
 async function people() {
-  if (!state.people) state.people = (await api("GET", "/v1/directory")).accounts;
+  if (!state.people) {
+    const d = await api("GET", "/v1/directory");
+    // Admins who hid their account are in no list, except for other admins.
+    const gone = d.hidden && !d.hidden.named ? d.hidden.accounts : [];
+    state.people = d.accounts.filter((a) => !gone.includes(a.id));
+  }
   return state.people;
 }
 
@@ -281,6 +286,7 @@ async function showMembers(id) {
   const r = await dialog((close) => el("div", {},
     el("h2", {}, `${spaceName(s)}: ${members.length} ${members.length === 1 ? "member" : "members"}`),
     el("ul", { class: "choices" }, members.map((m) => el("li", { class: "row" }, person(m.person), el("span", { class: "muted small" }, m.role === "reviewer" ? "artisan" : m.role)))),
+    members.unlisted ? el("p", { class: "muted small" }, members.unlisted === 1 ? "An admin who isn't listed is also here." : `${members.unlisted} admins who aren't listed are also here.`) : null,
     others.length ? el("form", { class: "row", onsubmit: (e) => { e.preventDefault(); close({ add: new FormData(e.target).get("who") }); } },
       el("select", { name: "who", "aria-label": "Person or agent to add" }, others.map((p) => el("option", { value: p.id }, `${p.name}${p.agent ? " (agent)" : ""}`))), el("button", { class: "small" }, "Add")) : null,
     el("div", { class: "row end" }, s.kind !== "dm" ? el("button", { class: "quiet", onclick: () => close({ leave: true }) }, "Leave this space") : null, el("button", { class: "main", onclick: () => close(null) }, "Done"))));
@@ -392,7 +398,11 @@ function tell(items) {
 }
 
 async function loadMembers(id, again) {
-  if (again || !state.members.has(id)) state.members.set(id, (await api("GET", `/v1/view/space/${enc(id)}/members`)).members);
+  if (again || !state.members.has(id)) {
+    const r = await api("GET", `/v1/view/space/${enc(id)}/members`);
+    r.members.unlisted = r.unlisted_admins || 0;
+    state.members.set(id, r.members);
+  }
   return state.members.get(id);
 }
 

@@ -9,7 +9,7 @@ rather than reading big files whole.
 Flat files, by area (folders have their own README):
 
 - **Core:** `lib.rs`, `main.rs`, `db.rs` (accounts, tokens, invites,
-  audit chain), `errors.rs`, `perms.rs`, `roles.rs`, `guard.rs` (prompt
+  audit chain), `hidden.rs` (admins who hid their account), `errors.rs`, `perms.rs`, `roles.rs`, `guard.rs` (prompt
   firewall), `readstate.rs`, `search.rs`, `web.rs`, `tls.rs`,
   `tailscale.rs`, `bonjour.rs`, `outbound.rs` (requests to addresses
   people gave), `logs.rs`, `admin.rs`,

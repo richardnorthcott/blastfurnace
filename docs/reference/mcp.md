@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 219 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 220 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -69,8 +69,8 @@ do what the connection may not do itself.
 | `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 72 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 90 |
-| `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 51 |
+| `account` | Sign in or out, change devices and invite people | denied | 43 |
+| `person` | Answer in a person's place | denied | 52 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -102,10 +102,11 @@ don't edit by hand.
 | `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?, high_security?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life. high_security (with e2ee; feature e2ee.high_security) admits only devices their owner's device log approves, for members an admin vouched for (member_verify); it can't be turned off |  |  | no | yes |
 | `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit |  | read-only | yes | yes |
 | `update_space` | `{space, name?, topic?, archived?, task_prefix?}` | task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; "" goes back to letters from the space's name | `manage_space` |  | yes | yes |
-| `members` | `{space}` |  |  | read-only | yes | yes |
+| `members` | `{space}` | who is in a space, and their role. An admin who hid their account is left out, except from direct messages and encrypted spaces; account_hidden {space} says how many are. Server admins get them with person.hidden: true |  | read-only | yes | yes |
+| `account_hidden` | `{space?}` | whether your account is hidden from the team (feature accounts.hidden) and whether you may hide it (server admins) -> {hidden, can_hide, unlisted_admins: how many admins aren't listed on this server, unlisted_here?: how many of them, besides you, are in the space without being in its list, signs_in_as?, shown_as?: {handle, name}} |  | read-only | yes | yes |
 | `add_member` | `{space, handle, role?: member\|admin\|guest\|agent}` |  | `manage_space` |  | yes | yes |
 | `remove_member` | `{space, handle}` |  | `manage_space` | destructive | yes | yes |
-| `people` |  | Everyone on the server, each with avatar {url, hash} when they have a picture |  | read-only | no | yes |
+| `people` |  | Everyone on the server, each with avatar {url, hash} when they have a picture; without admins who hid their account (account_hidden), whom server admins get with hidden: true |  | read-only | no | yes |
 | `avatar` | `{account?}` | someone's picture (yours without account): {account, handle, name, avatar: {url, hash} \| null} |  | read-only | no | yes |
 | `avatar_set` | `{file \| data, account?}` | set your picture, or an agent's you manage (account): file is a path on this device, an f_ id or a file object; data is the image in base64. PNG, JPEG, GIF (first frame) or WebP, at most 2 MiB and 1024×1024; metadata is removed on this device before it is sent |  |  | no | yes |
 | `avatar_clear` | `{account?}` | take your picture down, or an agent's you manage (server admins: anyone's) |  |  | no | yes |
@@ -610,33 +611,34 @@ person's own folders, or read their private coding-agent conversations.
 A `tools/call` for one answers "no tool called …".
 
 <!-- generated:mcp-person-only begin -->
-`access`, `access_members`, `access_set`, `account_emails`, `add_forge`,
-`admin_anchor`, `admin_audit`, `admin_dashboard`, `admin_health`,
-`admin_keys`, `admin_log_read`, `admin_log_segments`, `admin_logs`,
-`admin_settings`, `agent_policy_set`, `agent_transcript_read`,
-`agent_transcripts`, `ai_borrow_answer`, `ai_offer_revoke`,
-`ai_offer_set`, `app_approve`, `app_create`, `app_rotate`,
-`basecamp_sign_in`, `bellows_tick`, `book`, `booking_cancel`,
-`calendar_connect`, `calendar_link`, `carrier_card`, `carrier_peer`,
-`carrier_settings`, `carriers`, `category`, `change_password`,
-`channel_adapters`, `channel_link_code`, `code_workspace_read`,
-`commission`, `commission_control`, `commission_review`,
-`commission_run`, `community_approve`, `community_import`,
-`community_join`, `community_verify`, `connect_basecamp`,
-`connect_forge`, `connect_meetings`, `connect_t3`, `connect_tool`,
-`connector_grants`, `create_admin_key`, `dashboard_link`,
-`device_log_start`, `device_recover`, `device_recover_cancel`,
-`device_recovery_code`, `device_trust`, `devices`, `directory_settings`,
-`discard`, `disconnect_connector`, `email_start`, `email_verify`,
-`federation_accept`, `federation_block`, `federation_decline`,
-`federation_requests`, `federation_rotate_key`, `federation_settings`,
-`federation_sync`, `files_browse`, `files_choose`, `files_connect`,
-`files_sign_in`, `flux_identity_finish`, `flux_identity_start`,
-`flux_node`, `flux_rotate`, `forge_connection_token`,
-`forge_hook_secret`, `forge_token`, `git_people`, `git_verify`, `help`,
-`hosting_do`, `hosting_list`, `hosting_new`, `hosting_remove`,
-`hub_publish`, `hub_push_register`, `hub_settings`, `hub_sync`,
-`hub_verify_domain`, `identity`, `identity_link`, `identity_unlink`,
+`access`, `access_members`, `access_set`, `account_emails`,
+`account_hide`, `add_forge`, `admin_anchor`, `admin_audit`,
+`admin_dashboard`, `admin_health`, `admin_keys`, `admin_log_read`,
+`admin_log_segments`, `admin_logs`, `admin_settings`,
+`agent_policy_set`, `agent_transcript_read`, `agent_transcripts`,
+`ai_borrow_answer`, `ai_offer_revoke`, `ai_offer_set`, `app_approve`,
+`app_create`, `app_rotate`, `basecamp_sign_in`, `bellows_tick`, `book`,
+`booking_cancel`, `calendar_connect`, `calendar_link`, `carrier_card`,
+`carrier_peer`, `carrier_settings`, `carriers`, `category`,
+`change_password`, `channel_adapters`, `channel_link_code`,
+`code_workspace_read`, `commission`, `commission_control`,
+`commission_review`, `commission_run`, `community_approve`,
+`community_import`, `community_join`, `community_verify`,
+`connect_basecamp`, `connect_forge`, `connect_meetings`, `connect_t3`,
+`connect_tool`, `connector_grants`, `create_admin_key`,
+`dashboard_link`, `device_log_start`, `device_recover`,
+`device_recover_cancel`, `device_recovery_code`, `device_trust`,
+`devices`, `directory_settings`, `discard`, `disconnect_connector`,
+`email_start`, `email_verify`, `federation_accept`, `federation_block`,
+`federation_decline`, `federation_requests`, `federation_rotate_key`,
+`federation_settings`, `federation_sync`, `files_browse`,
+`files_choose`, `files_connect`, `files_sign_in`,
+`flux_identity_finish`, `flux_identity_start`, `flux_node`,
+`flux_rotate`, `forge_connection_token`, `forge_hook_secret`,
+`forge_token`, `git_people`, `git_verify`, `help`, `hosting_do`,
+`hosting_list`, `hosting_new`, `hosting_remove`, `hub_publish`,
+`hub_push_register`, `hub_settings`, `hub_sync`, `hub_verify_domain`,
+`identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_revoke`,
 `integration_token_rotate`, `invite`, `invite_accept`, `invite_link`,
 `invite_revoke`, `invites`, `invites_send`, `isolation_set`,

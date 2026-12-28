@@ -60,6 +60,7 @@ pub mod forge_tasks;
 pub mod forge_write;
 pub mod forms;
 pub mod guard;
+pub mod hidden;
 mod hook_dash0;
 pub mod hosting;
 pub mod hub;
@@ -542,6 +543,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(workflow::routes())
         .merge(standing::routes())
         .merge(tools_down::routes())
+        .merge(hidden::routes())
         .merge(routing::routes())
         .merge(reach::routes())
         .merge(forms::routes())
@@ -684,6 +686,7 @@ async fn anonymous_limit(
 /// add a name for something new. See `blastfurnace_proto::capabilities`.
 pub const FEATURES: &[(&str, u32)] = &[
     ("access.areas", 1),
+    ("accounts.hidden", 1),
     ("acp", 1),
     ("admin.health", 1),
     ("admin.keys", 1),
@@ -1179,7 +1182,7 @@ async fn login(
                 }
             }
             let device = db::register_device(s, &account, &req.device.public, &req.device.name)?;
-            let a = s.account(&account)?.context("account vanished")?;
+            let a = hidden::own(s, &account)?.context("account vanished")?;
             let kind = sessions::Kind::of_request(&h, a.agent);
             let token = sessions::issue(s, &account, &device, kind, true)?;
             db::audit(s, &account, "login", &format!("device {device} ({}) from {}", kind.as_str(), addr.ip()))?;
@@ -1203,8 +1206,7 @@ fn sso_login(
 ) -> Result<Value> {
     let t = onboarding::ticket(s, req.ticket.as_deref().unwrap_or(""))?;
     let handle = onboarding::sign_in_handle(s, &t, &req.handle)?;
-    let account = s
-        .account_by_handle(&handle)?
+    let account = hidden::by_own_handle(s, &handle)?
         .context("unauthorized: no account here uses that sign-in")?;
     anyhow::ensure!(
         onboarding::accounts(s, &t)?
@@ -1256,7 +1258,7 @@ async fn me(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     let out = blocking(move || {
         s2.with_store(|s| {
             Ok(json!({
-                "account": s.account(&a.account)?,
+                "account": hidden::own(s, &a.account)?,
                 "device": a.device,
                 "admin": db::is_admin(s, &a.account)?,
                 "devices": s.devices_of(&a.account)?,
@@ -1291,10 +1293,14 @@ async fn change_password(
     }
     blocking(move || {
         let ahead = db::Ahead::of(&srv, &req.old, |s| {
-            Ok(s.account(&a.account)?.context("no such account")?.handle)
+            Ok(hidden::own(s, &a.account)?
+                .context("no such account")?
+                .handle)
         });
         srv.with_store(|s| {
-            let handle = s.account(&a.account)?.context("no such account")?.handle;
+            let handle = hidden::own(s, &a.account)?
+                .context("no such account")?
+                .handle;
             if db::check_password_ahead(s, &handle, &req.old, &ahead)?.is_none() {
                 // Not "unauthorized": the core reads that as a lost session and
                 // signs this device out over a typo.
@@ -1321,19 +1327,20 @@ async fn revoke(State(srv): State<Shared>, h: HeaderMap, Path(id): Path<String>)
 }
 
 async fn directory(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
-    auth(&srv, &h).await?;
+    let who = auth(&srv, &h).await?;
     let out = blocking(move || {
         srv.with_store(|s| {
-            let accounts = s.accounts()?;
+            let mut accounts = s.accounts()?;
             let mut devices = Vec::new();
             for a in &accounts {
                 devices.extend(s.devices_of(&a.id)?);
             }
+            let hidden = hidden::directory(s, &who.account, &mut accounts, &mut devices)?;
             let mut devices = json!(devices);
             integrations::mark_via(s, &mut devices)?;
             // Each account's device log: its length and head (`devices.log`).
             let logs = device_logs::heads(s)?;
-            Ok(json!({ "version": db::directory_version(s)?, "accounts": accounts, "devices": devices, "logs": logs }))
+            Ok(json!({ "version": db::directory_version(s)?, "accounts": accounts, "devices": devices, "logs": logs, "hidden": hidden }))
         })
     })
     .await?;

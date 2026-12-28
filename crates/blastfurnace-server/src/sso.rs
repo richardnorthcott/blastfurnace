@@ -944,8 +944,9 @@ fn user_json(srv: &crate::Server, s: &Store, account: &str) -> Result<Option<Val
     let row: Option<UserRow> = s
         .conn()
         .query_row(
-            "SELECT a.handle, a.name, x.disabled, e.email, u.external_id FROM accounts a
-             JOIN srv_accounts x ON x.id = a.id
+            "SELECT coalesce(d.handle, a.handle), coalesce(d.name, a.name), x.disabled, e.email, u.external_id
+             FROM accounts a JOIN srv_accounts x ON x.id = a.id
+             LEFT JOIN srv_hidden_accounts d ON d.account = a.id
              LEFT JOIN srv_account_emails e ON e.account = a.id
              LEFT JOIN srv_scim_users u ON u.account = a.id
              WHERE a.id = ?1 AND a.agent = 0",
@@ -1076,10 +1077,7 @@ fn scim_create(srv: &crate::Server, s: &Store, b: &Value) -> Result<(StatusCode,
 fn scim_apply(s: &Store, account: &str, b: &Value) -> Result<()> {
     let name = scim_name(b);
     if !name.is_empty() {
-        s.conn().execute(
-            "UPDATE accounts SET name = ?2 WHERE id = ?1",
-            params![account, name],
-        )?;
+        crate::hidden::set_name(s, account, &name)?;
     }
     if let Some(e) = scim_email(b) {
         let other: Option<String> = s
@@ -1182,7 +1180,7 @@ async fn scim_users(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<Lis
                     .context("invalid: only `attr eq \"value\"` filters")?;
                 arg = val.to_lowercase();
                 where_.push_str(match attr {
-                    "userName" => " AND (lower(e.email) = ?1 OR a.handle = ?1)",
+                    "userName" => " AND (lower(e.email) = ?1 OR coalesce(d.handle, a.handle) = ?1)",
                     "emails.value" | "emails[type eq \"work\"].value" => " AND lower(e.email) = ?1",
                     "externalId" => " AND lower(u.external_id) = ?1",
                     _ => bail!("invalid: filter on userName, emails.value or externalId"),
@@ -1190,6 +1188,7 @@ async fn scim_users(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<Lis
             }
             let sql = format!(
                 "SELECT a.id FROM accounts a JOIN srv_accounts x ON x.id = a.id
+                 LEFT JOIN srv_hidden_accounts d ON d.account = a.id
                  LEFT JOIN srv_account_emails e ON e.account = a.id
                  LEFT JOIN srv_scim_users u ON u.account = a.id
                  WHERE {where_} {} ORDER BY a.handle",
