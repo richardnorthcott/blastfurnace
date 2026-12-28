@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.6] - 2026-12-28
+
 ### Added
 - `blastfurnace-server settings list` and `settings reset <key>`: see the
   settings an admin saved from an app, and put one back to its default
@@ -1969,7 +1971,8 @@ release candidate, and the outside security review is in progress).
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.5...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.6...HEAD
+[1.0.6]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.2...v1.0.3
