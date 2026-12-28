@@ -36,6 +36,7 @@ pub mod git_server;
 pub mod imessage;
 pub mod isolation;
 pub mod jj;
+pub mod jobs;
 mod keys;
 pub mod locks;
 pub mod logs;
@@ -192,6 +193,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("machines.jobs", 1),
     ("machines.search", 1),
     ("mail", 2),
     ("mcp", 1),
@@ -311,6 +313,8 @@ pub struct Client {
     /// Searches from other machines that this one took (feature
     /// `machines.search`).
     pub(crate) machine_asks: Mutex<machines::Held>,
+    /// Which Claude account this machine uses, as a tag, and when asked.
+    pub(crate) claude_tag: Mutex<Option<(std::time::Instant, Option<String>)>>,
     /// Values given to agents' runs here, taken out of whatever leaves this
     /// device, and the requests this person was shown (feature
     /// `agents.secret_requests`).
@@ -395,6 +399,7 @@ impl Client {
             mls: Mutex::new(None),
             good_leaves: Default::default(),
             machine_asks: Default::default(),
+            claude_tag: Default::default(),
             route: Default::default(),
             secrets: Default::default(),
             server_side: std::sync::atomic::AtomicBool::new(false),
@@ -820,11 +825,13 @@ mod tests_gitcafe;
 mod tests_imessage;
 #[cfg(test)]
 mod tests_integration_events;
+#[cfg(all(test, unix))]
+mod tests_jobs;
 #[cfg(test)]
 mod tests_kintone;
 #[cfg(test)]
 mod tests_linear;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests_machines;
 #[cfg(test)]
 mod tests_mail;

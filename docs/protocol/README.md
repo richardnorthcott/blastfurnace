@@ -32,6 +32,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Working copies (`worktrees`)](agents.md#working-copies-worktrees)
   - [Terminals (`terminals`)](agents.md#terminals-terminals)
   - [Searching your other machines (`machines.search`)](agents.md#searching-your-other-machines-machinessearch)
+  - [Jobs to yourself (`machines.jobs`)](agents.md#jobs-to-yourself-machinesjobs)
   - [Asking for secrets (`agents.secret_requests`)](agents.md#asking-for-secrets-agentssecret_requests)
   - [Sandboxes (`sandboxes`)](agents.md#sandboxes-sandboxes)
 - [The server's AI and MCP](ai-mcp.md)

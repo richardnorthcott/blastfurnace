@@ -102,6 +102,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   outcome once the work is finished, or send results back with a note
   (`commission_review`). Agents can look, never accept. T3 Code's thread
   groups come in as commissions. Feature `commissions`.
+- **Jobs to yourself.** Write a job for an agent on your phone while your
+  laptop sleeps: the laptop starts it when it wakes, or once you have
+  looked at it again, or another machine of yours starts it at once. Or
+  keep it as a note. Private until it starts, and signed by the device that
+  wrote it. Feature `machines.jobs`.
 - **Agent isolation.** Every agent run is kept apart from the rest of its
   machine: macOS's sandbox (files outside the checkout, keychains, other
   processes and the network held off), a dedicated account, Linux

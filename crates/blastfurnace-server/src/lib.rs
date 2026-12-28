@@ -67,6 +67,7 @@ pub mod hub;
 pub mod integration_events;
 pub mod integrations;
 pub mod isolation;
+pub mod jobs;
 pub mod keys;
 pub mod library;
 pub mod logs;
@@ -598,6 +599,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(device_logs::routes())
         .merge(bookings::routes())
         .merge(terminals::routes())
+        .merge(jobs::routes())
         .merge(machines::routes())
         .merge(secrets::routes())
         .merge(portfolios::routes())
@@ -788,6 +790,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("machines.jobs", 1),
     ("machines.search", 1),
     ("mail", 2),
     ("mcp", 1),

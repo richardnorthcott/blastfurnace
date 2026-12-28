@@ -270,6 +270,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-space-export-v1` | the canonical bytes of a space export's manifest, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
 | `blastfurnace-machine-offer-v1` | the canonical bytes of a machine's search offer with `sig` empty, by that device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-machine-ask-v1` | the canonical bytes of a question to another of your machines with `sig` empty, by the asking device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
+| `blastfurnace-machine-job-v1` | the canonical bytes of a job you wrote to yourself with `sig` empty, by the device that wrote it | [protocol/agents.md](../protocol/agents.md#jobs-to-yourself-machinesjobs) |
 | `blastfurnace-machine-answer-v1` | the canonical bytes of that machine's answer with `sig` empty, by the answering device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-secret-ask-v1` | the canonical bytes of an agent's request for a secret with `sig` empty, by the device that asks | [protocol/agents.md](../protocol/agents.md#asking-for-secrets-agentssecret_requests) |
 | `blastfurnace-secret-answer-v1` | the canonical bytes of its answer with `sig` empty, by the device it was typed on | [protocol/agents.md](../protocol/agents.md#asking-for-secrets-agentssecret_requests) |
@@ -313,6 +314,7 @@ received.
 | `blastfurnace-machine-answer-seal-v1` | the HPKE `info` of its sealed answer | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-secret-answer-seal-v1` | the HPKE `info` of a sealed answer to an agent's request for a secret | [protocol/agents.md](../protocol/agents.md#asking-for-secrets-agentssecret_requests) |
 | `blastfurnace-machine-code-v1` | hashed into the code that allows a device to search a machine | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
+| `blastfurnace-claude-account-v1` | hashed with the account Claude Code is signed in to on a machine, to tell which of your machines share it | [protocol/agents.md](../protocol/agents.md#jobs-to-yourself-machinesjobs) |
 | `blastfurnace-weld-verify-v1` | hashed into a Weld verification code | [§15.3](#153-link-flow) |
 | `blastfurnace-pair-commit-v1` | hashed into the old device's pairing commitment | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
 | `blastfurnace-pair-number-v1` | hashed into the number both devices show | [protocol/onboarding.md](../protocol/onboarding.md#pairing-a-device-pairing) |
@@ -1876,11 +1878,11 @@ These features are specified, for now, only in the protocol reference
 `forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
 `forge.swarms`, `forge.tasks`, `forge.write`, `forms`, `hosting`,
 `integrations`, `integrations.events`, `keywords`, `library`, `logs`,
-`machines.search`, `mcp`, `mcp.changes`, `mcp.remote`, `meetings`,
-`memory`, `mute`, `needs`, `noise`, `pairing`, `pins`, `pins.mine`,
-`portfolios`, `quotas`, `reach`, `receipts`, `recurring`, `reminders`,
-`routing`, `run.chat`, `saved`, `scheduled`, `scim`, `search`,
-`signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
+`machines.jobs`, `machines.search`, `mcp`, `mcp.changes`, `mcp.remote`,
+`meetings`, `memory`, `mute`, `needs`, `noise`, `pairing`, `pins`,
+`pins.mine`, `portfolios`, `quotas`, `reach`, `receipts`, `recurring`,
+`reminders`, `routing`, `run.chat`, `saved`, `scheduled`, `scim`,
+`search`, `signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
 `signin.sso`, `signup.git`, `slack`, `smelter`, `sms.send`,
 `space_export`, `space_hooks.frontierstack`, `spend`, `sprints`,
 `sprints.schedule`, `status`, `t3code`, `tasks.numbers`,

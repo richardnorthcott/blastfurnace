@@ -30,6 +30,13 @@ All notable changes are recorded here. The format follows
 - **Alerts from FrontierStack** (`space_hooks.frontierstack`): a space hook
   of kind `frontierstack` keeps one post per problem, however many Macs
   report it, and resolves it when none does any more.
+- **Jobs to yourself**: write a job for an agent on your phone while your
+  laptop sleeps. The laptop starts it when it wakes, or after you have
+  looked at it again (then run it, keep it as a note or delete it), or
+  another machine of yours that is awake starts it at once. A machine takes
+  jobs only once turned on there (`jobs_here`), and only ones a device of
+  yours signed for it. `job_add`, `jobs`, `job_answer`, `job_machines`;
+  feature `machines.jobs`.
 
 ## [1.0.7] - 2026-12-29
 

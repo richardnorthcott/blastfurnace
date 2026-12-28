@@ -66,11 +66,11 @@ do what the connection may not do itself.
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
-| `commands` | Let this computer run programs for others | denied | 10 |
+| `commands` | Let this computer run programs for others | denied | 12 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 72 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 90 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 53 |
+| `person` | Answer in a person's place | denied | 59 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -639,7 +639,8 @@ A `tools/call` for one answers "no tool called …".
 `hub_verify_domain`, `identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_revoke`,
 `integration_token_rotate`, `invite`, `invite_accept`, `invite_link`,
-`invite_revoke`, `invites`, `invites_send`, `isolation_set`,
+`invite_revoke`, `invites`, `invites_send`, `isolation_set`, `job_add`,
+`job_answer`, `job_machines`, `jobs`, `jobs_here`, `jobs_take`,
 `keys_accept`, `lock_remove`, `lock_settings`, `lock_setup`,
 `log_escrow`, `machine_search_allow`, `machine_search_answer`,
 `machine_search_next`, `machine_search_revoke`, `machine_search_set`,

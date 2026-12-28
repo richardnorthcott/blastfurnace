@@ -352,6 +352,12 @@ doc comment, if it has one.
 | `/v1/invites/{id}` | DELETE: `r_revoke` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
 | `/v1/isolation` | GET: `get_settings`<br>POST: `post_settings` |  | [isolation.rs](../../crates/blastfurnace-server/src/isolation.rs) |
 | `/v1/isolation/policy` | GET: `get_policy`<br>POST: `post_policy` |  | [isolation.rs](../../crates/blastfurnace-server/src/isolation.rs) |
+| `/v1/jobs` | GET: `r_list` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs` | PUT: `r_keep` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/machine` | POST: `r_machine`<br>DELETE: `r_off` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/machines` | GET: `r_machines` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/{id}` | DELETE: `r_drop` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/{id}/report` | POST: `r_report` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
 | `/v1/keywords` | GET: `keywords_get`<br>PUT: `keywords_put` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [chat.rs](../../crates/blastfurnace-server/src/chat.rs) |
 | `/v1/library` | GET: `library_list` | [HTTP API](../protocol/basics.md#http-api)<br>[The Library (library)](../protocol/library.md#the-library-library) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/library/doc` | GET: `library_read`<br>PUT: `library_write`<br>DELETE: `library_delete` | [HTTP API](../protocol/basics.md#http-api)<br>[The Library (library)](../protocol/library.md#the-library-library) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
