@@ -16,6 +16,8 @@ pub const HOSTING: &str = "hosting";
 pub const AREAS: &str = "access.areas";
 pub const TEST_TOKEN_PREFIX: &str = "bfit_";
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// A server answers for a team once it has started or stopped.
+const TEAM_TIMEOUT: Duration = Duration::from_secs(120);
 /// No answer of these routes comes near this; a server that sends more is
 /// broken or isn't Blastfurnace.
 const MAX_BODY: usize = 8 * 1024 * 1024;
@@ -184,7 +186,11 @@ impl Api {
             .base
             .join(path)
             .map_err(|e| Fault::Unreachable(e.to_string()))?;
+        let slow = method != reqwest::Method::GET && path.starts_with("/v1/admin/teams");
         let mut rq = self.http.request(method, url);
+        if slow {
+            rq = rq.timeout(TEAM_TIMEOUT);
+        }
         if let Some(k) = &self.key {
             rq = rq.bearer_auth(k);
         }
