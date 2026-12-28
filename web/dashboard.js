@@ -602,7 +602,7 @@ function drawTeams(v) {
       t.forward_to ? el("span", { class: "muted small" }, `Pass its name on to ${t.forward_to}`) : null)],
     ["State", (t) => {
       const [k, w] = TEAM_STATES[t.state] || ["unknown", t.state];
-      const health = t.state === "running" && t.health !== "ok" ? el("span", { class: "muted small" }, t.health === "critical" ? "Something is badly wrong; its admins see what" : "Its admins have something to look at") : null;
+      const health = t.state === "running" && t.health !== "ok" ? el("span", { class: "muted small" }, t.main ? "See Alerts above" : t.health === "critical" ? "Something is badly wrong; its admins see what" : "Its admins have something to look at") : null;
       return el("span", {}, state(t.state === "running" && t.health !== "ok" ? t.health : k, w), health,
         t.reason ? el("span", { class: "small" }, t.reason) : null,
         t.needs_admin ? el("span", { class: "small" }, "Waiting for its first admin") : null);

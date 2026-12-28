@@ -1388,7 +1388,7 @@ fn listing(srv: &Shared, host: &Teams, person: bool) -> Result<Value> {
             "each_bytes": (!own_memory.is_empty())
                 .then(|| own_memory.iter().sum::<u64>() / own_memory.len() as u64),
         },
-        "backups": {"folder": backups.display().to_string(), "key_on_same_disk": same_disk},
+        "backups": {"folder": backups.display().to_string().trim_end_matches('/'), "key_on_same_disk": same_disk},
         // Whether a new team is shown to people signing in unless said.
         "new_listed": host.lists_new(),
         "most": MAX_TEAMS,
