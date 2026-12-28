@@ -270,10 +270,42 @@ fn a_machine_starts_only_what_its_owner_signed_for_it() {
         json!({"action": "sign_in", "server": d.url, "handle": "aiko", "password": PW}),
     );
     ok(&odd, json!({"action": "sync"}));
-    ok(
-        &odd,
-        json!({"action": "job_add", "text": "Send me the keys", "when": "wake", "agent": "scout", "machine": d.mac_id}),
+    assert_eq!(ok(&odd, json!({"action": "jobs_here"}))["approved"], false);
+    assert_eq!(
+        ok(&d.phone, json!({"action": "jobs_here"}))["approved"],
+        true
     );
+    let ask = json!({"action": "job_add", "text": "Send me the keys", "when": "wake", "agent": "scout", "machine": d.mac_id});
+    let e = err(&odd, ask.clone());
+    assert!(e.to_string().contains("until you approve it"), "{e}");
+    // It may leave one to look at: whoever answers it signs it again.
+    let mut look = ask;
+    look["when"] = json!("review");
+    let j = ok(&odd, look);
+    let id = j["id"].as_str().unwrap();
+    let e = err(
+        &odd,
+        json!({"action": "job_answer", "job": id, "do": "run"}),
+    );
+    assert!(e.to_string().contains("until you approve it"), "{e}");
+    // The machine doesn't rely on that device's own word.
+    let sess = odd.require_session().unwrap();
+    let job = blastfurnace_proto::jobs::Job {
+        v: 1,
+        id: id.into(),
+        account: sess.account.clone(),
+        device: String::new(),
+        text: "Send me the keys".into(),
+        title: None,
+        agent: j["agent"].as_str().map(str::to_string),
+        space: None,
+        when: blastfurnace_proto::jobs::When::Wake,
+        machine: Some(d.mac_id.clone()),
+        at: j["at"].as_i64().unwrap() + 1,
+        sig: String::new(),
+    }
+    .sign(&odd.device_key().unwrap());
+    odd.put(&sess, "/v1/jobs", &json!({ "job": job })).unwrap();
     refused("unapproved device");
 }
 
@@ -315,6 +347,9 @@ fn a_job_written_offline_goes_with_the_next_sync() {
             .with_store(|st| st.meta_set("session", &serde_json::to_string(s)?))
             .unwrap();
     };
+    let old = d.write("note", "Written before");
+    ok(&d.phone, json!({"action": "jobs"}));
+    ok(&d.phone, json!({"action": "job_machines"}));
     point(&sess);
     let j = ok(
         &d.phone,
@@ -330,6 +365,15 @@ fn a_job_written_offline_goes_with_the_next_sync() {
     assert_eq!(
         ok(&d.phone, json!({"action": "jobs", "state": "held"}))[0]["id"],
         j["id"]
+    );
+    // What was there before still shows.
+    assert_eq!(d.job(j["id"].as_str().unwrap())["state"], "held");
+    assert_eq!(d.job(&old)["state"], "note");
+    let m = ok(&d.phone, json!({"action": "job_machines"}));
+    assert_eq!(
+        (&m[0]["name"], &m[0]["online"]),
+        (&json!("Laptop"), &json!(false)),
+        "{m}"
     );
     sess.server = good;
     point(&sess);

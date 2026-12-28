@@ -1657,7 +1657,7 @@ devices, with other words, agent or machine if you like): `run` makes it a
 `drop` deletes it. A job that has started is a run: stop it there.
 
 **States** (`jobs {state?}`): `held` (written offline, still on the device;
-sent by its next sync), `waiting`, `taken` (starting), `sent` (with `run`,
+sent by its next sync; offline, the rest shows as last seen), `waiting`, `taken` (starting), `sent` (with `run`,
 `post` and `started_in`), `review`, `note` and `failed` (with `error`; answer
 it to try again). `why` says how a job came to `review` by itself:
 
@@ -1679,6 +1679,12 @@ run, with the same isolation, permission questions and review. A job starts
 once: the machine keeps what it started, and says so again if its report was
 lost. An app shows `review` (how many wait for a look) when `jobs_take`
 answers, so its person is asked when they are back.
+
+**From a device you haven't approved** (signed in with a password while you
+keep a device log), `wake` and `now` are refused when written, and by the
+machine if they get that far. `review` and `note` work: the device that
+answers one signs it again. `jobs_here` answers `approved` on any device, so
+an app can say so before someone writes.
 
 **While tools are down** ([admin.md](admin.md#tools-down-tools_down)) no job
 is handed out. Waiting ones start once the order is lifted; a `now` job goes

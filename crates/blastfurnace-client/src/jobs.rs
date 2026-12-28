@@ -30,6 +30,45 @@ const FILE: &str = "jobs.json";
 const STARTED: &str = "jobs_started";
 /// Jobs written offline (meta).
 const HELD: &str = "jobs_held";
+/// What the server last said, for when it can't be reached.
+const SEEN: &str = "jobs_seen";
+const SEEN_MACHINES: &str = "job_machines_seen";
+
+/// Asks the server for a list, or gives the one it last gave this account.
+/// The second value is false for the latter.
+fn fresh_or_seen(c: &Client, sess: &Session, path: &str, key: &str) -> Result<(Vec<Value>, bool)> {
+    match c.get(sess, path, T) {
+        Ok(v) => {
+            let rows = v.as_array().cloned().unwrap_or_default();
+            c.with_store(|s| {
+                s.meta_set(
+                    key,
+                    &json!({"account": sess.account, "rows": rows}).to_string(),
+                )
+            })?;
+            Ok((rows, true))
+        }
+        Err(e) if e.to_string().starts_with("offline:") => {
+            let old = c
+                .with_store(|s| s.meta_get(key))?
+                .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+                .filter(|v| v["account"] == sess.account.as_str());
+            Ok((
+                old.and_then(|v| v["rows"].as_array().cloned())
+                    .unwrap_or_default(),
+                false,
+            ))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether your machines will start what this device writes: not when you
+/// keep a device log and it doesn't approve this device. `None`: not known.
+fn approved(c: &Client, sess: &Session) -> Option<bool> {
+    let u = crate::devicetrust::unapproved(c, sess).ok()?;
+    Some(u.is_none_or(|u| !u.contains(&sess.device)))
+}
 
 /// This machine's switch, in its Blastfurnace folder. Only a person at the
 /// machine changes it.
@@ -101,23 +140,19 @@ fn shown(j: &Job, state: &str) -> Value {
 fn list(c: &Client, state: Option<&str>) -> Result<Value> {
     needs_jobs(c)?;
     let sess = c.require_session()?;
-    let kept = held(c)?;
+    let mut kept = held(c)?;
+    kept.retain(|j| j.account == sess.account);
     let mut out: Vec<Value> = kept
         .iter()
         .filter(|_| state.is_none_or(|s| s == "held"))
         .map(|j| shown(j, "held"))
         .collect();
     if state != Some("held") {
-        let q = state
-            .map(|s| format!("?state={}", crate::actions::pct_pub(s)))
-            .unwrap_or_default();
-        let got = c.get(&sess, &format!("/v1/jobs{q}"), T)?;
+        let (got, _) = fresh_or_seen(c, &sess, "/v1/jobs", SEEN)?;
         // One changed here offline shows as it is here.
         out.extend(
-            got.as_array()
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
+            got.into_iter()
+                .filter(|j| state.is_none_or(|s| j["state"] == s))
                 .filter(|j| !kept.iter().any(|h| j["id"] == h.id.as_str())),
         );
     }
@@ -146,6 +181,12 @@ fn agent(c: &Client, who: &str) -> Result<String> {
 /// Signs `job` as it is now and gives it to the server, or keeps it here
 /// until there is one to give it to.
 fn send(c: &Client, sess: &Session, mut job: Job) -> Result<Value> {
+    // Said now, not by the machine once its person is far from it. A job to
+    // look at first is fine: the device that answers it signs it again.
+    ensure!(
+        !matches!(job.when, When::Wake | When::Now) || approved(c, sess) != Some(false),
+        "forbidden: your machines won't start jobs from this device until you approve it: pair it from a device you trust. You can still write one to look at first, or a note"
+    );
     // Later than the version it replaces, whatever this clock says.
     job.at = now_ms().max(job.at + 1);
     let job = job.sign(&c.device_key()?);
@@ -181,7 +222,7 @@ fn drop_held(c: &Client, id: &str) -> Result<bool> {
 /// Gives the server the jobs written offline; called by each sync. They are
 /// signed again, since the server takes only fresh ones.
 pub(crate) fn send_held(c: &Client, sess: &Session) -> Result<()> {
-    for job in held(c)? {
+    for job in held(c)?.into_iter().filter(|j| j.account == sess.account) {
         match send(c, sess, job.clone()) {
             Ok(v) if v["on_device"] == true => break,
             Ok(_) => {}
@@ -320,8 +361,7 @@ fn answer(c: &Client, r: &Value) -> Result<Value> {
 fn machines(c: &Client) -> Result<Value> {
     needs_jobs(c)?;
     let sess = c.require_session()?;
-    let list = c.get(&sess, "/v1/jobs/machines", T)?;
-    let rows = list.as_array().cloned().unwrap_or_default();
+    let (rows, fresh) = fresh_or_seen(c, &sess, "/v1/jobs/machines", SEEN_MACHINES)?;
     let tag = |m: &Value| -> Option<String> {
         m["ai"].as_array()?.iter().find(|a| a["ai"] == "claude")?["tag"]
             .as_str()
@@ -337,7 +377,7 @@ fn machines(c: &Client) -> Result<Value> {
                 .map(|o| &o["device"])
                 .collect();
             json!({
-                "machine": m["device"], "name": m["name"], "online": m["online"], "seen_at": m["seen_at"],
+                "machine": m["device"], "name": m["name"], "online": fresh && m["online"] == true, "seen_at": m["seen_at"],
                 "runners": m["runners"], "this": m["device"] == sess.device.as_str(),
                 "claude": {"signed_in": mine.is_some(), "same_as": same},
             })
@@ -375,7 +415,8 @@ fn here(c: &Client, r: &Value) -> Result<Value> {
             let _ = c.delete(&sess, "/v1/jobs/machine");
         }
     }
-    Ok(json!({"on": cfg.on, "name": name(c, &cfg)}))
+    let ok = c.session()?.and_then(|s| approved(c, &s));
+    Ok(json!({"on": cfg.on, "name": name(c, &cfg), "approved": ok}))
 }
 
 fn name(c: &Client, cfg: &Config) -> String {
