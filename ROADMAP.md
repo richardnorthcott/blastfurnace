@@ -47,6 +47,18 @@ the app is closed. It reads the same dashboard API
 (`GET /v1/admin/dashboard`) and changes settings through the public admin
 API, so it also shows how to build one.
 
+### Several teams on one server
+
+One Blastfurnace that hosts more than one team, each wholly apart: its own
+data folder, database and encryption key, its own address, accounts,
+admins and backups. A server admin makes a team with one step; updates and
+monitoring happen once for all of them, and a team moves to a machine of
+its own by moving its folder. Teams never share one database, so a mistake
+can't show one team another team's data. Still open: whether one person
+can use the same account in several teams or has one in each, and how
+apps switch between teams. Until then, a second team runs as a second
+server with its own folder and address.
+
 ## Ideas, not designed yet
 
 - **Guilds.** A level above a team: a guild that people ("smiths") from
