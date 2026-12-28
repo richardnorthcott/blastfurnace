@@ -71,6 +71,7 @@ pub(super) fn check(a: &AgentConfig) -> Result<()> {
         a.command.is_none()
             && a.args.is_empty()
             && a.registry.is_none()
+            && a.docker_team.is_none()
             && a.cwd.is_none()
             && a.env.is_empty()
             && a.vars.is_empty()

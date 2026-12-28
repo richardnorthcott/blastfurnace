@@ -16,6 +16,7 @@
 //! library: it is small, and the node stays synchronous like the rest of
 //! the client.
 
+pub mod docker;
 pub(crate) mod rpc;
 pub mod run;
 pub(crate) mod sandbox;
@@ -105,6 +106,12 @@ pub struct AgentConfig {
     /// See [`scion`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scion: Option<scion::ScionConfig>,
+    /// A Docker Agent team (or single agent): the full path of its YAML or
+    /// HCL file. Fills in `command` (Docker Agent, wherever Docker put it),
+    /// `args` and `title`; a kept-apart run may read that one file.
+    /// See [`docker`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker_team: Option<PathBuf>,
     /// Add the cost the agent reports to the team's Spend. Off unless
     /// asked for: on a flat plan that cost isn't what anyone pays.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -243,6 +250,14 @@ impl AcpConfig {
                     )
                 })?;
                 fill_from_registry(a, reg, &id)?;
+            }
+            if a.docker_team.is_some() {
+                ensure!(
+                    a.registry.is_none(),
+                    "agent {}: registry and docker_team can't go together",
+                    a.name
+                );
+                docker::fill(a)?;
             }
             ensure!(
                 good_name(&a.name),
@@ -416,7 +431,7 @@ pub(crate) fn agents_action(c: &Client, r: &Value) -> Result<Value> {
             .map(|a| {
                 json!({"name": a.name, "title": a.display(), "runner": a.runner(), "command": a.command,
                        "args": a.args, "env": a.env, "cwd": a.cwd, "handles": a.handles, "registry": a.registry,
-                       "loopback": a.loopback, "scion": a.scion, "model": a.model, "options": a.options, "spend": a.spend,
+                       "loopback": a.loopback, "scion": a.scion, "docker_team": a.docker_team, "model": a.model, "options": a.options, "spend": a.spend,
                        "choices": run::choices(c, &a.name)})
             })
             .collect();

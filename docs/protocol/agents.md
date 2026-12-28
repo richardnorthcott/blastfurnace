@@ -691,6 +691,7 @@ acp=all`, or `acp=goose,claude`, or `acp_config=path`):
 | `cwd` | The checkout this agent always works from; in a Git repository each run gets [a copy of its own](#working-copies-worktrees) |
 | `handles` | Apprentices (agent handles) whose runs it takes; an agent also takes runs of the Apprentice with its own name |
 | `loopback` | `true` for an agent that talks to a helper of its own on localhost (OpenCode). See below |
+| `docker_team` | A Docker Agent team's file, by its full path (`.yaml`, `.yml`, `.hcl`). See below |
 | `model` | The model to choose at the start of each session: a value or name from the agent's own `model` option. A run fails, saying what is offered, when the agent has no such model |
 | `options` | Other session options to set, by id or category: `{"effort": "high"}` |
 | `spend` | `true` adds the cost the agent reports (ACP `usage_update`) to Spend when a run ends. Off by default: on a flat plan that cost isn't what anyone pays. Never for a lent AI's run |
@@ -713,6 +714,34 @@ up), but for those something was already listening on when the run started.
 Such a run takes about five seconds longer to start. A service started on this Mac while the run goes on is
 reachable, and the run says so in `enforced.gaps`. With `network: "none"`
 localhost stays shut, so such an agent won't start.
+
+**Docker Agent teams.** [Docker Agent](https://docs.docker.com/ai/docker-agent/)
+runs a team of agents from one file: a lead, and members it hands tasks to.
+A team is one ACP agent and one Apprentice here:
+
+```json
+{"name": "devteam", "docker_team": "/Users/aiko/teams/dev.yaml", "env": ["ANTHROPIC_API_KEY"]}
+```
+
+`docker_team` fills in `command` (`docker-agent` on PATH, else where Docker
+keeps its plugins), `args` (`serve acp <file>`, then any of your own), the
+title (the file's name) and `TELEMETRY_ENABLED=false`. A kept-apart run may
+read that file and the program, nothing beside them.
+
+For any agent that names itself `docker agent` in `agentInfo`:
+
+- a `transfer_task` call is the step `▸ builder: Write hello.txt`, and tool
+  calls until it ends are `▸ builder · Write: hello.txt`; after a `handoff`
+  (`▸ Over to writer`) they are the new holder's; `run_background_agent` is
+  `▸ builder (in the background): …`;
+- a permission card has the field `While at work`, the member's name;
+- what a member says when its task ends goes to its lead, not into the
+  run's answer.
+
+Docker Agent doesn't say which member makes a call. With several at work at
+once no name is shown, and a call its lead makes in the same moment as it
+hands out a task shows the member's name: read the name as when, not as
+proof of who.
 
 A run goes to the agent whose `handles` name its Apprentice (or that has
 its name), else to the worker's `command` if it has one, else to the
@@ -860,7 +889,7 @@ Client actions:
 | Action | Answer |
 | --- | --- |
 | `acp_agents {space?, node?}` | `[{agent, runner, node, node_name, space, account, accepting, active_runs}]` from nodes' `node_set`s; `node` a device id or `"here"` |
-| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry, loopback, model, options, spend, choices: [{id, name, category, current, values: [{value, name}]}]}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
+| `acp_agents {local: true}` | this device's `acp.json`: `{config, exists, agents: [{name, title, runner, command, args, env, cwd, handles, registry, loopback, docker_team, model, options, spend, choices: [{id, name, category, current, values: [{value, name}]}]}], permissions: {kind: allow\|ask\|deny}, permission_timeout_secs, fs, terminal, repos}` (refused inside a server) |
 | `run_permission {run, option, kind?}` | `{run, option, outcome, comment, events, pending}` |
 
 ```json

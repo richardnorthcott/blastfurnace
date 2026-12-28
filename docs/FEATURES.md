@@ -156,7 +156,9 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   go ahead; for edits and commands it asks on the run's post (a card with
   the agent's options; the run waits) until who asked or a reviewer
   answers (`run_permission`, or the card's buttons), or denies after ten
-  minutes. Pause, resume and stop reach it like any worker. Feature `acp`.
+  minutes. Pause, resume and stop reach it like any worker. A Docker Agent
+  team is one such agent, and the steps say which member was at work.
+  Feature `acp`.
 - **Agent machines.** `blastfurnace machine setup <invite link>` makes a
   [t3os](https://github.com/pingdotgg/t3os) PC, or another Linux PC, a node
   that offers its Claude Code and Codex after every restart

@@ -19,6 +19,12 @@ All notable changes are recorded here. The format follows
   server's `/mcp`. Off until a server admin allows Scion crews
   (`isolation_set allow_scion=true`), since Blastfurnace can't check how
   Scion keeps its agents apart. Guide in [docs/RUNNING.md](docs/RUNNING.md#scion-crews).
+- **Docker Agent teams**: a team from Docker Agent (once called cagent) works
+  as an Apprentice. Give its file as `docker_team` in `acp.json`; the run's
+  steps and permission cards say which member was at work. The guide in
+  [RUNNING.md](docs/RUNNING.md#docker-agent-teams) also covers a Docker team
+  that reads and posts here by itself.
+- An ACP agent's error says its cause, not only "Internal error".
 
 ### Fixed
 - A wrong current password in Change Password no longer signs the device

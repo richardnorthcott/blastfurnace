@@ -7,6 +7,7 @@ and serve its file and terminal requests inside the run's folder only.
 | File | What it holds |
 | --- | --- |
 | `mod.rs` | Known agents, settings, starting runs, permission cards (start here) |
+| `docker.rs` | Docker Agent teams: finding the program, who in the team is at work |
 | `rpc.rs` | JSON-RPC 2.0 over stdio, one message per line |
 | `run.rs` | One run: `initialize`, `session/new`, `session/prompt`, updates to the post |
 | `scion.rs` | A Scion project in an agent's place: the same messages, answered from Scion's HTTP API |

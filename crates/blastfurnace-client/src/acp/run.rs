@@ -79,6 +79,8 @@ struct Tool {
     title: String,
     kind: String,
     status: String,
+    /// In a Docker Agent team: the member at work when it was called.
+    member: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +154,8 @@ struct Driver<'a> {
     log: Vec<Value>,
     /// What the agent says the session cost: amount and currency.
     cost: Option<(f64, String)>,
+    /// Who in a Docker Agent team is at work, when it is one.
+    team: Option<super::docker::Team>,
     /// Messages for the agent not yet handed over: (who, text).
     inbox: Vec<(String, String)>,
     /// The newest message comment already read.
@@ -292,6 +296,7 @@ pub fn work_lent(
                 Err(why) => anyhow::bail!("refused: {why}"),
             };
         ready.loopback = agent.loopback;
+        ready.only_files = agent.docker_team.clone().map(|t| vec![t]);
         let copy = match private {
             true => None,
             false => crate::worktree::prepare(
@@ -428,8 +433,9 @@ pub fn work_lent(
                 use std::os::unix::process::CommandExt;
                 cmd.process_group(0);
             }
-            Conn::spawn(cmd).with_context(|| {
-                format!("couldn't start {}", agent.command.as_deref().unwrap_or(""))
+            Conn::spawn(cmd).with_context(|| match agent.docker_team {
+                Some(_) => super::docker::NOT_HERE.to_string(),
+                None => format!("couldn't start {}", agent.command.as_deref().unwrap_or("")),
             })?
         };
         let mut d = Driver {
@@ -460,6 +466,7 @@ pub fn work_lent(
             waiters: vec![],
             log: vec![],
             cost: None,
+            team: None,
             inbox: vec![],
             said_seq: 0,
             cut_short: false,
@@ -783,6 +790,9 @@ impl Driver<'_> {
         if v != PROTOCOL_VERSION {
             bail!("the agent speaks ACP version {v}; this node speaks {PROTOCOL_VERSION}");
         }
+        if super::docker::is_docker(&init["agentInfo"]) {
+            self.team = Some(Default::default());
+        }
         self.log.push(json!({"kind": "agent", "info": init["agentInfo"], "capabilities": init["agentCapabilities"]}));
         let id = self.conn.request(
             "session/new",
@@ -1043,11 +1053,21 @@ impl Driver<'_> {
         match self.pump(id, limit)? {
             Wait::Answer(v) => Ok(Some(v)),
             Wait::Error(e) => {
-                let msg = e["message"].as_str().unwrap_or("an error");
+                let mut msg = e["message"].as_str().unwrap_or("an error").to_string();
+                // "Internal error" alone says nothing; the cause is beside it.
+                if let Some(why) = e["data"]["error"].as_str().filter(|w| !w.trim().is_empty()) {
+                    msg = format!("{msg}: {why}");
+                }
+                if e["code"] == -32000 && self.team.is_some() {
+                    bail!("{} ({what}: {msg})", super::docker::NO_KEY);
+                }
                 if e["code"] == -32000 {
                     bail!("the agent needs signing in on this machine first ({what}: {msg}); run it once by hand");
                 }
-                bail!("the agent answered {what} with an error: {}", cut(msg, 500))
+                bail!(
+                    "the agent answered {what} with an error: {}",
+                    cut(&msg, 500)
+                )
             }
             Wait::Stopped => Ok(None),
             Wait::Quit => bail!("the agent quit during {what}"),
@@ -1192,6 +1212,11 @@ impl Driver<'_> {
                             title: String::new(),
                             kind: "other".into(),
                             status: "pending".into(),
+                            member: self
+                                .team
+                                .as_ref()
+                                .and_then(|t| t.at_work())
+                                .map(|m| scrub(self.c, &m)),
                         });
                         self.tools.last_mut().expect("just pushed")
                     }
@@ -1204,6 +1229,18 @@ impl Driver<'_> {
                 }
                 if let Some(x) = u["status"].as_str() {
                     t.status = x.to_string();
+                }
+                if let Some(team) = &mut self.team {
+                    let (id, status) = (t.id.clone(), t.status.clone());
+                    let seen = team.seen(&id, &status, u);
+                    if let Some(x) = seen.title {
+                        t.title = scrub(self.c, &x);
+                        t.member = None;
+                    }
+                    // What the member said was for its lead, not the answer.
+                    if seen.back && !self.cur.trim().is_empty() {
+                        self.segments.push(std::mem::take(&mut self.cur));
+                    }
                 }
                 self.dirty = true;
             }
@@ -1250,6 +1287,10 @@ impl Driver<'_> {
                 "a tool"
             } else {
                 &t.title
+            };
+            let title = match &t.member {
+                Some(m) => format!("{m} · {title}"),
+                None => title.to_string(),
             };
             json!({"text": cut(&format!("▸ {title}"), 300), "state": step_state(&t.status)})
         }));
@@ -1562,6 +1603,10 @@ impl Driver<'_> {
             json!({"label": "Tool", "value": cut(&title, 400)}),
             json!({"label": "Kind", "value": kind}),
         ];
+        if let Some(m) = known.as_ref().and_then(|t| t.member.as_ref()) {
+            // Who was at work, not proof of who asks: Docker Agent doesn't say.
+            fields.push(json!({"label": "While at work", "value": cut(m, 100)}));
+        }
         if !files.is_empty() {
             fields.push(json!({"label": "Files", "value": cut(&files.join(", "), 400)}));
         }
