@@ -533,10 +533,7 @@ mod listen_tests {
             .unwrap_err()
             .contains("no certificate"));
         assert!(https_usable("not an address", true).is_err());
-        assert_eq!(
-            https_usable("127.0.0.1:8443", true).unwrap().port(),
-            8443
-        );
+        assert_eq!(https_usable("127.0.0.1:8443", true).unwrap().port(), 8443);
     }
 
     #[test]
@@ -736,15 +733,17 @@ fn main() -> Result<()> {
             // With --https-listen the certificate goes there and --listen
             // keeps plain HTTP; without it, --listen itself uses it.
             let https_addr: Option<std::net::SocketAddr> = match &https_listen {
-                Some(a) if saved_https => match https_usable(a, cert_tls.is_some() || acme.is_some()) {
-                    Ok(a) => Some(a),
-                    Err(why) => {
-                        blastfurnace_server::report!(
+                Some(a) if saved_https => {
+                    match https_usable(a, cert_tls.is_some() || acme.is_some()) {
+                        Ok(a) => Some(a),
+                        Err(why) => {
+                            blastfurnace_server::report!(
                             "Not serving on https://{a} (Settings ▸ Also serve HTTPS at): {why}"
                         );
-                        None
+                            None
+                        }
                     }
-                },
+                }
                 Some(a) => {
                     ensure!(
                         cert_tls.is_some() || acme.is_some(),
@@ -1389,9 +1388,7 @@ fn main() -> Result<()> {
 /// A saved `https_listen`, if it can be served: an address, and a
 /// certificate given at start (or ACME).
 fn https_usable(a: &str, has_cert: bool) -> std::result::Result<std::net::SocketAddr, String> {
-    let addr: std::net::SocketAddr = a
-        .parse()
-        .map_err(|_| "it isn't address:port".to_string())?;
+    let addr: std::net::SocketAddr = a.parse().map_err(|_| "it isn't address:port".to_string())?;
     if !has_cert {
         return Err(
             "no certificate was given at start (--tls-cert and --tls-key, or --acme-domain)".into(),

@@ -6813,7 +6813,10 @@ fn a_mention_an_action_synced_is_still_shown() {
         .as_str()
         .unwrap()
         .to_string();
-    ok(&aiko, json!({"action": "add_member", "space": space, "handle": "ken"}));
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
     let post = ok(
         &aiko,
         json!({"action": "post", "space": space, "title": "Release notes", "body": "Draft"}),
@@ -6837,8 +6840,17 @@ fn a_mention_an_action_synced_is_still_shown() {
             .filter(|n| n["title"].as_str().unwrap_or("").contains("mentioned you"))
             .count()
     };
-    let first = ok(&aiko, json!({"action": "sync"}));
+    // A long-polling sync hands it over at once, and says something
+    // changed, so the app refreshes.
+    let t0 = std::time::Instant::now();
+    let first = ok(&aiko, json!({"action": "sync", "wait": 25}));
+    assert!(
+        t0.elapsed() < std::time::Duration::from_secs(10),
+        "waited {:?}",
+        t0.elapsed()
+    );
     assert_eq!(mentioned(&first), 1, "{first}");
+    assert!(first["applied"].as_u64().unwrap() > 0, "{first}");
     // Shown once.
     let again = ok(&aiko, json!({"action": "sync"}));
     assert_eq!(mentioned(&again), 0, "{again}");

@@ -24,8 +24,9 @@ All notable changes are recorded here. The format follows
   answer.
 - Notifications that a sync brought in while an action was reading
   (`lists`, `list` and about thirty others sync first) are kept and
-  handed over at the app's next `sync`, once. Before, they were lost, so
-  an app could miss a mention.
+  handed over at the app's next `sync`, once, without its wait, and its
+  `applied` counts the events those syncs brought, so the app refreshes.
+  Before, they were lost, so an app could miss a mention.
 
 ## [1.0.5] - 2026-12-28
 

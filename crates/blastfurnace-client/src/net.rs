@@ -890,6 +890,12 @@ impl Client {
         let sess = self.require_session()?;
         self.resume_way(&sess);
         self.return_way(&sess);
+        // Something kept for the app: hand it over now, not after the wait.
+        let wait = if deliver && self.kept(&sess.account)?.is_some() {
+            0
+        } else {
+            wait
+        };
         let mut out = match self.sync_once(wait) {
             // The address it signed in at doesn't answer here (away from the
             // tailnet, say): go on by another the server has.
@@ -902,37 +908,49 @@ impl Client {
         Ok(out)
     }
 
-    /// Keeps the notifications of a sync whose caller doesn't show them, and
-    /// adds the kept ones, oldest first, to the next sync's that does. Kept
-    /// for the account they were made for only, and the newest
-    /// [`KEPT_NOTES_MAX`] at most.
-    fn hand_on_notes(&self, account: &str, out: &mut Value, deliver: bool) -> Result<()> {
-        let new = out["notifications"].as_array().cloned().unwrap_or_default();
-        let kept: Vec<Value> = self
+    /// What quiet syncs kept for this account: (notifications, events
+    /// applied), or None when there's nothing.
+    fn kept(&self, account: &str) -> Result<Option<(Vec<Value>, u64)>> {
+        Ok(self
             .with_store(|s| s.meta_get(KEPT_NOTES))?
             .and_then(|v| serde_json::from_str::<Value>(&v).ok())
             .filter(|v| v["account"] == account)
-            .and_then(|v| v["notes"].as_array().cloned())
-            .unwrap_or_default();
+            .map(|v| {
+                (
+                    v["notes"].as_array().cloned().unwrap_or_default(),
+                    v["applied"].as_u64().unwrap_or(0),
+                )
+            })
+            .filter(|(n, a)| !n.is_empty() || *a > 0))
+    }
+
+    /// A sync whose caller doesn't show its result (a quiet one) keeps its
+    /// notifications and how many events it applied; the next sync that
+    /// does show it hands them over, oldest first, and counts those events
+    /// in its `applied`, so the app knows to refresh. Kept for the account
+    /// they were made for only, and the newest [`KEPT_NOTES_MAX`] at most.
+    fn hand_on_notes(&self, account: &str, out: &mut Value, deliver: bool) -> Result<()> {
+        let new = out["notifications"].as_array().cloned().unwrap_or_default();
+        let applied = out["applied"].as_u64().unwrap_or(0);
+        let kept = self.kept(account)?;
         if deliver {
-            if !kept.is_empty() {
-                let mut all = kept;
+            if let Some((mut all, was)) = kept {
                 all.extend(new);
                 out["notifications"] = Value::Array(all);
+                out["applied"] = json!(applied + was);
                 self.with_store(|s| s.meta_delete(KEPT_NOTES))?;
             }
             return Ok(());
         }
-        if new.is_empty() {
+        if new.is_empty() && applied == 0 {
             return Ok(());
         }
-        let mut all = kept;
+        let (mut all, was) = kept.unwrap_or_default();
         all.extend(new);
         let skip = all.len().saturating_sub(KEPT_NOTES_MAX);
         let all: Vec<Value> = all.into_iter().skip(skip).collect();
-        let v = json!({"account": account, "notes": all}).to_string();
+        let v = json!({"account": account, "notes": all, "applied": was + applied}).to_string();
         self.with_store(|s| s.meta_set(KEPT_NOTES, &v))?;
-        out["notifications"] = json!([]);
         Ok(())
     }
 
