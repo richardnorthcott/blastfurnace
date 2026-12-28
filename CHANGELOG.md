@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-28
+
 ### Added
 - **Scion crews as Apprentices**: `scion` in `acp.json` hands an
   Apprentice's runs to a project of [Scion](https://github.com/GoogleCloudPlatform/scion),
@@ -17,8 +19,9 @@ All notable changes are recorded here. The format follows
   with what this node can't check there, and are refused where the policy
   allows no network. Scion's agents can also read and post through the
   server's `/mcp`. Off until a server admin allows Scion crews
-  (`isolation_set allow_scion=true`), since Blastfurnace can't check how
-  Scion keeps its agents apart. Guide in [docs/RUNNING.md](docs/RUNNING.md#scion-crews).
+  (`isolation_set allow_scion=true`, or the Scion switch in Smithy's
+  isolation settings), since Blastfurnace can't check how Scion keeps its
+  agents apart. Guide in [docs/RUNNING.md](docs/RUNNING.md#scion-crews).
 - **Docker Agent teams**: a team from Docker Agent (once called cagent) works
   as an Apprentice. Give its file as `docker_team` in `acp.json`; the run's
   steps and permission cards say which member was at work. The guide in
@@ -1945,7 +1948,8 @@ release candidate, and the outside security review is in progress).
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.4...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.5...HEAD
+[1.0.5]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.1...v1.0.2
