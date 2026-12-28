@@ -1150,7 +1150,12 @@ fn tidying_waits_for_the_set_time_and_never_loses_work() {
             let run = format!("{run}{}", level as u8);
             let t = n.make(&run, level);
             if !work.is_empty() {
-                sh(&t.dir, work);
+                // Each run's own commit: two alike, made in the same second,
+                // would be one commit, kept by the other run's branch.
+                sh(
+                    &t.dir,
+                    &work.replace("-m w", &format!("-m 'work of {run}'")),
+                );
             }
             t.finish(&n.c);
             drop(t);
@@ -1274,4 +1279,36 @@ fn a_name_from_a_title_is_short_plain_ascii() {
         assert_eq!(slug(t, 40), want);
     }
     assert!(slug(&"x ".repeat(500), 40).len() <= 40);
+}
+
+/// Two runs that made the very same commit (same parent, words and second)
+/// share it: tidying may take the first copy, since the other run's branch
+/// keeps it, but never the last one, and the commit stays on a branch.
+#[test]
+fn a_commit_two_runs_share_outlives_tidying_both() {
+    let n = node();
+    for level in KINDS {
+        let run = format!("r_same{}", level as u8);
+        let t = n.make(&run, level);
+        sh(
+            &t.dir,
+            "GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z \
+             git commit -q --allow-empty -m shared",
+        );
+        t.finish(&n.c);
+        drop(t);
+        n.age(&run, 8);
+    }
+    n.settings(json!({"tidy_after_days": 7}));
+    let first = tidy(&n.c).unwrap();
+    assert!(first.len() <= 1, "{first:?}");
+    assert!(tidy(&n.c).unwrap().len() + first.len() <= 1);
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&n.repo)
+        .args(["log", "--all", "--format=%s"])
+        .output()
+        .unwrap();
+    let all = String::from_utf8_lossy(&o.stdout);
+    assert!(all.lines().any(|l| l == "shared"), "{all}");
 }
