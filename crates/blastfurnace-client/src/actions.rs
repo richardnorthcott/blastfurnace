@@ -3112,8 +3112,15 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 card["fields"] = json!([]);
             }
             let post = s(&d, "post")?;
-            // The day's post may be newer than this device's copy.
-            c.sync(0)?;
+            // The day's post may be newer than this device's copy. A sync that
+            // is running brings it; waiting for that one to end would take as
+            // long as its poll does.
+            for _ in 0..50 {
+                if c.space_of_post(post).is_ok() || c.sync_if_idle()?.is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
             let comment = new_id("c");
             c.submit_now(
                 &c.space_of_post(post)?,

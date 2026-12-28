@@ -165,10 +165,21 @@ fn a_report_is_drafted_by_ai_checked_and_sent_by_its_person() {
     assert_eq!(d["by_ai"], true, "{d}");
 
     let text = d["draft"].as_str().unwrap().to_string();
-    let r = ok(
-        &ken,
-        json!({"action": "daily_report_send", "space": space, "body": format!("{text}\n- And lunch")}),
-    );
+    // An app waits for news nearly all the time; sending doesn't wait for it.
+    let r = std::thread::scope(|s| {
+        s.spawn(|| {
+            ken.sync(0).unwrap();
+            ken.sync(25).unwrap()
+        });
+        std::thread::sleep(Duration::from_secs(2));
+        let began = Instant::now();
+        let r = ok(
+            &ken,
+            json!({"action": "daily_report_send", "space": space, "body": format!("{text}\n- And lunch")}),
+        );
+        assert!(began.elapsed() < Duration::from_secs(15), "it waited");
+        r
+    });
     assert_eq!(r["with_ai"], true, "{r}");
     err(
         &ken,
