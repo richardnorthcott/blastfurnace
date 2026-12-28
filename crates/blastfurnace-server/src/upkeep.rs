@@ -44,6 +44,7 @@ pub const RESTART_STATUS: i32 = 75;
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 static RESTARTING: AtomicBool = AtomicBool::new(false);
+static STOPPING: AtomicBool = AtomicBool::new(false);
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 pub fn version() -> &'static str {
@@ -121,6 +122,8 @@ pub fn supervisor(env: Env) -> Option<&'static str> {
         Some("systemd") => return Some("systemd"),
         Some("docker") => return Some("docker"),
         Some("syrup") => return Some("syrup"),
+        // The main server, which runs this team (`hosting`).
+        Some("host") => return Some("host"),
         Some(_) => return None,
         None => {}
     }
@@ -186,15 +189,25 @@ pub fn restarting() -> bool {
     RESTARTING.load(Ordering::SeqCst)
 }
 
-/// Ends when a restart is asked for. Listeners wait on this as on Ctrl-C.
+/// Ends when a restart or a stop is asked for. Listeners wait on this as
+/// on Ctrl-C.
 pub async fn stopping() {
     loop {
         let woken = WAKE.notified();
-        if restarting() {
+        let mut woken = std::pin::pin!(woken);
+        // Counted as waiting before looking, so no wake is missed.
+        woken.as_mut().enable();
+        if restarting() || STOPPING.load(Ordering::SeqCst) {
             return;
         }
         woken.await;
     }
+}
+
+/// Stops the listeners, and so the server, for good.
+pub(crate) fn stop() {
+    STOPPING.store(true, Ordering::SeqCst);
+    WAKE.notify_waiters();
 }
 
 /// Stops taking requests in a moment (so the answer gets out), and exits
@@ -328,7 +341,13 @@ pub fn state_for(s: &Store, install: Install, sup: Option<&str>) -> Result<Value
             "latest": if latest.is_empty() { Value::Null } else { json!(latest) },
             "newer": is_newer,
             "url": if is_newer { known["url"].clone() } else { Value::Null },
-            "steps": if is_newer { json!(steps(install, latest)) } else { json!([]) },
+            "steps": if !is_newer {
+                json!([])
+            } else if crate::hosting::hosted() {
+                json!(["Whoever runs this server updates it, for every team on it at once."])
+            } else {
+                json!(steps(install, latest))
+            },
             "automatic": false,
         },
     }))
@@ -338,7 +357,7 @@ pub fn state_for(s: &Store, install: Install, sup: Option<&str>) -> Result<Value
 
 /// A server admin, in person: not an admin key, an agent or a device the
 /// server signs for.
-async fn admin_person(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
+pub(crate) async fn admin_person(srv: &Shared, h: &HeaderMap) -> Result<String, ApiError> {
     let a = crate::onboarding::in_person(srv, h).await?;
     let (s2, acct) = (srv.clone(), a.account.clone());
     if !blocking(move || s2.with_store(|s| db::is_admin(s, &acct))).await? {

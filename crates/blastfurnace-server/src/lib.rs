@@ -61,6 +61,7 @@ pub mod forge_write;
 pub mod forms;
 pub mod guard;
 mod hook_dash0;
+pub mod hosting;
 pub mod hub;
 pub mod integration_events;
 pub mod integrations;
@@ -192,6 +193,9 @@ pub struct Server {
     setup: watch::Sender<bool>,
     /// The accounts limited to areas (`areas`).
     pub(crate) limits: watch::Sender<areas::Limits>,
+    /// The other teams this server runs (`hosting`); never set in a team's
+    /// own process, or where the server is part of another program.
+    pub(crate) hosting: std::sync::OnceLock<Arc<hosting::Teams>>,
 }
 
 pub type Shared = Arc<Server>;
@@ -224,6 +228,7 @@ impl Server {
             tailnet: Mutex::default(),
             mesh: mesh::Mesh::default(),
             setup,
+            hosting: std::sync::OnceLock::new(),
             limits,
         });
         areas::settle(&srv)?;
@@ -233,6 +238,18 @@ impl Server {
     /// Whether the server still waits for its first admin (`setup`).
     pub fn setup_needed(&self) -> bool {
         !*self.setup.borrow()
+    }
+
+    /// Lets this server run other teams beside its own (`hosting`).
+    pub fn set_hosting(&self, t: Arc<hosting::Teams>) {
+        let _ = self.hosting.set(t);
+    }
+
+    /// Starts those teams.
+    pub fn start_hosting(&self) {
+        if let Some(t) = self.hosting.get() {
+            t.start();
+        }
     }
 
     /// The first admin exists: the setup token and its file go, and the
@@ -587,6 +604,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(radicle::routes())
         .merge(federation::routes::routes())
         .merge(e2ee::routes())
+        .merge(hosting::routes())
         .merge(hub::routes::routes())
         .merge(mesh::routes::routes())
         .merge(t3code::routes())
@@ -756,6 +774,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
+    ("hosting", 1),
     ("hub", 2),
     ("integrations", 1),
     ("integrations.events", 1),
@@ -869,9 +888,12 @@ pub fn server_capabilities(config: &Config) -> Capabilities {
 /// The capabilities as they stand: without the ways to sign in that this
 /// server can't offer now (no mail set up, no Git hosts listed).
 fn capabilities_now(srv: &Server) -> Capabilities {
-    let off = srv
+    let mut off = srv
         .with_store(|s| onboarding::unusable(s))
         .unwrap_or_else(|_| vec!["signin.email", "signup.git"]);
+    if srv.hosting.get().is_none() {
+        off.push("hosting");
+    }
     if off.is_empty() {
         return srv.capabilities.clone();
     }
@@ -2667,6 +2689,10 @@ pub async fn serve_staged(
     }
     drop(tx);
     let r = rx.recv().await.unwrap_or(Ok(()));
+    if let Some(t) = srv.hosting.get() {
+        // The teams stop with this server, each cleanly.
+        t.stop().await;
+    }
     if upkeep::restarting() {
         // An admin asked for a restart: the service manager starts it again.
         crate::report!("restart: stopped; starting again");

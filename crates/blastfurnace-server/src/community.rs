@@ -949,6 +949,9 @@ pub fn is_link_guest(s: &Store, account: &str) -> Result<bool> {
 
 /// What a join link leads to, for anyone holding it (the join page).
 pub fn link_info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Result<Value> {
+    if let Some(v) = crate::onboarding::invites::setup_info(srv, s, base, code)? {
+        return Ok(v);
+    }
     // An invite's link has the same form (feature `invites` 2).
     if let Some(v) = crate::onboarding::invites::info(srv, s, base, code)? {
         return Ok(v);
@@ -2471,6 +2474,7 @@ async fn r_join_page(
     };
     let body = match r {
         Ok(v) if v["kind"] == "invite" => crate::onboarding::invites::page_body(&v),
+        Ok(v) if v["kind"] == "setup" => crate::onboarding::invites::setup_page_body(&v),
         Ok(v) => {
             let server = base.as_str();
             let app_link = format!(

@@ -120,6 +120,9 @@ pub fn settings(s: &Store) -> Settings {
 /// isn't named stays as it is, and `null` takes one away.
 pub fn update_settings(srv: &Server, name: &str, b: &Value, by: &str) -> Result<()> {
     ensure!(carrier::valid_name(name), "invalid: not a carrier's name");
+    if b.get("enabled").and_then(Value::as_bool) != Some(false) {
+        crate::hosting::refuse("a carrier (another program)")?;
+    }
     srv.with_store(|s| {
         let mut st = settings(s);
         ensure!(

@@ -432,7 +432,7 @@ fn urlenc(t: &str) -> String {
 }
 
 /// The web page that opens the app, and the app's own link.
-fn links(base: &str, code: &str) -> (String, String) {
+pub(crate) fn links(base: &str, code: &str) -> (String, String) {
     (
         format!("{base}/join/{code}"),
         format!(
@@ -996,6 +996,33 @@ pub fn info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Result<Op
     v["app_link"] = json!(links(base, code).1);
     v["get_app"] = crate::admin::newcomer_app(s);
     Ok(Some(v))
+}
+
+/// What the link for a new server's first admin leads to: a setup token in
+/// place of an invite's code.
+pub fn setup_info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Result<Option<Value>> {
+    if !code.starts_with(crate::setup::TOKEN_PREFIX) {
+        return Ok(None);
+    }
+    ensure!(
+        crate::setup::needed(s)? && crate::setup::valid_at(s, code, now_ms())?,
+        "not found: this link was used or has expired"
+    );
+    Ok(Some(json!({
+        "kind": "setup", "name": srv.config.name, "server": base,
+        "registration": "setup", "spaces": [],
+        "app_link": links(base, code).1,
+        "get_app": crate::admin::newcomer_app(s),
+    })))
+}
+
+/// The join page's words for a first admin's link.
+pub fn setup_page_body(v: &Value) -> String {
+    format!(
+        "<h1>Set up {}</h1><p>This link makes you the first admin of this team. It works once: open it, make your account, then invite the others.</p>{}",
+        esc(v["name"].as_str().unwrap_or("")),
+        ways_in(v, "blastfurnace join <this page's address>"),
+    )
 }
 
 /// The join page's words for an invite link.

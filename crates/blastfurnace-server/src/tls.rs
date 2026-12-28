@@ -242,6 +242,137 @@ impl Drop for Held {
     }
 }
 
+// MARK: several teams on one HTTPS port (`hosting`)
+
+/// The names of other teams, and the loopback port each one's own server
+/// takes connections on (0 while it is away).
+static SHARED: std::sync::RwLock<std::collections::BTreeMap<String, u16>> =
+    std::sync::RwLock::new(std::collections::BTreeMap::new());
+/// In a team's server: the listener whose connections the main server hands
+/// over, and the name they are for.
+static BEHIND: std::sync::OnceLock<(SocketAddr, String)> = std::sync::OnceLock::new();
+
+/// Connections that ask for `name` go to the server on that loopback port,
+/// still encrypted; 0 closes them; None: `name` is no team's.
+pub(crate) fn share(name: &str, port: Option<u16>) {
+    let mut m = SHARED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    match port {
+        Some(p) => m.insert(name.to_ascii_lowercase(), p),
+        None => m.remove(&name.to_ascii_lowercase()),
+    };
+}
+
+fn shared(name: &str) -> Option<u16> {
+    SHARED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&name.to_ascii_lowercase())
+        .copied()
+}
+
+fn sharing() -> bool {
+    !SHARED
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_empty()
+}
+
+/// Marks the listener the main server hands connections to.
+pub fn set_behind(listener: SocketAddr, name: &str) {
+    let _ = BEHIND.set((listener, name.to_ascii_lowercase()));
+}
+
+pub(crate) fn behind() -> Option<SocketAddr> {
+    BEHIND.get().map(|b| b.0)
+}
+
+/// The name a TLS connection asks for, read without taking anything from
+/// the connection. None: it names none, or isn't TLS.
+async fn asks_for(tcp: &tokio::net::TcpStream) -> Option<String> {
+    let mut buf = vec![0u8; 18_000];
+    let mut had = 0;
+    loop {
+        let n = tcp.peek(&mut buf).await.ok().filter(|n| *n > 0)?;
+        if n > had {
+            had = n;
+            let mut a = rustls::server::Acceptor::default();
+            a.read_tls(&mut &buf[..n]).ok()?;
+            match a.accept() {
+                Ok(Some(hello)) => return hello.client_hello().server_name().map(str::to_string),
+                Ok(None) if n < buf.len() => {}
+                _ => return None,
+            }
+        }
+        // The rest of a long hello is on its way.
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// Passes a connection on to a team's own server, unopened, saying first
+/// who it is from (as HAProxy's PROXY protocol does).
+async fn hand_over(mut tcp: tokio::net::TcpStream, from: SocketAddr, port: u16) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let to = tcp.local_addr()?;
+    let mut inner = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
+    let (a, b) = (from.ip().to_canonical(), to.ip().to_canonical());
+    let kind = if a.is_ipv4() && b.is_ipv4() {
+        "TCP4"
+    } else {
+        "TCP6"
+    };
+    let line = format!("PROXY {kind} {a} {b} {} {}\r\n", from.port(), to.port());
+    inner.write_all(line.as_bytes()).await?;
+    inner.set_nodelay(true)?;
+    tcp.set_nodelay(true)?;
+    tokio::io::copy_bidirectional(&mut tcp, &mut inner).await?;
+    Ok(())
+}
+
+/// Who a connection handed over by the main server is from.
+async fn handed_from(tcp: &mut tokio::net::TcpStream) -> Option<SocketAddr> {
+    use tokio::io::AsyncReadExt;
+    let mut line = vec![];
+    // The longest such line is 107 bytes.
+    while !line.ends_with(b"\r\n") {
+        if line.len() >= 107 {
+            return None;
+        }
+        line.push(tcp.read_u8().await.ok()?);
+    }
+    from_line(std::str::from_utf8(&line).ok()?)
+}
+
+fn from_line(line: &str) -> Option<SocketAddr> {
+    let p: Vec<&str> = line.trim_end().split(' ').collect();
+    match p[..] {
+        ["PROXY", "TCP4" | "TCP6", from, _, port, _] => {
+            Some(SocketAddr::new(from.parse().ok()?, port.parse().ok()?))
+        }
+        _ => None,
+    }
+}
+
+/// Whether a request on an HTTPS connection is for another team than this
+/// one. Browsers send requests for several names over one connection when a
+/// certificate covers them all; told so (421), they open another.
+fn misdirected<B>(req: &hyper::Request<B>, own: Option<&str>) -> bool {
+    let host = req
+        .uri()
+        .authority()
+        .map(|a| a.host().to_string())
+        .or_else(|| {
+            let h = req.headers().get("host")?.to_str().ok()?;
+            Some(h.parse::<hyper::http::uri::Authority>().ok()?.host().into())
+        })
+        .unwrap_or_default();
+    match own {
+        Some(own) => !host.eq_ignore_ascii_case(own),
+        None => shared(&host).is_some(),
+    }
+}
+
 /// [`serve_tls`] until `stop`; the listener closes then, and connections
 /// already open finish on their own.
 pub async fn serve_tls_until(
@@ -271,6 +402,10 @@ async fn serve_until(
 ) -> Result<()> {
     let mut stop = std::pin::pin!(stop);
     let open = Connections::default();
+    let own: Option<&'static str> = BEHIND
+        .get()
+        .filter(|b| listener.local_addr().is_ok_and(|a| a == b.0))
+        .map(|b| b.1.as_str());
     loop {
         let (tcp, addr): (_, SocketAddr) = tokio::select! {
             r = listener.accept() => match r {
@@ -293,8 +428,28 @@ async fn serve_until(
         let app = app.clone();
         tokio::spawn(async move {
             let _held = held;
+            let (mut tcp, mut addr) = (tcp, addr);
             match acceptor {
                 Some(acceptor) => {
+                    let wait = std::time::Duration::from_secs(15);
+                    if own.is_some() {
+                        match tokio::time::timeout(wait, handed_from(&mut tcp)).await {
+                            Ok(Some(a)) => addr = a,
+                            _ => return,
+                        }
+                    } else if sharing() {
+                        let Ok(name) = tokio::time::timeout(wait, asks_for(&tcp)).await else {
+                            return;
+                        };
+                        match name.and_then(|n| shared(&n)) {
+                            Some(0) => return,
+                            Some(port) => {
+                                let _ = hand_over(tcp, addr, port).await;
+                                return;
+                            }
+                            None => {}
+                        }
+                    }
                     let Ok(Ok(stream)) = tokio::time::timeout(
                         std::time::Duration::from_secs(15),
                         acceptor.accept(tcp),
@@ -307,22 +462,31 @@ async fn serve_until(
                     if stream.get_ref().1.alpn_protocol() == Some(ACME_TLS_ALPN) {
                         return;
                     }
-                    serve_connection(stream, app, addr).await;
+                    serve_connection(stream, app, addr, own).await;
                 }
-                None => serve_connection(tcp, app, addr).await,
+                None => serve_connection(tcp, app, addr, None).await,
             }
         });
     }
 }
 
-async fn serve_connection<S>(stream: S, app: Router, addr: SocketAddr)
+async fn serve_connection<S>(stream: S, app: Router, addr: SocketAddr, own: Option<&'static str>)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
     let svc = hyper::service::service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
         req.extensions_mut()
             .insert(axum::extract::ConnectInfo(addr));
-        app.clone().oneshot(req.map(axum::body::Body::new))
+        let wrong = misdirected(&req, own);
+        let app = app.clone();
+        async move {
+            if wrong {
+                return Ok(axum::response::IntoResponse::into_response(
+                    hyper::StatusCode::MISDIRECTED_REQUEST,
+                ));
+            }
+            app.oneshot(req.map(axum::body::Body::new)).await
+        }
     });
     // A client gets 30 seconds to send a request's headers, so slow,
     // half-sent requests can't hold connections open.

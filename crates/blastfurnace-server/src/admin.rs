@@ -237,7 +237,7 @@ fn free_disk(_: &std::path::Path) -> Option<u64> {
 
 /// (peak memory in bytes, CPU seconds used).
 #[cfg(unix)]
-fn usage() -> Option<(u64, f64)> {
+pub(crate) fn usage() -> Option<(u64, f64)> {
     let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: ru is a writable rusage.
     if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut ru) } != 0 {
@@ -254,7 +254,7 @@ fn usage() -> Option<(u64, f64)> {
 }
 
 #[cfg(not(unix))]
-fn usage() -> Option<(u64, f64)> {
+pub(crate) fn usage() -> Option<(u64, f64)> {
     None
 }
 
@@ -403,8 +403,13 @@ pub(crate) fn sizes(dir: Option<&std::path::Path>) -> Sizes {
             .map(|m| m.len())
             .sum()
     });
+    // The other teams here count their own.
+    let others: u64 = crate::hosting::FOLDERS
+        .iter()
+        .map(|n| dir_size(&d.join(n)))
+        .sum();
     Sizes {
-        data: Some(dir_size(d)),
+        data: Some(dir_size(d).saturating_sub(others)),
         database,
         logs: Some(dir_size(&d.join("logs"))),
         free: free_disk(d),
@@ -994,6 +999,9 @@ pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
     let flags: Vec<String> = serde_json::from_value(status_of("flags")).unwrap_or_default();
     let mut out = vec![];
     for f in FIELDS {
+        if crate::hosting::locked(f.key) {
+            continue;
+        }
         let mut v = json!({
             "key": f.key, "label": f.label, "group": f.group, "kind": f.kind,
             "value": current(srv, s, f.key)?, "restart": f.restart,
@@ -1145,6 +1153,7 @@ pub fn restore(srv: &crate::Server, s: &Store, actor: &str, keys: &[String]) -> 
             .iter()
             .find(|f| f.key == k)
             .with_context(|| format!("invalid: no setting {k}"))?;
+        ensure!(!crate::hosting::locked(k), "{}", crate::hosting::LOCKED_WHY);
         let def = default_of(k);
         if current(srv, s, k)? != def {
             let mut one = Map::new();
@@ -1189,6 +1198,7 @@ pub fn set_settings(
             .iter()
             .find(|f| f.key == k)
             .with_context(|| format!("invalid: no setting {k}"))?;
+        ensure!(!crate::hosting::locked(k), "{}", crate::hosting::LOCKED_WHY);
         if current(srv, s, k)? == *v {
             continue;
         }

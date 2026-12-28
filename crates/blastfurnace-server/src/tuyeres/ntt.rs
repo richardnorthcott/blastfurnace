@@ -174,7 +174,10 @@ impl Ntt {
     fn key(&self) -> Result<zeroize::Zeroizing<String>> {
         let k = self.0.s("api_key");
         match k.strip_prefix("keychain:") {
-            Some(service) => keychain(service),
+            Some(service) => {
+                crate::hosting::refuse("a password from the Keychain")?;
+                keychain(service)
+            }
             None => {
                 ensure!(!k.is_empty(), "NTT CPaaS has no API key");
                 Ok(zeroize::Zeroizing::new(k.to_string()))

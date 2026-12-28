@@ -493,7 +493,7 @@ impl Conf {
             sec,
             base,
             webhook_url: webhook_url.to_string(),
-            h: reqwest::Client::builder()
+            h: crate::hosting::fence(reqwest::Client::builder())
                 .timeout(Duration::from_secs(30))
                 .user_agent(AGENT)
                 .build()
@@ -2419,7 +2419,8 @@ async fn hand_on(url: &str, secret: &str, id: &str, events: Value) -> Result<()>
         "note": "Texts that came in to Blastfurnace's SMS channel"})
     .to_string();
     let sig = sign_event(secret, id, ts, &body)?;
-    let r = reqwest::Client::builder()
+    crate::hosting::guard_url(url)?;
+    let r = crate::hosting::fence(reqwest::Client::builder())
         .timeout(Duration::from_secs(10))
         .user_agent(AGENT)
         .redirect(reqwest::redirect::Policy::none())

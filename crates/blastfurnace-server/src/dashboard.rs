@@ -517,7 +517,8 @@ fn alerts(d: &Value) -> Vec<Value> {
             );
         }
     }
-    if d["storage"]["key"]["beside_database"] == true {
+    // In a hosted team, where the key is isn't its admins' to change.
+    if d["storage"]["key"]["beside_database"] == true && !crate::hosting::hosted() {
         add(
             "warn",
             "key_beside_database",
@@ -793,6 +794,18 @@ fn document(srv: &crate::Server, s: &Store, sizes: Sizes, with_history: bool) ->
     d["state"] = list[0]["level"].clone();
     d["alerts"] = json!(list);
     Ok(d)
+}
+
+/// How the server is, in short: its state (ok, warn, critical), its
+/// people, and its sizes.
+pub(crate) fn summary(srv: &crate::Server) -> Result<(String, i64, Sizes)> {
+    let sizes = srv.dash.sizes(srv.config.data_dir.as_deref());
+    let d = srv.with_store(|s| document(srv, s, sizes.clone(), false))?;
+    Ok((
+        d["state"].as_str().unwrap_or("ok").to_string(),
+        d["counts"]["people"]["total"].as_i64().unwrap_or(0),
+        sizes,
+    ))
 }
 
 // MARK: a week of hours

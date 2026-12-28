@@ -79,14 +79,39 @@ pub fn needed(s: &Store) -> Result<bool> {
 
 /// A new setup token (any earlier one stops working), valid for a day.
 pub fn issue_at(s: &Store, now: i64) -> Result<String> {
+    issue_for(s, now, TOKEN_TTL_MS)
+}
+
+/// [`issue_at`], valid for `ttl` milliseconds.
+pub fn issue_for(s: &Store, now: i64, ttl: i64) -> Result<String> {
     let token = format!("{TOKEN_PREFIX}{}", db::random_token());
     s.conn().execute(
         "INSERT INTO srv_setup(id, hash, created_at, expires_at) VALUES (1, ?1, ?2, ?3)
          ON CONFLICT(id) DO UPDATE SET hash = excluded.hash, created_at = excluded.created_at,
            expires_at = excluded.expires_at",
-        params![crate::sessions::sha(&token), now, now + TOKEN_TTL_MS],
+        params![crate::sessions::sha(&token), now, now + ttl],
     )?;
     Ok(token)
+}
+
+/// Whether `token` would work now, without using it up.
+pub fn valid_at(s: &Store, token: &str, now: i64) -> Result<bool> {
+    let row: Option<(String, i64)> = s
+        .conn()
+        .query_row(
+            "SELECT hash, expires_at FROM srv_setup WHERE id = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let given = crate::sessions::sha(token.trim());
+    Ok(row.is_some_and(|(hash, expires)| {
+        expires > now
+            && bool::from(subtle::ConstantTimeEq::ct_eq(
+                given.as_bytes(),
+                hash.as_bytes(),
+            ))
+    }))
 }
 
 pub fn file(dir: &Path) -> PathBuf {
@@ -176,6 +201,19 @@ pub fn well_known(needed: bool) -> Value {
 /// kept in the in-app log) and written to the data folder.
 pub fn announce(srv: &crate::Server) -> Result<()> {
     if !srv.setup_needed() {
+        return Ok(());
+    }
+    if crate::hosting::hosted() {
+        // Whoever made the team has its link; a restart keeps it working.
+        // It isn't printed: the main server shows it.
+        let Some(d) = &srv.config.data_dir else {
+            return Ok(());
+        };
+        let have = std::fs::read_to_string(file(d)).unwrap_or_default();
+        if !srv.with_store(|s| valid_at(s, &have, now_ms()))? {
+            let ttl = crate::hosting::LINK_DAYS * crate::sessions::DAY;
+            write_file(d, &srv.with_store(|s| issue_for(s, now_ms(), ttl))?)?;
+        }
         return Ok(());
     }
     let token = srv.with_store(|s| issue_at(s, now_ms()))?;

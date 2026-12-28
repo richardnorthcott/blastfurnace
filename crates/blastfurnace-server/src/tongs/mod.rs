@@ -382,7 +382,8 @@ impl Api {
             None => tool.base().to_string(),
         };
         ensure!(!base.is_empty(), "invalid: {} needs its site", tool.name());
-        let mut h = reqwest::Client::builder()
+        crate::hosting::guard_url(&base)?;
+        let mut h = crate::hosting::fence(reqwest::Client::builder())
             .timeout(Duration::from_secs(60))
             .user_agent(AGENT);
         if tool == Tool::Kintone {

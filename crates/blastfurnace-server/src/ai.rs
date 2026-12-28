@@ -252,6 +252,14 @@ pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<
     if cfg.provider == "custom" && cfg.endpoint.is_empty() {
         bail!("invalid: an OpenAI-compatible server needs endpoint=http(s)://…");
     }
+    // On a machine shared with other teams, whoever runs it decides what of
+    // it a team's AI may use (`blastfurnace-server ai`, actor "cli").
+    if actor != "cli" {
+        if cfg.cli() || cfg.provider == "vibeproxy" {
+            crate::hosting::refuse(&cfg.provider)?;
+        }
+        crate::hosting::guard_url(&cfg.endpoint)?;
+    }
     anyhow::ensure!(
         cfg.model.len() <= 200 && cfg.endpoint.len() <= 500,
         "invalid: too long"
@@ -286,7 +294,7 @@ pub struct Usage {
 
 /// The model ids an OpenAI-compatible server offers (GET /models).
 pub async fn models(base: &str, key: &str) -> Result<Vec<String>> {
-    let http = reqwest::Client::builder()
+    let http = crate::hosting::fence(reqwest::Client::builder())
         .timeout(Duration::from_secs(15))
         .build()?;
     let mut req = http.get(format!("{}/models", base.trim_end_matches('/')));
@@ -321,7 +329,7 @@ pub async fn configured_models(cfg: &AiConfig, key: &str) -> Result<Vec<String>>
         });
     }
     if cfg.anthropic() {
-        let http = reqwest::Client::builder()
+        let http = crate::hosting::fence(reqwest::Client::builder())
             .timeout(Duration::from_secs(15))
             .build()?;
         let r = http
@@ -485,7 +493,7 @@ async fn complete(
     system: &str,
     prompt: &str,
 ) -> Result<(String, Usage)> {
-    let http = reqwest::Client::builder()
+    let http = crate::hosting::fence(reqwest::Client::builder())
         .timeout(Duration::from_secs(180))
         .build()?;
     if cfg.cli() {

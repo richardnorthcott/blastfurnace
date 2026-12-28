@@ -181,6 +181,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("forge.write", 1),
     ("forms", 1),
     ("goals", 1),
+    ("hosting", 1),
     ("hub", 2),
     ("integrations", 1),
     ("integrations.events", 1),

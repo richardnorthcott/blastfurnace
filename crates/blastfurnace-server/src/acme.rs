@@ -488,7 +488,10 @@ pub fn spawn(srv: Shared, cfg: Config, live: Arc<Reloading>) {
         *g = Some(cfg.clone());
     }
     tokio::spawn(async move {
-        srv.setup_finished().await;
+        // A hosted team listens before it has an admin.
+        if !crate::hosting::hosted() {
+            srv.setup_finished().await;
+        }
         tokio::time::sleep(Duration::from_secs(5)).await;
         loop {
             let _ = tick(&srv, &cfg, &live).await;

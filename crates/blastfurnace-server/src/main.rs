@@ -131,6 +131,13 @@ enum Cmd {
         /// A PEM root to trust for that authority's own HTTPS (a test CA).
         #[arg(long)]
         acme_root: Option<PathBuf>,
+        /// Run as one of several teams of another server, which starts it
+        /// this way and holds its input and output.
+        #[arg(long, hide = true)]
+        hosted: bool,
+        /// The team's name until its admins choose another.
+        #[arg(long, hide = true)]
+        first_name: Option<String>,
     },
     /// Set where important threads are anchored, or anchor the waiting ones now.
     /// The command gets BLASTFURNACE_ANCHOR_HEX (the 45 bytes to write) and prints a
@@ -227,7 +234,11 @@ enum Cmd {
     },
     /// A new setup token while the server has no admin (single use, 24
     /// hours), printed and written to setup-token in the data folder.
-    SetupToken,
+    SetupToken {
+        /// How many days it works (1 to 30).
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(i64).range(1..=30))]
+        days: i64,
+    },
     /// Make a one-time invite code (valid 7 days).
     Invite,
     /// Check the audit log's hash chain.
@@ -559,7 +570,12 @@ fn main() -> Result<()> {
             acme_staging,
             acme_directory,
             acme_root,
+            hosted,
+            first_name,
         } => {
+            if hosted {
+                blastfurnace_server::hosting::set_hosted();
+            }
             let acme = if acme_domain.is_empty() {
                 ensure!(
                     acme_directory.is_none()
@@ -609,7 +625,22 @@ fn main() -> Result<()> {
             // Settings an admin saved from an app; a flag given here wins.
             let saved = {
                 let store = open(&at)?;
-                blastfurnace_server::admin::saved(&store)
+                let mut saved = blastfurnace_server::admin::saved(&store);
+                if let (Some(n), false) = (first_name, saved.contains_key("name")) {
+                    saved.insert("name".into(), n.into());
+                    store.meta_set(
+                        "admin_settings",
+                        &serde_json::Value::Object(saved.clone()).to_string(),
+                    )?;
+                }
+                if hosted {
+                    // A backup of a server of its own may bring settings that
+                    // are this host's to decide.
+                    for k in blastfurnace_server::hosting::LOCKED {
+                        saved.remove(*k);
+                    }
+                }
+                saved
             };
             let text = |k: &str| {
                 saved
@@ -649,6 +680,7 @@ fn main() -> Result<()> {
                 name
             };
             let public_url = public_url.or_else(|| text("public_url"));
+            let set_url = public_url.clone();
             let open_registration =
                 open_registration || text("registration").as_deref() == Some("open");
             let tailscale = if tailscale == "auto" {
@@ -813,6 +845,30 @@ fn main() -> Result<()> {
                     signpost_keys: signpost_key,
                 },
             )?;
+            // The other teams here, each a server of its own.
+            if !hosted {
+                use blastfurnace_server::hosting;
+                srv.set_hosting(hosting::Teams::load(
+                    &cli.data,
+                    hosting::Plan {
+                        listen: addr,
+                        insecure_http,
+                        cert: tls_cert.clone().zip(tls_key.clone()),
+                        https: https_opens,
+                        acme: acme.as_ref().map(|c| hosting::Acme {
+                            email: c.email.clone(),
+                            directory: Some(c.directory.clone()),
+                            root: c.root.clone(),
+                        }),
+                        tailscale: tailscale.clone(),
+                        pq_only,
+                        bonjour: !no_bonjour,
+                        public_url: set_url.clone(),
+                    },
+                    &srv.config.public_url,
+                    keys::place(&at.data, at.db_key.as_deref())?,
+                )?);
+            }
             // The certificate kept, or a stand-in until the authority's arrives.
             let acme_live = match &acme {
                 Some(c) => {
@@ -846,9 +902,16 @@ fn main() -> Result<()> {
             let certs: Vec<String> = tls_cert.iter().map(|p| p.display().to_string()).collect();
             blastfurnace_server::admin::set_status("certs", serde_json::json!(certs));
             blastfurnace_server::setup::announce(&srv)?;
-            let pending = srv.setup_needed();
+            // Whoever made a hosted team decided that it opens; only its
+            // first admin's link registers.
+            let pending = srv.setup_needed() && !hosted;
             rt.block_on(async move {
                 use blastfurnace_server::report;
+                if hosted {
+                    blastfurnace_server::hosting::follow_host(srv.clone());
+                } else {
+                    srv.start_hosting();
+                }
                 if let (Some(c), Some(live)) = (acme, acme_live) {
                     report!(
                         "Web certificate for {} from {}, renewed by itself",
@@ -916,6 +979,11 @@ fn main() -> Result<()> {
                     if let (Some(a), Some(cfg)) = (https_opens, cert_tls) {
                         match tokio::net::TcpListener::bind(a).await {
                             Ok(l) => {
+                                if let (true, Ok(at), Some(name)) =
+                                    (hosted, l.local_addr(), host_name(&public_url))
+                                {
+                                    blastfurnace_server::tls::set_behind(at, &name);
+                                }
                                 out.push((l, Some(cfg)));
                                 report!("Also on https://{a}{pq}");
                                 shown.push(format!("https://{a}"));
@@ -1268,16 +1336,24 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        Cmd::SetupToken => {
+        Cmd::SetupToken { days } => {
             let store = open(&at)?;
             ensure!(
                 blastfurnace_server::setup::needed(&store)?,
                 "this server has an admin already; setup is done"
             );
-            let t = blastfurnace_server::setup::issue_at(&store, blastfurnace_proto::now_ms())?;
+            let t = blastfurnace_server::setup::issue_for(
+                &store,
+                blastfurnace_proto::now_ms(),
+                days * blastfurnace_server::sessions::DAY,
+            )?;
             let f = blastfurnace_server::setup::write_file(&cli.data, &t)?;
             db::audit(&store, "cli", "setup_token_issued", "")?;
-            eprintln!("Also written to {} (single use, 24 hours).", f.display());
+            eprintln!(
+                "Also written to {} (single use, {} hours).",
+                f.display(),
+                days * 24
+            );
             println!("{t}");
             Ok(())
         }
@@ -1383,6 +1459,13 @@ fn https_usable(a: &str, has_cert: bool) -> std::result::Result<std::net::Socket
 /// the right to, or one another program has, can't.
 fn can_bind(a: std::net::SocketAddr) -> std::io::Result<()> {
     std::net::TcpListener::bind(a).map(drop)
+}
+
+/// The name in a web address.
+fn host_name(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '?']).next()?;
+    Some(host.split(':').next()?.to_string())
 }
 
 fn more_files() {

@@ -623,6 +623,8 @@ pub const SENSITIVE: &[(&str, &str, bool)] = &[
     ("POST", "/v1/admin/settings/restore", true),
     // Stopping the server, for its service manager to start it again.
     ("POST", "/v1/admin/restart", true),
+    // Taking a team off a server that runs several.
+    ("POST", "/v1/admin/teams/*/remove", true),
     // Letting agents and automations go on after an emergency stop (calling
     // it isn't here: that may be urgent).
     ("POST", "/v1/admin/tools-down/lift", true),
