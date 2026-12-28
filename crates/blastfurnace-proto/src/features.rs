@@ -94,6 +94,17 @@ pub const NEEDS: &[Needs] = &[
         ],
     },
     Needs {
+        feature: "mcp.changes",
+        version: 1,
+        title: "Agents that ask before changes",
+        server: NEXT,
+        app: Some(NEXT),
+        can_be_off: false,
+        actions: &["mcp_answer", "mcp_changes"],
+        ops: &[],
+        routes: &["/v1/mcp-asks/{id}"],
+    },
+    Needs {
         feature: "needs",
         version: 1,
         title: "Update notices to admins",
@@ -104,6 +115,18 @@ pub const NEEDS: &[Needs] = &[
         actions: &[],
         ops: &[],
         routes: &["/v1/needs"],
+    },
+    Needs {
+        feature: "space_hooks.frontierstack",
+        version: 1,
+        title: "FrontierStack alerts as posts",
+        server: NEXT,
+        // Made with the action every app has.
+        app: None,
+        can_be_off: false,
+        actions: &[],
+        ops: &[],
+        routes: &[],
     },
 ];
 

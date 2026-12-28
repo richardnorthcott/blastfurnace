@@ -881,6 +881,11 @@ without a `subject` is that Mac's own, by its `id`. Two places that use the
 same private address and name for different machines give the same
 `subject`, so the post would name Macs of both.
 
+A FrontierStack from before these fields (its alert has `source`
+`FrontierStack` and no `event`) gets one post for its Mac, which asks for
+the update and shows the latest alert. The first alert with the fields
+resolves it.
+
 | `status` | What happens |
 |---|---|
 | `problem` | A post the first time. From another Mac, that post says that it reports it too |
