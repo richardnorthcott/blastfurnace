@@ -117,6 +117,10 @@ doc comment, if it has one.
 | `/v1/admin/settings/restore` | POST: `restore_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [upkeep.rs](../../crates/blastfurnace-server/src/upkeep.rs) |
 | `/v1/admin/signup` | GET: `r_settings`<br>PUT: `r_set_settings` | [Tickets](../protocol/onboarding.md#tickets) | [onboarding/mod.rs](../../crates/blastfurnace-server/src/onboarding/mod.rs) |
 | `/v1/admin/sso` | GET: `r_admin_get`<br>PUT: `r_admin_put` | [Single sign-on (signin.sso)](../protocol/onboarding.md#single-sign-on-signinsso) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
+| `/v1/admin/teams` | GET: `r_list`<br>POST: `r_new` | [Several teams on one server (hosting)](../protocol/admin.md#several-teams-on-one-server-hosting) | [hosting.rs](../../crates/blastfurnace-server/src/hosting.rs) |
+| `/v1/admin/teams/{id}` | PUT: `r_change` | [Several teams on one server (hosting)](../protocol/admin.md#several-teams-on-one-server-hosting) | [hosting.rs](../../crates/blastfurnace-server/src/hosting.rs) |
+| `/v1/admin/teams/{id}/remove` | POST: `r_remove` | [Several teams on one server (hosting)](../protocol/admin.md#several-teams-on-one-server-hosting) | [hosting.rs](../../crates/blastfurnace-server/src/hosting.rs) |
+| `/v1/admin/teams/{id}/{what}` | POST: `r_do` |  | [hosting.rs](../../crates/blastfurnace-server/src/hosting.rs) |
 | `/v1/admin/tools-down` | POST: `post_order`<br>PUT: `put_notice` | [Tools down (tools_down)](../protocol/admin.md#tools-down-tools_down)<br>[HTTP API](../protocol/basics.md#http-api) | [tools_down.rs](../../crates/blastfurnace-server/src/tools_down.rs) |
 | `/v1/admin/tools-down/lift` | POST: `post_lift` | [Tools down (tools_down)](../protocol/admin.md#tools-down-tools_down)<br>[HTTP API](../protocol/basics.md#http-api) | [tools_down.rs](../../crates/blastfurnace-server/src/tools_down.rs) |
 | `/v1/admin/update/check` | POST: `check_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [upkeep.rs](../../crates/blastfurnace-server/src/upkeep.rs) |
@@ -437,8 +441,9 @@ doc comment, if it has one.
 | `/v1/public/directory` | GET: `r_directory` | [Directories and templates](../protocol/communities.md#directories-and-templates) | [directory.rs](../../crates/blastfurnace-server/src/directory.rs) |
 | `/v1/public/form/{slug}` | GET: `pub_form`<br>POST: `pub_submit` | [Intake forms (forms)](../protocol/workflows.md#intake-forms-forms) | [forms.rs](../../crates/blastfurnace-server/src/forms.rs) |
 | `/v1/public/form/{slug}/stamp` | GET: `pub_stamp` | [Intake forms (forms)](../protocol/workflows.md#intake-forms-forms) | [forms.rs](../../crates/blastfurnace-server/src/forms.rs) |
-| `/v1/public/join/{code}` | GET: `r_link_info` | [Communities](../protocol/communities.md#communities)<br>[Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
+| `/v1/public/join/{code}` | GET: `r_link_info` | [Several teams on one server (hosting)](../protocol/admin.md#several-teams-on-one-server-hosting)<br>[Communities](../protocol/communities.md#communities)<br>[Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
 | `/v1/public/join/{code}/stamp` | GET: `r_stamp` | [Communities](../protocol/communities.md#communities) | [community.rs](../../crates/blastfurnace-server/src/community.rs) |
+| `/v1/public/teams` | GET: `r_public` | [Several teams on one server (hosting)](../protocol/admin.md#several-teams-on-one-server-hosting) | [hosting.rs](../../crates/blastfurnace-server/src/hosting.rs) |
 | `/v1/radicle` | GET: `list_route`<br>POST: `add_route` | [HTTP API](../protocol/basics.md#http-api) | [radicle.rs](../../crates/blastfurnace-server/src/radicle.rs) |
 | `/v1/reach` | GET: `r_reach` | [Ways to the server (reach)](../protocol/basics.md#ways-to-the-server-reach) | [reach.rs](../../crates/blastfurnace-server/src/reach.rs) |
 | `/v1/readstate` | GET: `get_marks`<br>PUT: `put_marks` | [8.8 Other feature APIs](../spec/blastfurnace-protocol-1.0.md#88-other-feature-apis)<br>[HTTP API](../protocol/basics.md#http-api) | [readstate.rs](../../crates/blastfurnace-server/src/readstate.rs) |

@@ -1020,12 +1020,16 @@ impl Teams {
             name,
             port,
             address,
-            // Strangers on the internet aren't told who is here unless
-            // someone says so.
-            listed: listed.unwrap_or_else(|| crate::reach::scope(&self.main_url) != "internet"),
+            listed: listed.unwrap_or_else(|| self.lists_new()),
             created_at: now_ms(),
             ..Default::default()
         })
+    }
+
+    /// Strangers on the internet aren't told who is here unless someone
+    /// says so.
+    fn lists_new(&self) -> bool {
+        crate::reach::scope(&self.main_url) != "internet"
     }
 
     /// Makes a team's folder and starts it.
@@ -1309,8 +1313,11 @@ fn shown(host: &Teams, t: &Team, person: bool) -> Value {
     if here && r.needs_admin {
         can.push("setup-link");
     }
-    if person && !can.is_empty() && !t.now.backing_up {
-        can.push("remove");
+    if !can.is_empty() {
+        can.push("listed");
+        if person && !t.now.backing_up {
+            can.push("remove");
+        }
     }
     let url = if here {
         Some(r.url)
@@ -1382,6 +1389,8 @@ fn listing(srv: &Shared, host: &Teams, person: bool) -> Result<Value> {
                 .then(|| own_memory.iter().sum::<u64>() / own_memory.len() as u64),
         },
         "backups": {"folder": backups.display().to_string(), "key_on_same_disk": same_disk},
+        // Whether a new team is shown to people signing in unless said.
+        "new_listed": host.lists_new(),
         "most": MAX_TEAMS,
     }))
 }
@@ -1639,4 +1648,134 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/admin/teams/{id}", put(r_change))
         .route("/v1/admin/teams/{id}/remove", post(r_remove))
         .route("/v1/admin/teams/{id}/{what}", post(r_do))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan() -> Plan {
+        Plan {
+            listen: "127.0.0.1:8640".parse().unwrap(),
+            insecure_http: false,
+            cert: None,
+            https: None,
+            acme: None,
+            tailscale: "auto".into(),
+            pq_only: false,
+            bonjour: true,
+            public_url: None,
+        }
+    }
+
+    fn team(address: Option<&str>) -> TeamFile {
+        TeamFile {
+            id: new_id("tm"),
+            name: "Kitchen".into(),
+            port: 8641,
+            address: address.map(str::to_string),
+            listed: true,
+            ..Default::default()
+        }
+    }
+
+    fn flag(a: &[String], k: &str) -> Option<String> {
+        a.iter().position(|x| x == k).map(|i| a[i + 1].clone())
+    }
+
+    #[test]
+    fn a_team_gets_an_address_that_works() {
+        let dir = FsPath::new("/data/teams/x");
+        // As it comes: a port of its own, also on the tailnet.
+        let p = plan();
+        let a = p.args(dir, &team(None));
+        assert_eq!(flag(&a, "--listen").unwrap(), "127.0.0.1:8641");
+        assert_eq!(flag(&a, "--tailscale-port").unwrap(), "8641");
+        assert_eq!(flag(&a, "--public-url"), None);
+        assert!(p.needs_address().is_none());
+
+        // Its own certificate on every address.
+        let p = Plan {
+            listen: "0.0.0.0:8640".parse().unwrap(),
+            cert: Some(("/c.pem".into(), "/k.pem".into())),
+            public_url: Some("https://bf.example.com:8640".into()),
+            ..plan()
+        };
+        let a = p.args(dir, &team(None));
+        assert!(p.needs_address().is_none());
+        assert_eq!(
+            flag(&a, "--public-url").unwrap(),
+            "https://bf.example.com:8641"
+        );
+        assert_eq!(flag(&a, "--tls-key").unwrap(), "/k.pem");
+        assert_eq!(flag(&a, "--tailscale").unwrap(), "off");
+
+        // Behind a proxy a name is needed, and the proxy passes it on.
+        let p = Plan {
+            public_url: Some("https://bf.example.com".into()),
+            ..plan()
+        };
+        assert!(p.needs_address().is_some());
+        let t = team(Some("https://kitchen.example.com"));
+        assert_eq!(p.forward_to(&t).unwrap(), "http://127.0.0.1:8641");
+        assert!(!p.shares(t.address.as_deref()));
+
+        // With the server's own web certificates, names share port 443.
+        let p = Plan {
+            https: Some("0.0.0.0:443".parse().unwrap()),
+            acme: Some(Acme::default()),
+            public_url: Some("https://bf.example.com".into()),
+            ..plan()
+        };
+        assert!(p.needs_address().is_some());
+        let a = p.args(dir, &t);
+        assert_eq!(flag(&a, "--acme-domain").unwrap(), "kitchen.example.com");
+        assert_eq!(flag(&a, "--https-listen").unwrap(), "127.0.0.1:0");
+        assert_eq!(p.forward_to(&t), None);
+        // On another port something else serves it.
+        let t = team(Some("https://kitchen.example.com:8443"));
+        assert_eq!(p.forward_to(&t).unwrap(), "http://127.0.0.1:8641");
+        assert_eq!(flag(&p.args(dir, &t), "--https-listen"), None);
+    }
+
+    #[test]
+    fn names_and_addresses_are_checked() {
+        assert_eq!(clean_name("  The \n Kitchen ").unwrap(), "The Kitchen");
+        for bad in ["", " ", "--data", &"x".repeat(61)] {
+            assert!(clean_name(bad).is_err(), "{bad}");
+        }
+        let ok = |a: &str| clean_address(a).unwrap();
+        assert_eq!(ok(""), None);
+        assert_eq!(
+            ok("Team.Example.com/").as_deref(),
+            Some("https://team.example.com")
+        );
+        for bad in [
+            "http://team.example.com",
+            "https://team.example.com/kitchen",
+            "https://a@team.example.com",
+            "https://10.0.0.1",
+            "team",
+            "team.example.com?x=1",
+        ] {
+            assert!(clean_address(bad).is_err(), "{bad}");
+        }
+        assert!(valid_id(&new_id("tm")));
+        for bad in ["", "tm_", "tm_../../etc", "main"] {
+            assert!(!valid_id(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn failures_wait_longer_and_say_why() {
+        let w: Vec<u64> = (1..12).map(wait_after).collect();
+        assert_eq!(w[..4], [2, 4, 8, 16]);
+        assert_eq!(w[10], 300);
+        assert_eq!(
+            last_words(
+                "starting\nError: it broke\n\nCaused by:\n    Address in use (os error 98)\n"
+            ),
+            "Address in use (os error 98)"
+        );
+    }
 }

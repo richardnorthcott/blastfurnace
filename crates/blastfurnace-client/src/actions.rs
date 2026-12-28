@@ -591,6 +591,11 @@ pub const ACTIONS: &[Action] = &[
     ("server_upkeep", "Server admins: the server's version, whether it can restart itself and why not, and what's known of newer versions with the steps to update this install -> {version, install: homebrew|docker|syrup|systemd|other, restart: {possible, by?, why?, by_hand?}, update: {check_on, checked_at, latest, newer, url, steps}}", &[Cap::ManageAdministrators]),
     ("server_update_check", "Server admins: ask GitHub for the latest Blastfurnace release now (nothing about the server is sent) -> as server_upkeep", &[Cap::ManageAdministrators]),
     ("server_restart", "{confirm: true}: restart the server (server admins, in person, with a fresh password; audited). Only where a service manager starts it again (Homebrew's service, or BLASTFURNACE_SUPERVISOR); otherwise refused, saying how to restart it by hand -> {ok, by}", &[Cap::ManageAdministrators]),
+    ("hosting_teams", "{server?}: the teams on a server that runs several (feature hosting) and shows them, for someone choosing which to sign in to; works signed out with server -> {teams: [{name, url}]}, empty where the server is one team", &[Cap::ReadMessages]),
+    ("hosting_list", "Server admins of the first team: every team on this server (feature hosting) -> {teams: [{id, main, name, url, state: running|starting|stopping|removing|paused|failed, reason, health: ok|warn|critical, people, database_bytes, data_bytes, memory_bytes, listed, needs_admin, forward_to, backup: {running, at, ok, checked, folder, error}, can: [backup|pause|resume|restart|setup-link|listed|remove]}], address: {needed, help}, memory: {teams, teams_bytes, each_bytes}, backups: {folder, key_on_same_disk}}", &[Cap::ManageAdministrators]),
+    ("hosting_new", "{name, address?, listed?}: make a team on this server, with a database, address, accounts and admins of its own -> {team, setup_link, app_link, days}; the link makes whoever opens it that team's first admin, once. address: a web name of its own, where hosting_list says it's needed; listed: show it in hosting_teams", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
+    ("hosting_do", "{team, do: backup|pause|resume|restart|setup-link|list|unlist}: look after a team on this server; setup-link makes a new first-admin link (the one before stops) -> {setup_link, app_link, days}", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
+    ("hosting_remove", "{team, confirm: its name}: take a team off this server (in person, with a fresh password): it is stopped and backed up, the backup is checked, and its folder is put aside; if the backup fails, it stays -> {backup, folder}", &[Cap::ManageAdministrators]),
     ("quotas", "{subject?}: resource budgets (feature quotas): the server's defaults, and for subject (an account, agent or integration id; yours by default; others' for server admins) its limits, its own settings and what it uses -> {defaults, set, limits, used}", &[Cap::ReadMessages]),
     ("quota_set", "{subject, key, value}: give one account, agent or integration its own budget (server admins); value null goes back to the default, 0 is no cap. Keys: writes_per_minute, agent_writes_per_minute, integration_writes_per_minute, storage_gb, agent_runs_per_day, agent_run_minutes_per_day", &[Cap::ManageAdministrators]),
     ("set_admin_settings", "{values: {key: value}}: change server settings (server admins); -> {restart_needed}. Settings marked restart take effect at the next start", &[Cap::ManageAdministrators]),
@@ -4210,6 +4215,48 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             let sess = c.require_session()?;
             ensure!(r["confirm"] == true, "invalid: send confirm: true to restart the server");
             c.post(&sess, "/v1/admin/restart", &json!({"confirm": true}))
+        }
+        "hosting_teams" => {
+            let at = match os(r, "server") {
+                Some(sv) => crate::normalize_server(&sv)?,
+                None => c.require_session()?.server,
+            };
+            let ask = |path: &str| {
+                c.send(c.http.get(c.url(&at, path)).timeout(crate::net::patient(std::time::Duration::from_secs(15))))
+            };
+            // One from before several teams, or one team of several.
+            let hello = ask("/.well-known/blastfurnace")?;
+            if hello["features"]["hosting"].is_null() {
+                return Ok(json!({"teams": []}));
+            }
+            ask("/v1/public/teams")
+        }
+        "hosting_list" => {
+            let sess = c.require_session()?;
+            c.get(&sess, "/v1/admin/teams", std::time::Duration::from_secs(30))
+        }
+        "hosting_new" => {
+            let sess = c.require_session()?;
+            let mut b = json!({"name": s(r, "name")?});
+            for k in ["address", "listed"] {
+                if !r[k].is_null() {
+                    b[k] = r[k].clone();
+                }
+            }
+            c.post(&sess, "/v1/admin/teams", &b)
+        }
+        "hosting_do" => {
+            let sess = c.require_session()?;
+            let path = format!("/v1/admin/teams/{}", urlencoding(s(r, "team")?));
+            match s(r, "do")? {
+                d @ ("list" | "unlist") => c.put(&sess, &path, &json!({"listed": d == "list"})),
+                d @ ("backup" | "pause" | "resume" | "restart" | "setup-link") => c.post(&sess, &format!("{path}/{d}"), &json!({})),
+                _ => bail!("invalid: do is backup, pause, resume, restart, setup-link, list or unlist"),
+            }
+        }
+        "hosting_remove" => {
+            let sess = c.require_session()?;
+            c.post(&sess, &format!("/v1/admin/teams/{}/remove", urlencoding(s(r, "team")?)), &json!({"confirm": s(r, "confirm")?}))
         }
         "set_admin_settings" => {
             let sess = c.require_session()?;

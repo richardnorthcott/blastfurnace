@@ -361,7 +361,12 @@ fn accept(c: &Client, r: &Value) -> Result<Value> {
             .get(c.url(&at, &format!("/v1/public/join/{}", enc(&code))))
             .timeout(crate::net::patient(T)),
     )?;
-    if info["kind"] != "invite" {
+    // The link for a new team's first admin makes that admin's account.
+    ensure!(
+        info["kind"] != "setup" || sess.is_none(),
+        "that link makes a new team's first admin: open it signed out"
+    );
+    if info["kind"] != "invite" && info["kind"] != "setup" {
         let mut b = body(r, &["url", "server", "code"]);
         b["action"] = json!("community_join");
         b["server"] = json!(at);

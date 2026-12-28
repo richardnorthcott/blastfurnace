@@ -48,6 +48,29 @@
         <ul id="alert-list"></ul>
       </section>
 
+      <section id="teams" aria-labelledby="h-teams" hidden>
+        <h2 id="h-teams">Teams on this server</h2>
+        <p id="teams-text" class="muted"></p>
+        <p id="teams-result" role="status"></p>
+        <div id="team-link" class="card" hidden>
+          <h3 id="team-link-title"></h3>
+          <p id="team-link-text" class="muted"></p>
+          <label>Link for the first admin <input id="team-link-url" readonly></label>
+        </div>
+        <div id="team-table"></div>
+        <details id="team-new">
+          <summary>Add a team</summary>
+          <form id="team-form">
+            <label>Name <input name="name" maxlength="60" autocomplete="off" required></label>
+            <label>Web address of its own <input name="address" placeholder="team.example.com" autocomplete="off" autocapitalize="none" aria-describedby="team-address-help"></label>
+            <p id="team-address-help" class="muted small"></p>
+            <label class="check"><input name="listed" type="checkbox"> Show it to people choosing a team to sign in to</label>
+            <p id="team-cost" class="muted small"></p>
+            <button>Add the team</button>
+          </form>
+        </details>
+      </section>
+
       <section aria-labelledby="h-now">
         <h2 id="h-now">Now</h2>
         <dl id="tiles"></dl>
@@ -116,6 +139,7 @@
     <form method="dialog">
       <h2 id="confirm-title"></h2>
       <p id="confirm-text"></p>
+      <label id="confirm-typed" hidden><span id="confirm-typed-label"></span> <input id="confirm-input" autocomplete="off" autocapitalize="none"></label>
       <div class="row end"><button value="no" class="quiet">Cancel</button> <button value="yes" id="confirm-yes"></button></div>
     </form>
   </dialog>

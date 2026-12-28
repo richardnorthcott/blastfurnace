@@ -324,6 +324,42 @@ open, a limited person can make a second account without a limit.
   `/dashboard` and `/v1/admin/` behind your own network when the server is
   public ([Running](RUNNING.md#the-dashboard)).
 
+## Several teams on one server
+
+A team beside the first (`hosting.rs`) is a process of its own with its own
+database and key. No code path in one process can read another's data, and
+sessions, invites, admin keys, rate limits and caches aren't shared. The
+main server gets one line of numbers from each (name, address, health,
+people, sizes, memory), never opens its database, and hands its admins
+nothing people wrote.
+
+- **What a team's process gets:** a cleaned environment (none of the main
+  server's keys or settings) and its own folder (mode 0700). Its first
+  admin's token is only in that folder and in the answer to the admin who
+  made the team; it isn't logged.
+- **What a team's admins can't do:** change where the team listens or its
+  address, allow private hosts, turn on carriers, read the Keychain, or
+  point the server's AI, project tools or channels at an address in the
+  host's own network. The address is checked when it is saved and again
+  when its name is looked up, also after redirects. Commands (anchoring)
+  were never settable over HTTP.
+- **One HTTPS port:** the main server reads the name from the TLS hello and
+  passes the bytes on, unopened, to the team's loopback port, after a line
+  that says who is connecting (PROXY protocol). The team holds its own
+  certificate. A request for another team's name on an open connection
+  gets 421, so a browser that shares connections under one certificate
+  can't mix teams up. The name of a paused team leads nowhere, never to
+  the main team.
+- **Another program on the machine** can connect to a team's loopback port
+  and claim any client address there, which weakens limits by address; it
+  could do as much to a server behind a proxy.
+- **What this doesn't stop:** all teams run as one system account. A hole
+  that runs code in one team's process, or whoever owns the machine, reaches
+  every team's files. Use separate accounts or machines where that matters.
+- **Who learns of a team:** its name and address are public only while it
+  is listed (`GET /v1/public/teams`); a new one isn't, on a server with an
+  internet address, unless its maker says so.
+
 ## Connectors (`/mcp`)
 
 Claude, ChatGPT and other MCP clients sign in with OAuth 2.1: dynamic

@@ -9,6 +9,7 @@ Where each section of this file went:
 <!-- generated:protocol-moved begin -->
 - [Running the server from an app](protocol/admin.md)
   - [Running the server from an app (`admin.*`)](protocol/admin.md#running-the-server-from-an-app-admin)
+  - [Several teams on one server (`hosting`)](protocol/admin.md#several-teams-on-one-server-hosting)
   - [Tools down (`tools_down`)](protocol/admin.md#tools-down-tools_down)
   - [Accounts limited to areas (`access.areas`)](protocol/admin.md#accounts-limited-to-areas-accessareas)
   - [The dashboard (`dashboard`)](protocol/admin.md#the-dashboard-dashboard)

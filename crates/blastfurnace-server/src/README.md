@@ -13,7 +13,8 @@ Flat files, by area (folders have their own README):
   firewall), `readstate.rs`, `search.rs`, `web.rs`, `tls.rs`,
   `tailscale.rs`, `bonjour.rs`, `outbound.rs` (requests to addresses
   people gave), `logs.rs`, `admin.rs`,
-  `dashboard.rs` (its page is `web/dashboard.*`).
+  `dashboard.rs` (its page is `web/dashboard.*`), `hosting.rs` (several
+  teams on one server, each a process of its own).
 - **Discovery and trust:** `dht.rs`, `signpost.rs`, `anchor.rs`,
   `e2ee.rs`; folders `federation/`, `hub/`, `mesh/`
   (carriers), `weld/`, `flux/`.

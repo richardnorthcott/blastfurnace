@@ -26,7 +26,8 @@ let timer = 0;
 let failing = "";
 let busy = false;
 let adminShown = false;
-
+let teamsOff = false; // this server runs no other teams
+let teamsDrawn = "";
 // --- small things ------------------------------------------------------------
 
 function el(tag, attrs = {}, ...kids) {
@@ -111,6 +112,10 @@ function table(caption, columns, rows, empty) {
 
 // --- asking the server ---------------------------------------------------------
 
+// These answer once their work is done: a team started, or backed up and
+// checked before it is removed.
+const slow = (path) => (path.startsWith("/v1/admin/teams") ? (path.endsWith("/remove") ? 3_600_000 : 120_000) : 20_000);
+
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -122,7 +127,7 @@ async function api(method, path, body, token = session?.token) {
   const r = await fetch(path, {
     method, headers, cache: "no-store", credentials: "omit", redirect: "error",
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(slow(path)),
   });
   const text = await r.text();
   let v;
@@ -167,10 +172,14 @@ function clear() {
   $("people-q").value = "";
   $("people-more").hidden = true;
   for (const id of ["server-name", "state", "updated", "alert-list", "tiles", "charts", "server-facts", "storage-facts", "run-facts", "ai-facts",
-    "network-facts", "cert-table", "queue-table", "connector-table", "peer-table", "audit-state", "audit-table", "key-table", "people-table", "invite-access", "access-choice", "settings", "admin-result"]) {
+    "network-facts", "cert-table", "queue-table", "connector-table", "peer-table", "audit-state", "audit-table", "key-table", "people-table", "invite-access", "access-choice", "settings", "admin-result",
+    "teams-text", "teams-result", "team-table"]) {
     $(id).replaceChildren();
     delete $(id).dataset.shown;
   }
+  teamsOff = false;
+  $("teams").hidden = true;
+  hideTeamLink();
 }
 
 function showSignIn(error = "") {
@@ -259,6 +268,7 @@ async function refresh() {
     updatedAt = Date.now();
     failing = "";
     draw(d, withHistory);
+    if (!s.readOnly) loadTeams();
     if (!adminShown && !s.readOnly) { adminShown = true; loadAdmin(); }
   } catch (err) {
     if (s !== session) return;
@@ -532,23 +542,183 @@ addEventListener("resize", () => {
   charts();
 });
 
+// --- teams ----------------------------------------------------------------------------------
+
+const TEAM_STATES = {
+  running: ["ok", "Running"], starting: ["pending", "Starting"], stopping: ["pending", "Stopping"], removing: ["pending", "Being removed"],
+  paused: ["off", "Paused"], failed: ["critical", "Stopped"],
+};
+
+// How big a new, empty team is: measured with a release build (docs/RUNNING.md).
+const TEAM_BYTES = 60_000_000;
+
+function hideTeamLink() {
+  $("team-link").hidden = true;
+  $("team-link-url").value = "";
+}
+
+function showTeamLink(name, r) {
+  $("team-link").hidden = false;
+  $("team-link-title").textContent = `${name} needs its first admin`;
+  $("team-link-text").textContent = `Send this link to whoever will run ${name}, or open it yourself. It works once, within ${r.days} days, and makes them that team's admin. You look after the server; you don't get into the team with it.`;
+  $("team-link-url").value = r.setup_link;
+  $("team-link-url").select();
+}
+
+async function loadTeams() {
+  if (teamsOff) return;
+  const s = session;
+  let v;
+  try {
+    v = await api("GET", "/v1/admin/teams");
+  } catch (err) {
+    // A server without other teams, or a team on someone's server.
+    if (err.status === 404) teamsOff = true;
+    return;
+  }
+  if (s === session) drawTeams(v);
+}
+
+function drawTeams(v) {
+  const shown = JSON.stringify(v.teams.map((t) => ({ ...t, memory_bytes: Math.round((t.memory_bytes || 0) / 1e6) })));
+  const first = $("teams").hidden;
+  $("teams").hidden = false;
+  const m = v.memory;
+  const each = m.each_bytes || TEAM_BYTES;
+  $("teams-text").textContent = v.teams.length > 1
+    ? `Each team has a database, people and admins of its own, and none can see another. The added teams use ${bytes(m.teams_bytes)} of memory now, about ${bytes(each)} each. Backups go to ${v.backups.folder}${v.backups.key_on_same_disk ? ", with their keys on the same disk: copy both elsewhere" : ""}.`
+    : "This server can run more teams, each with a database, people and admins of its own. None can see another.";
+  $("team-cost").textContent = `Each team is a server of its own, so it uses memory all the time: about ${bytes(each)}, more when it is busy. Pausing a team frees it.`;
+  $("team-address-help").textContent = v.address.help
+    || "Leave it empty to use this server's address with a port of its own.";
+  document.forms["team-form"].address.required = v.address.needed;
+  if (first) document.forms["team-form"].listed.checked = v.new_listed;
+  if (shown === teamsDrawn && !first) return; // keep the focus where it is
+  teamsDrawn = shown;
+  const wanted = location.hash.startsWith("#teams/") ? decodeURIComponent(location.hash.slice(7)) : "";
+  $("team-table").replaceChildren(table("Teams", [
+    ["Team", (t) => el("span", {}, t.name, t.main ? el("span", { class: "muted small" }, "The first team, this server itself") : null,
+      t.url ? el("span", { class: "muted small" }, t.url) : null,
+      t.forward_to ? el("span", { class: "muted small" }, `Pass its name on to ${t.forward_to}`) : null)],
+    ["State", (t) => {
+      const [k, w] = TEAM_STATES[t.state] || ["unknown", t.state];
+      const health = t.state === "running" && t.health !== "ok" ? el("span", { class: "muted small" }, t.health === "critical" ? "Something is badly wrong; its admins see what" : "Its admins have something to look at") : null;
+      return el("span", {}, state(t.state === "running" && t.health !== "ok" ? t.health : k, w), health,
+        t.reason ? el("span", { class: "small" }, t.reason) : null,
+        t.needs_admin ? el("span", { class: "small" }, "Waiting for its first admin") : null);
+    }],
+    ["People", (t) => num(t.people), true],
+    ["Data", (t) => bytes(t.data_bytes), true],
+    ["Memory", (t) => bytes(t.memory_bytes), true],
+    ["Last backup", (t) => (t.backup.running ? "Running now" : t.backup.at == null ? "None"
+      : t.backup.ok ? `${ago(t.backup.at)}${t.backup.checked ? ", checked" : ""}` : `Failed ${ago(t.backup.at)}: ${t.backup.error}`)],
+    ["Actions", (t) => el("div", { class: "row" }, ...teamActions(t))],
+  ], v.teams, ""));
+  [...$("team-table").querySelectorAll("tbody tr")].forEach((r, i) => {
+    r.id = `team-${v.teams[i].id}`;
+    if (v.teams[i].id === wanted) {
+      r.className = "chosen";
+      if (first) r.scrollIntoView({ block: "center" });
+    }
+  });
+}
+
+function teamActions(t) {
+  const post = (what, body) => api("POST", `/v1/admin/teams/${encodeURIComponent(t.id)}/${what}`, body);
+  const button = (what, label, title, text, yes, f) => (t.can.includes(what)
+    ? el("button", { class: "quiet", "aria-label": `${label}: ${t.name}`, onclick: (e) => teamAct(e.target, title, text, yes, f) }, label) : null);
+  return [
+    button("setup-link", "New admin link", `Make a new link for ${t.name}?`, "The link made before stops working.", "Make a link", async () => {
+      showTeamLink(t.name, await post("setup-link"));
+      return "";
+    }),
+    button("backup", "Back up", `Back up ${t.name}?`, "The team goes on working meanwhile. The backup is encrypted, and checked once it's made.", "Back up", async () => {
+      await post("backup");
+      return `Backing up ${t.name}. The list says when it's done.`;
+    }),
+    button("pause", "Pause", `Pause ${t.name}?`, `Everyone in ${t.name} is disconnected and can't reach it until it is resumed. Nothing is lost.`, "Pause", async () => {
+      await post("pause");
+      return `${t.name} is paused.`;
+    }),
+    button("resume", "Resume", `Resume ${t.name}?`, "The team starts again at the same address.", "Resume", async () => {
+      await post("resume");
+      return `${t.name} is starting.`;
+    }),
+    button("restart", "Restart", `Restart ${t.name}?`, `Everyone in ${t.name} is disconnected for a few seconds. The other teams aren't.`, "Restart", async () => {
+      await post("restart");
+      return `${t.name} is restarting.`;
+    }),
+    !t.can.includes("listed") ? null
+      : el("button", { class: "quiet", "aria-label": `${t.listed ? "Hide" : "Show"} ${t.name} when signing in`, onclick: (e) => teamAct(e.target,
+        t.listed ? `Hide ${t.name}?` : `Show ${t.name}?`,
+        t.listed ? "People choosing a team to sign in to no longer see it. Its address and invites work as before." : "Anyone who can reach this server sees its name and address when choosing a team to sign in to.",
+        t.listed ? "Hide" : "Show", async () => {
+          await api("PUT", `/v1/admin/teams/${encodeURIComponent(t.id)}`, { listed: !t.listed });
+          return t.listed ? `${t.name} is hidden.` : `${t.name} is shown.`;
+        }) }, t.listed ? "Hide" : "Show"),
+    button("remove", "Remove", `Remove ${t.name}?`,
+      `Everyone loses access to ${t.name}. It is stopped, backed up and checked first, and its folder is kept on this server, so it can be brought back. If the backup fails, nothing is removed.`,
+      "Remove the team", async () => {
+        const r = await post("remove", { confirm: t.name });
+        hideTeamLink();
+        return `${t.name} is removed. ${r.backup ? `Its backup is ${r.backup}, and its` : "Its"} folder is ${r.folder}.`;
+      }),
+  ].filter(Boolean);
+}
+
+// As act, saying what came of it beside the teams.
+async function teamAct(button, title, text, yes, f) {
+  await act(button, title, text, yes, f, $("teams-result"), yes === "Remove the team" ? title.slice(7, -1) : "");
+  if (session) loadTeams();
+}
+
+$("team-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const button = form.querySelector("button");
+  const out = $("teams-result");
+  button.disabled = true;
+  out.className = "";
+  out.textContent = "Making the team…";
+  hideTeamLink();
+  try {
+    const name = form.name.value.trim();
+    const r = await api("POST", "/v1/admin/teams", { name, address: form.address.value.trim() || undefined, listed: form.listed.checked });
+    form.name.value = form.address.value = "";
+    $("team-new").open = false;
+    out.textContent = r.setup_link ? `${name} is made.` : `${name} is made, but isn't running yet. Once it runs, make its first admin's link from the list.`;
+    if (r.setup_link) showTeamLink(name, r);
+  } catch (err) {
+    out.className = "error";
+    out.textContent = `The team wasn't made: ${err.message}`;
+  } finally {
+    button.disabled = false;
+    if (session) loadTeams();
+  }
+});
+
 // --- administration ------------------------------------------------------------------------
 
-function ask(title, text, yes) {
+// typed: a word to type before the answer can be yes.
+function ask(title, text, yes, typed = "") {
   const d = $("confirm");
   $("confirm-title").textContent = title;
   $("confirm-text").textContent = text;
   $("confirm-yes").textContent = yes;
+  $("confirm-typed").hidden = !typed;
+  $("confirm-typed-label").textContent = typed ? `Type ${typed} to go on` : "";
+  $("confirm-input").value = "";
+  $("confirm-yes").disabled = Boolean(typed);
+  $("confirm-input").oninput = (e) => { $("confirm-yes").disabled = e.target.value.trim() !== typed; };
   d.returnValue = "no";
   d.showModal();
   return new Promise((ok) => { d.addEventListener("close", () => ok(d.returnValue === "yes"), { once: true }); });
 }
 
 // Runs one admin action after its question was answered, and says what came of it.
-async function act(button, title, text, yes, f) {
-  if (!(await ask(title, text, yes)) || !session) return;
+async function act(button, title, text, yes, f, out = $("admin-result"), typed = "") {
+  if (!(await ask(title, text, yes, typed)) || !session) return;
   button.disabled = true;
-  const out = $("admin-result");
   out.className = "";
   out.textContent = "Working…";
   try {

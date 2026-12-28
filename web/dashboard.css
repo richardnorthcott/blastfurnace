@@ -75,7 +75,15 @@ section { min-width: 0; scroll-margin-top: 4em; }
 summary { cursor: pointer; color: var(--accent); }
 #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--page); border-radius: 6px; padding: .25em .6em; font-size: .85em; z-index: 5; white-space: nowrap; }
 
-.columns section, #network, #queues, #connectors, #federation, #audit { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1em; }
+#teams { display: grid; gap: .8em; }
+#teams h2 { margin: 0; }
+#teams td .row { gap: .5em; }
+#teams tr.chosen { outline: 2px solid var(--accent); outline-offset: 2px; }
+#teams td .small { display: block; }
+#team-form { display: grid; gap: .7em; max-width: 480px; padding: .7em 0; }
+label.check { display: flex; gap: .6em; align-items: center; }
+label.check input { flex: none; }
+.columns section, #teams, #network, #queues, #connectors, #federation, #audit { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 1em; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .25em 1.2em; margin: 0; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }

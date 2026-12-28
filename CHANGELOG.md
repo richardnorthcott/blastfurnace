@@ -8,6 +8,21 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Several teams on one server** (feature `hosting`): an admin adds a team
+  on the dashboard, in an app or through the API, and sends its first
+  admin a link. Each team is a server process of its own, with its own
+  database, key, accounts, admins, settings and address (a port, or a web
+  name that shares the HTTPS port), so nothing of one team can show in
+  another. The main server starts and stops them with itself, starts one
+  again if it fails, shows each one's health, size and memory, and backs
+  up, pauses and removes them; removing keeps a checked backup. People
+  choosing a team to sign in to see the ones that are shown
+  (`GET /v1/public/teams`). New actions `hosting_teams`, `hosting_list`,
+  `hosting_new`, `hosting_do` and `hosting_remove`. Guide in
+  [docs/RUNNING.md](docs/RUNNING.md#several-teams-on-one-server).
+- `blastfurnace-server setup-token --days`: a setup token that lasts up to
+  30 days. A link with one (`/join/bfsetup_…`) opens a page, and apps
+  accept it as an invite.
 - **Accounts limited to areas** (feature `access.areas`): a server admin
   chooses what a member can use, such as "Support staff": calendars,
   support desks with their user forums, and public communities. The rest

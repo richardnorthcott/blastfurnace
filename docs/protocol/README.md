@@ -15,6 +15,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
 <!-- generated:protocol-index begin -->
 - [Running the server from an app](admin.md)
   - [Running the server from an app (`admin.*`)](admin.md#running-the-server-from-an-app-admin)
+  - [Several teams on one server (`hosting`)](admin.md#several-teams-on-one-server-hosting)
   - [Tools down (`tools_down`)](admin.md#tools-down-tools_down)
   - [Accounts limited to areas (`access.areas`)](admin.md#accounts-limited-to-areas-accessareas)
   - [The dashboard (`dashboard`)](admin.md#the-dashboard-dashboard)

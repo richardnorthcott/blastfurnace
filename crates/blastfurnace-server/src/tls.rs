@@ -498,3 +498,29 @@ where
         .serve_connection_with_upgrades(TokioIo::new(stream), svc)
         .await;
 }
+
+#[cfg(test)]
+mod sharing_tests {
+    use super::*;
+
+    #[test]
+    fn the_line_that_says_who_is_connecting() {
+        let from = |l| from_line(l).map(|a| a.to_string());
+        assert_eq!(
+            from("PROXY TCP4 203.0.113.9 10.0.0.1 5511 443\r\n").as_deref(),
+            Some("203.0.113.9:5511")
+        );
+        assert_eq!(
+            from("PROXY TCP6 2001:db8::1 2001:db8::2 5511 443\r\n").as_deref(),
+            Some("[2001:db8::1]:5511")
+        );
+        for bad in [
+            "",
+            "GET / HTTP/1.1\r\n",
+            "PROXY UNKNOWN\r\n",
+            "PROXY TCP4 x y 1 2\r\n",
+        ] {
+            assert_eq!(from(bad), None, "{bad:?}");
+        }
+    }
+}

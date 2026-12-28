@@ -79,8 +79,61 @@ says how to update this install (`install`: `homebrew`, `docker`,
 `syrup`, `systemd` or `other`); the steps for a downloaded archive check
 its signatures with `scripts/verify-release.sh`.
 
-## Tools down (`tools_down`)
+## Several teams on one server (`hosting`)
 
+One Blastfurnace can run more teams beside its own. Each is a server
+process of its own, with its own folder, database, key, accounts, admins,
+settings and address; to an app it is a server like any other, and
+signing in to two teams is signing in to two servers. Only the main server
+lists `hosting`, and only it answers these routes (404 elsewhere).
+
+| Route | |
+|---|---|
+| `GET /v1/public/teams` | `{teams: [{name, url}]}`: this team and the others that run and are listed, for someone choosing where to sign in. Not signed in |
+| `GET /v1/admin/teams` | `{teams, address: {needed, help, shared_port}, memory: {teams, teams_bytes, each_bytes}, backups: {folder, key_on_same_disk}, new_listed, most}` |
+| `POST /v1/admin/teams {name, address?, listed?}` | makes a team and starts it: `{team, setup_link, app_link, days}` |
+| `PUT /v1/admin/teams/{id} {listed}` | whether `/v1/public/teams` names it |
+| `POST /v1/admin/teams/{id}/backup` | starts a backup, checked once made: `{ok, running}`; the list says how it went |
+| `POST /v1/admin/teams/{id}/pause`, `…/resume`, `…/restart` | stops, starts or restarts it |
+| `POST /v1/admin/teams/{id}/setup-link` | a new link for the first admin, while there is none; the one before stops |
+| `POST /v1/admin/teams/{id}/remove {confirm}` | takes it off the server: `{ok, backup, folder}`. `confirm` is its name |
+
+A team is `{id, main, name, url, state, reason, health, people,
+database_bytes, data_bytes, memory_bytes, listed, needs_admin, forward_to,
+created_at, backup: {running, at, ok, checked, folder, error}, next_backup,
+can}`. The first one is the main server's own (`id: "main"`, `main:
+true`).
+
+- `state` is `running`, `starting`, `stopping`, `removing`, `paused` or
+  `failed`; `reason` is a sentence for a failed one, which is tried again
+  by itself. What isn't running has no `health`, `people` or sizes (null).
+- `health` is `ok`, `warn` or `critical`, as that team's own dashboard
+  says; why is only told to that team's admins.
+- `can` names the routes that work now (`listed` for the `PUT`). `remove`
+  is left out for an admin key: it takes a person with a fresh password.
+- `forward_to` is where a proxy in front passes the team's name on to,
+  when its address isn't served by the main server.
+- `next_backup` is always null: there is no schedule yet.
+
+Refusals carry `code`: `name_taken`, `address_taken`, `address_needed`
+(`address.help` says why), `invalid`, `confirm_needed`, `backup_failed`
+(the team wasn't removed and runs as before) and `busy`. All changes are
+in the main server's audit log.
+
+**Who.** Admins of the main server's team look after the others, and an
+admin key of it may do everything but remove. That gives them no account
+in the others and nothing people write there. A team's admins run their
+team only, and don't learn that there are others.
+
+**The first admin.** `setup_link` is `<team>/join/<setup token>`, and works
+once, for 7 days. `GET /v1/public/join/{token}` answers `{kind: "setup",
+name, server, registration: "setup", app_link}`; registering with the
+token as `invite` (or `setup_token`) makes that account the admin.
+
+Client actions: `hosting_teams`, `hosting_list`, `hosting_new`,
+`hosting_do`, `hosting_remove`.
+
+## Tools down (`tools_down`)
 A server admin (Master Smith) stops all agent and automated work on the
 whole server at once, for an emergency, and everyone on the team is told.
 It holds until a server admin lifts it, also across restarts. Stopping one

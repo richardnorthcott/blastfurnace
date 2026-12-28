@@ -850,6 +850,70 @@ Each setting has Restore default; where the default could cut off the way
 you reach the server (the public address or HTTPS address you're using,
 Tailscale) or sign people out, it asks again first.
 
+### Several teams on one server
+
+One server can run more teams beside the first, for a studio with several
+clients, say. Each has a database, key, accounts, admins, settings and
+address of its own, and none can see another. Someone in two teams has an
+account in each, and an app signs in to each.
+
+On the dashboard, open **Teams on this server ▸ Add a team** and give it a
+name. You get a link: whoever opens it, within 7 days, makes their account
+as that team's first admin. You look after the server; that gives you no
+account in the team.
+
+**Address.** Without one, a team gets this server's address with a port of
+its own, the first free one after `--listen`'s. With a web name of its own:
+
+- The server has `--https-listen` with a certificate from `--acme-domain`:
+  point the name at this server as you did for the main one, and give it as
+  the team's address. The team shares the port and gets its own
+  certificate.
+- The server has `--https-listen` with `--tls-cert`: the same, with a
+  certificate that covers the name as well.
+- A proxy is in front: pass the name on to the address shown beside the
+  team (`http://127.0.0.1:8641`, say).
+
+**What it costs.** A team is a server process of its own, so it uses memory
+all the time, not only when it is busy: about MEASURED_MB for a small one
+(measured on Linux with version 1.0.5 and one person). The dashboard shows
+what each uses now. Pausing a team stops its process.
+
+**Starting, stopping, updating.** The teams start and stop with the main
+server and are updated with it: they are the same program. One that fails
+is started again, a little later each time, and the dashboard says why;
+the others aren't touched. If the main server is killed, its teams stop by
+themselves.
+
+**Backups.** Back up makes an encrypted backup of one team and checks that
+it can be restored. It goes to `BLASTFURNACE_BACKUP_DIR`, with the key at
+`BLASTFURNACE_BACKUP_KEY_PLACE`; without those, to `team-backups` in the
+data folder with keys in `team-backup-keys`, on the same disk, so copy both
+elsewhere. There is no schedule: `blastfurnace-server --data
+DATA/teams/ID backup make …` works from cron as for any server
+([Backups](#backups)).
+
+**Removing** asks for the team's name and your password. The team is
+stopped, backed up and checked, and its folder is moved to `teams-removed`,
+where it stays until you delete it. If the backup fails, the team stays.
+
+**Moving a team to a machine of its own:** pause it, copy its folder
+(`teams/ID`), and run `blastfurnace-server --data` on the copy, with a new
+address. The other way round, restore a backup into an empty folder under
+`teams` with a `team.json` that names it (`{"id": "tm_…", "name": "…",
+"port": 8650}`, the id being the folder's name), and restart the server.
+If the database key is in the Keychain, move a team with a backup, not by
+its folder.
+
+A team shares this machine with the others, so what would let its admins
+reach the machine is yours to decide, and off for them: addresses and
+ports, `outbound_lan_allow`, carriers, and the server's AI through a
+program or address on this machine or its network (set that with
+`blastfurnace-server --data DATA/teams/ID ai …`). Processes of one system
+account can read each other's files: for teams that must be kept from one
+another even if the server program itself is broken into, use separate
+accounts or machines.
+
 ### Meeting notes
 
 A space admin connects Granola (an API key from Settings, API keys;

@@ -103,7 +103,7 @@ adds mail, links, spaces, and a list:
 | `GET /v1/invites?all=` | Yours, or everyone's (server admins): `{invites: [{id, email, name, spaces, role, state, uses, max_uses, from, created_at, expires_at}]}`, `state` one of `open`, `queued`, `sent`, `failed`, `bounced`, `accepted`, `expired`, `revoked` |
 | `DELETE /v1/invites/{id}` | Revoke one of yours (server admins: anyone's); mail not yet sent isn't |
 | `POST /v1/invites/accept` | `{code}` from a link, or `{invite}`, the id of one mailed to your linked address → `{joined, join}` |
-| `GET /join/{code}`, `GET /v1/public/join/{code}` | The page behind the link, and the same as JSON (`kind: "invite"`), as for a community's join link |
+| `GET /join/{code}`, `GET /v1/public/join/{code}` | The page behind the link, and the same as JSON (`kind: "invite"`; `kind: "setup"` for [a new team's first admin](admin.md#several-teams-on-one-server-hosting)), as for a community's join link |
 | `GET`, `POST /v1/invites/stop/{token}` | The stop link in the mail |
 
 `state` in the answer to a send is `queued`, or why no mail goes: `link`

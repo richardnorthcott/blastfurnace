@@ -360,6 +360,7 @@ const OPEN: &[(&[&str], &[&str])] = &[
             "GET /v1/public/form/{slug}/stamp",
             "GET /v1/public/join/{code}",
             "GET /v1/public/join/{code}/stamp",
+            "GET /v1/public/teams",
             "GET /desk/{slug}",
             "GET /desk/{slug}/sdk.js",
             "GET /desk/{slug}/widget.js",
