@@ -204,6 +204,19 @@ pub fn profile(plan: &Plan, proxy: Option<u16>, taken: &[u16]) -> Result<String>
     for p in &read {
         write!(s, "\n  (subpath {})", q(p))?;
     }
+    // A single file named to read: its folder may be opened (Docker Agent
+    // opens a team file's folder first), which shows the names in it but
+    // not what the other files hold.
+    let mut folders: Vec<PathBuf> = read
+        .iter()
+        .filter(|p| p.is_file())
+        .filter_map(|p| p.parent().map(Path::to_path_buf))
+        .collect();
+    folders.sort();
+    folders.dedup();
+    for p in &folders {
+        write!(s, "\n  (literal {})", q(p))?;
+    }
     s.push_str(")\n; Writing: only the run's folders.\n(deny file-write*)\n(allow file-write*");
     for p in &write {
         write!(s, "\n  (subpath {})", q(p))?;

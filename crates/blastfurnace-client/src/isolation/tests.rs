@@ -614,6 +614,30 @@ fn sandbox_exec_lets_one_file_be_read_not_its_folder() {
     assert!(text.contains("agents: {}"), "{text}");
     assert!(text.contains("blocked-sibling"), "{text}");
     assert!(!text.contains("not for the agent"), "{text}");
+    // Its folder opens (Docker Agent does that), showing names only.
+    assert!(text.contains("listed"), "{text}");
+    // Nothing below the folder but the file.
+    std::fs::create_dir(teams.join("deeper")).unwrap();
+    std::fs::write(teams.join("deeper/x.txt"), "deeper secret").unwrap();
+    let out = w
+        .command(
+            "/bin/sh",
+            &[
+                "-c".into(),
+                format!(
+                    "cat {}/deeper/x.txt || echo blocked-deeper",
+                    teams.display()
+                ),
+            ],
+        )
+        .current_dir(&co)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("blocked-deeper") && !text.contains("deeper secret"),
+        "{text}"
+    );
 }
 
 /// Only real single files are opened for reading: not a folder named like a
