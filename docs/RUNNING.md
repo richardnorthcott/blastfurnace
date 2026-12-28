@@ -594,7 +594,9 @@ team changed comes back as a patch to review.
   and give the file it saves. Read it before you use it: its `permissions:
   allow` rules let tools run without asking on the post. A new version comes
   only when you pull again.
-- A kept-apart run reads that one file. If it names others beside it
+- A kept-apart run reads that one file. On a Mac it may also open the
+  file's folder, which shows the names of the files there but not what
+  they hold, so keep the team file in a folder of its own. If it names others beside it
   (`instruction_file`, say), put their folder in `BLASTFURNACE_ISOLATION_READ`.
 - Members started in the background can't ask: Docker Agent denies them what
   would need a yes.
