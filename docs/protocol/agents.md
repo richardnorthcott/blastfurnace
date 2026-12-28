@@ -1627,6 +1627,90 @@ answers in memory for 2 minutes at most.
 | `GET /v1/machines/search/{id}?wait=` | device | `{answers: [{device, enc, ct}], waiting: [device]}`; each answer once |
 | `POST /v1/machines/search/{id}/answer` | machine | `{enc, ct}`, 1 MB at most |
 
+## Jobs to yourself (`machines.jobs`)
+
+You write an ask for an agent on one device, usually a phone, and one of
+your own machines starts it: as soon as it's awake, after you have looked
+at it again, or at once. Until it starts it is private: no event, no post,
+and nobody else sees it (the server's operator could, as with ordinary
+spaces). Agent accounts have none, and no MCP connection reaches them.
+
+**Turning it on.** A machine takes no jobs until a person says so there:
+
+```sh
+blastfurnace jobs_here on=true name="Laptop"
+blastfurnace worker acp=all     # starts them; so can an app, with jobs_take
+```
+
+**Writing one** (`job_add {text, when, machine?, agent?, title?, space?}`):
+
+| `when` | |
+| --- | --- |
+| `wake` | `machine` starts it as soon as it's awake; at once if it is now. For 30 days, then it waits for your look |
+| `review` | It starts nowhere until you answer it |
+| `now` | `machine` starts it at once. Refused with `asleep:` when it isn't awake, and if it doesn't take it within two minutes the job waits for your look: it never starts hours later |
+| `note` | Kept as words for yourself |
+
+**Answering** (`job_answer {job, do: run|now|note|drop}`, from any of your
+devices, with other words, agent or machine if you like): `run` makes it a
+`wake` job, `note` keeps it as a note, which can still be run later, and
+`drop` deletes it. A job that has started is a run: stop it there.
+
+**States** (`jobs {state?}`): `held` (written offline, still on the device;
+sent by its next sync), `waiting`, `taken` (starting), `sent` (with `run`,
+`post` and `started_in`), `review`, `note` and `failed` (with `error`; answer
+it to try again). `why` says how a job came to `review` by itself:
+
+| `why` | |
+| --- | --- |
+| `asleep` | A `now` job its machine didn't take in time |
+| `machine_off` | Its machine stopped taking jobs |
+| `too_old` | It waited longer than it may |
+| `unsure` | The machine stopped while it was starting the job: look whether a thread is there before running it again |
+
+**Starting.** The machine asks for its jobs (`POST /v1/jobs/machine`, a long
+poll); one that is asleep doesn't, and gets them when it does again. For
+each, it checks that a device of its owner signed exactly this job for
+exactly this machine, that the device is one their device log approves
+(where they keep one), and that it may start now. Then it runs `agent_start`
+on itself: a Request post, the ask and a queued run, in `space` or else in
+its owner's direct message with the agent. From there on it's an ordinary
+run, with the same isolation, permission questions and review. A job starts
+once: the machine keeps what it started, and says so again if its report was
+lost. An app shows `review` (how many wait for a look) when `jobs_take`
+answers, so its person is asked when they are back.
+
+**While tools are down** ([admin.md](admin.md#tools-down-tools_down)) no job
+is handed out. Waiting ones start once the order is lifted; a `now` job goes
+to `review`.
+
+**Which machine.** `job_machines` lists yours, with `online` (it asked in the
+last 45 seconds) and `claude`. A machine with Claude Code asks it which
+account it is signed in to (`claude auth status`) and reports a tag made from
+the address, the account's organisation id and your Blastfurnace account;
+`same_as` names your machines with the same tag. The tag names nobody. It is
+what the machine says about Claude Code, not proof: an ACP agent given an API
+key of its own uses that instead, and `signed_in: false` means only that it
+isn't known (another AI, an API key, or an app that may not start programs).
+So the person picks the machine; `same_as` helps them.
+
+**The signature** covers the canonical JSON of `{v: 1, id, account, device,
+text, title?, agent?, space?, when, machine?, at, sig: ""}` with context
+`blastfurnace-machine-job-v1`, by the device's key (Ed25519 and ML-DSA-65).
+A changed job keeps its `id` with a later `at` and is signed again. So a
+server can hold a job back or offer again one that was called off, but can't
+make one up, change it, or let through one that waits for its owner's look.
+
+| Method and path | Who | Purpose |
+| --- | --- | --- |
+| `GET /v1/jobs?state=` | person | Your jobs and notes |
+| `PUT /v1/jobs` | device | `{job}`, signed; also a changed one that hasn't started |
+| `DELETE /v1/jobs/{id}` | person | Deletes one that isn't starting this moment |
+| `GET /v1/jobs/machines` | person | `[{device, name, runners, ai: [{ai, tag}], online, seen_at}]` |
+| `POST /v1/jobs/machine` | machine | `{name, runners, ai, wait?}` → `{jobs: [signed job], review}`; waits up to 20 seconds |
+| `DELETE /v1/jobs/machine` | machine | Takes no more; what waited for it goes to `review` |
+| `POST /v1/jobs/{id}/report` | machine | `{state: sent\|failed\|review, why?, error?, run?, post?, space?}` |
+
 ## Asking for secrets (`agents.secret_requests`)
 
 An agent often finds out half way that it needs a key or a password. This

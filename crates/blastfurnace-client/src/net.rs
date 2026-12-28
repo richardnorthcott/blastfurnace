@@ -1056,6 +1056,10 @@ impl Client {
         if let Err(e) = crate::everyday::release_held(self) {
             eprintln!("held messages: {e:#}");
         }
+        // Jobs to yourself written offline (feature `machines.jobs`).
+        if let Err(e) = crate::jobs::send_held(self, &sess) {
+            eprintln!("held jobs: {e:#}");
+        }
         let (mut pushed, stale) = self.push_inner(&sess)?;
         let mut applied = 0;
         let mut notes = Vec::new();

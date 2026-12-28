@@ -17,6 +17,13 @@ All notable changes are recorded here. The format follows
   repeats for the same server version. Actions a server is too old for are
   refused before they are sent (`server_too_old`). A test fails when a new
   feature, action, op or route doesn't declare its versions.
+- **Jobs to yourself**: write a job for an agent on your phone while your
+  laptop sleeps. The laptop starts it when it wakes, or after you have
+  looked at it again (then run it, keep it as a note or delete it), or
+  another machine of yours that is awake starts it at once. A machine takes
+  jobs only once turned on there (`jobs_here`), and only ones a device of
+  yours signed for it. `job_add`, `jobs`, `job_answer`, `job_machines`;
+  feature `machines.jobs`.
 
 ## [1.0.7] - 2026-12-29
 

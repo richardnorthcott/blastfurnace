@@ -29,6 +29,7 @@ pub mod files;
 pub mod firewall;
 pub mod httpsig;
 pub mod hub;
+pub mod jobs;
 pub mod keys;
 pub mod links;
 pub mod machines;

@@ -94,6 +94,23 @@ pub const NEEDS: &[Needs] = &[
         ],
     },
     Needs {
+        feature: "machines.jobs",
+        version: 1,
+        title: "Jobs for yourself",
+        server: NEXT,
+        app: Some(NEXT),
+        can_be_off: false,
+        actions: &["job_add", "job_answer", "job_machines", "jobs", "jobs_take"],
+        ops: &[],
+        routes: &[
+            "/v1/jobs",
+            "/v1/jobs/machine",
+            "/v1/jobs/machines",
+            "/v1/jobs/{id}",
+            "/v1/jobs/{id}/report",
+        ],
+    },
+    Needs {
         feature: "needs",
         version: 1,
         title: "Update notices to admins",
