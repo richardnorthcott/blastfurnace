@@ -7,6 +7,12 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Notifications that a sync brought in while an action was reading
+  (`lists`, `list` and about thirty others sync first) are kept and
+  handed over at the app's next `sync`, once. Before, they were lost, so
+  an app could miss a mention.
+
 ## [1.0.5] - 2026-12-28
 
 ### Added

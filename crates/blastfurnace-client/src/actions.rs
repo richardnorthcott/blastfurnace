@@ -1351,7 +1351,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                        "password": if os(r, "ticket").is_some() { r["password"].as_str().unwrap_or("") } else { s(r, "password")? }, "code": os(r, "code"), "passkey": r["passkey"], "ticket": os(r, "ticket"), "link": r["link"].as_bool().unwrap_or(false)}),
                 false,
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(json!({ "account": sess.account, "handle": sess.handle, "name": sess.name, "server": sess.server }))
         }
         "register" => {
@@ -4880,7 +4880,7 @@ fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 &json!({"policy": policy}),
                 Duration::from_secs(200),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "federation_decline" => {
@@ -4961,7 +4961,7 @@ fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
                     other => other?,
                 },
             };
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "federation_block" => {
@@ -4981,7 +4981,7 @@ fn federation(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 &json!({}),
                 Duration::from_secs(200),
             )?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         other => bail!("unknown action {other:?}; try {{\"action\": \"help\"}}"),
@@ -5194,7 +5194,7 @@ fn weld(c: &Client, action: &str, r: &Value) -> Result<Value> {
             let mut b = pick(&["retention_days", "slack_plan", "ai"]);
             b["do"] = json!("update");
             let out = c.post_long(&sess, &format!("/v1/weld/links/{id}"), &b, t)?;
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             Ok(out)
         }
         "weld_disconnect" => {

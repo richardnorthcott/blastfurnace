@@ -808,13 +808,25 @@ impl Client {
             .sync_lock
             .lock()
             .map_err(|_| anyhow!("sync lock poisoned"))?;
-        self.sync_locked(wait)
+        self.sync_locked(wait, true)
     }
 
-    /// Sync now unless a sync is already running (then it will pick changes up).
+    /// [`Client::sync`] for a caller that doesn't show notifications (an
+    /// action that syncs before it reads): they're kept for the next
+    /// `sync`.
+    pub(crate) fn sync_quiet(&self, wait: u64) -> Result<Value> {
+        let _guard = self
+            .sync_lock
+            .lock()
+            .map_err(|_| anyhow!("sync lock poisoned"))?;
+        self.sync_locked(wait, false)
+    }
+
+    /// Sync now unless a sync is already running (then it will pick changes
+    /// up). Its notifications are kept for the next [`Client::sync`].
     pub fn sync_if_idle(&self) -> Result<Option<Value>> {
         match self.sync_lock.try_lock() {
-            Ok(_guard) => self.sync_locked(0).map(Some),
+            Ok(_guard) => self.sync_locked(0, false).map(Some),
             Err(_) => Ok(None),
         }
     }
@@ -871,18 +883,57 @@ impl Client {
         Ok(true)
     }
 
-    fn sync_locked(&self, wait: u64) -> Result<Value> {
+    /// `deliver`: the caller hands the notifications on (an app's own
+    /// sync). Otherwise (a sync an action starts before it reads) they are
+    /// kept for the next sync that does, so none is lost.
+    fn sync_locked(&self, wait: u64, deliver: bool) -> Result<Value> {
         let sess = self.require_session()?;
         self.resume_way(&sess);
         self.return_way(&sess);
-        match self.sync_once(wait) {
+        let mut out = match self.sync_once(wait) {
             // The address it signed in at doesn't answer here (away from the
             // tailnet, say): go on by another the server has.
             Err(e) if e.to_string().starts_with("offline") && self.switch_way(&sess) => {
                 self.sync_once(wait)
             }
             r => r,
+        }?;
+        self.hand_on_notes(&sess.account, &mut out, deliver)?;
+        Ok(out)
+    }
+
+    /// Keeps the notifications of a sync whose caller doesn't show them, and
+    /// adds the kept ones, oldest first, to the next sync's that does. Kept
+    /// for the account they were made for only, and the newest
+    /// [`KEPT_NOTES_MAX`] at most.
+    fn hand_on_notes(&self, account: &str, out: &mut Value, deliver: bool) -> Result<()> {
+        let new = out["notifications"].as_array().cloned().unwrap_or_default();
+        let kept: Vec<Value> = self
+            .with_store(|s| s.meta_get(KEPT_NOTES))?
+            .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            .filter(|v| v["account"] == account)
+            .and_then(|v| v["notes"].as_array().cloned())
+            .unwrap_or_default();
+        if deliver {
+            if !kept.is_empty() {
+                let mut all = kept;
+                all.extend(new);
+                out["notifications"] = Value::Array(all);
+                self.with_store(|s| s.meta_delete(KEPT_NOTES))?;
+            }
+            return Ok(());
         }
+        if new.is_empty() {
+            return Ok(());
+        }
+        let mut all = kept;
+        all.extend(new);
+        let skip = all.len().saturating_sub(KEPT_NOTES_MAX);
+        let all: Vec<Value> = all.into_iter().skip(skip).collect();
+        let v = json!({"account": account, "notes": all}).to_string();
+        self.with_store(|s| s.meta_set(KEPT_NOTES, &v))?;
+        out["notifications"] = json!([]);
+        Ok(())
     }
 
     fn sync_once(&self, wait: u64) -> Result<Value> {
@@ -1015,6 +1066,11 @@ impl Client {
         Ok(out)
     }
 }
+
+/// Where notifications wait that a sync brought but nobody was shown.
+const KEPT_NOTES: &str = "kept_notifications";
+/// The most kept: a device away for long shows the newest.
+const KEPT_NOTES_MAX: usize = 200;
 
 pub(crate) fn device_name() -> String {
     let host = std::process::Command::new("scutil")

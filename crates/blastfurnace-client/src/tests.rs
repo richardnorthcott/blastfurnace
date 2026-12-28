@@ -6789,3 +6789,57 @@ fn ask_agent_starts_a_post_when_there_is_none() {
         "{tree}"
     );
 }
+
+/// A mention that an action's own sync brings in (`lists` syncs before it
+/// reads) still reaches the app at its next sync, once.
+#[test]
+fn a_mention_an_action_synced_is_still_shown() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Osaka app", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "add_member", "space": space, "handle": "ken"}));
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Release notes", "body": "Draft"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    ok(&ken, json!({"action": "sync"}));
+    ok(
+        &ken,
+        json!({"action": "comment", "post": post, "body": "@aiko can you check the dates?"}),
+    );
+    // Aiko's device pulls it in by itself, as `lists` and others do.
+    aiko.sync_if_idle().unwrap();
+    let mentioned = |v: &serde_json::Value| {
+        v["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["title"].as_str().unwrap_or("").contains("mentioned you"))
+            .count()
+    };
+    let first = ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(mentioned(&first), 1, "{first}");
+    // Shown once.
+    let again = ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(mentioned(&again), 0, "{again}");
+}

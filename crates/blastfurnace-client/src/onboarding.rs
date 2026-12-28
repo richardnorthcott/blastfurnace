@@ -282,7 +282,7 @@ pub(crate) fn furnace(c: &Client) -> Result<String> {
     let found = match known()? {
         Some(a) => a,
         None => {
-            let _ = c.sync(0);
+            let _ = c.sync_quiet(0);
             known()?.context("this server has no @furnace")?
         }
     };
@@ -388,7 +388,7 @@ fn accept(c: &Client, r: &Value) -> Result<Value> {
 
 /// Joins the open spaces the server left to this device, and syncs.
 pub(crate) fn joined(c: &Client, sess: &Session, v: &Value) -> Result<Value> {
-    let _ = c.sync(0);
+    let _ = c.sync_quiet(0);
     let list = |k: &str| -> Vec<String> {
         v[k].as_array()
             .into_iter()
@@ -620,7 +620,7 @@ fn new_status(c: &Client, st: &mut Value) -> Result<Value> {
             );
         }
         let sess = c.keep_session(&server, &v["session"])?;
-        let _ = c.sync(0);
+        let _ = c.sync_quiet(0);
         out["account"] = json!({"id": sess.account, "handle": sess.handle, "name": sess.name});
     }
     Ok(out)
