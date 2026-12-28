@@ -1249,6 +1249,11 @@ fn main() -> Result<()> {
                         .account_by_handle(handle.trim_start_matches('@'))?
                         .context("no such account")?;
                     ensure!(!a.agent, "an agent can't be a server admin");
+                    ensure!(
+                        !blastfurnace_server::areas::limited(&store, &a.id)?,
+                        "@{} is limited to certain areas; give them full access first",
+                        a.handle
+                    );
                     store
                         .conn()
                         .execute("UPDATE srv_accounts SET admin = 1 WHERE id = ?1", [&a.id])?;

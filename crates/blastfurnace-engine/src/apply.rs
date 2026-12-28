@@ -331,8 +331,10 @@ impl Store {
     }
 
     /// Order a pause of a run, or a resume, signed by the server's own
-    /// account (feature `tools_down`): in a space it isn't a member of too,
-    /// so without the host's membership checks, which replicas don't repeat.
+    /// account (feature `tools_down`), or its removal of someone whose
+    /// account an admin limited (feature `access.areas`): in a space it
+    /// isn't a member of too, so without the host's membership checks,
+    /// which replicas don't repeat.
     pub fn host_apply_own(&mut self, s: &Signed) -> Result<Applied> {
         self.verify(s)?;
         ensure!(
@@ -342,9 +344,9 @@ impl Store {
                     Op::RunSet {
                         state: RunState::Paused | RunState::Queued,
                         ..
-                    }
+                    } | Op::MemberRemove { .. }
                 ),
-            "forbidden: only the server pausing or resuming a run"
+            "forbidden: only the server pausing or resuming a run, or taking a limited account out"
         );
         self.check_tools_down(s)?;
         let seq = self.last_seq()? + 1;
@@ -1034,8 +1036,12 @@ fn apply(
             let current = role_of(c, space, account)?;
             ensure!(current.is_some(), "not a member");
             let below = outranks(c, space, me, account)?;
+            // The server takes out an account an admin limited, also where
+            // it isn't a member (`host_apply_own`); replicas follow it.
+            let server = !host && crate::commissions::is_integration(c, me)?;
             chk(
                 account == me
+                    || server
                     || (may("manage.members") && (can_manage || below))
                     || ((may("moderate.kick") || may("moderate.ban")) && below),
                 "only space admins and moderators above them can remove people",

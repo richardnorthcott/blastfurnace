@@ -1319,6 +1319,59 @@ fn join(srv: &Server, s: &Store, id: &str, account: &str, b: &JoinB) -> Result<(
     Ok((out, vec![]))
 }
 
+/// Lets an account go from every room it is in (its access was limited).
+/// Takes the store's lock: never call it inside `with_store`.
+pub(crate) fn let_go(srv: &Server, account: &str) {
+    let ids: Vec<String> = {
+        let rooms = srv.voice.lock();
+        rooms
+            .iter()
+            .filter(|(_, r)| r.parts.contains_key(account))
+            .map(|(id, _)| id.clone())
+            .collect()
+    };
+    for id in ids {
+        let r = srv.with_store(|s| {
+            let mut ended = None;
+            {
+                let mut rooms = srv.voice.lock();
+                let Some(room) = rooms.get_mut(&id) else {
+                    return Ok(vec![]);
+                };
+                room.parts.remove(account);
+                room.queue.retain(|q| q != account);
+                room.emit(
+                    account,
+                    None,
+                    "left",
+                    json!({"account": account, "reason": "kick"}),
+                );
+                if room.parts.is_empty() {
+                    ended = rooms
+                        .remove(&id)
+                        .filter(|r| r.kind == "huddle")
+                        .map(|r| (r.everyone, r.started));
+                }
+            }
+            if let Some((everyone, started)) = ended {
+                end_huddle(srv, s, &id, &everyone, started)?;
+            }
+            Ok(sfu(s)
+                .map(|x| {
+                    let (u, t, b) =
+                        x.remove_participant(&format!("bf_{id}"), account, now_ms() / 1000);
+                    Call(u, t, b)
+                })
+                .into_iter()
+                .collect())
+        });
+        match r {
+            Ok(calls) => fire(calls),
+            Err(e) => crate::report!("voice: letting {account} go from {id}: {e:#}"),
+        }
+    }
+}
+
 fn leave(srv: &Server, s: &mut Store, id: &str, account: &str, session: &str) -> Result<Value> {
     let ended = {
         let mut rooms = srv.voice.lock();

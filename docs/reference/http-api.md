@@ -63,6 +63,7 @@ doc comment, if it has one.
 | `/scim/v2/Users` | GET: `scim_users`<br>POST: `scim_create_r` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
 | `/scim/v2/Users/{id}` | GET: `scim_user`<br>PUT: `scim_put`<br>PATCH: `scim_patch`<br>DELETE: `scim_delete` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
 | `/v1/account/identity` | GET: `r_identity`<br>POST: `r_link`<br>DELETE: `r_unlink` | [Tickets](../protocol/onboarding.md#tickets) | [onboarding/mod.rs](../../crates/blastfurnace-server/src/onboarding/mod.rs) |
+| `/v1/admin/access` | GET: `get_access` | [Accounts limited to areas (access.areas)](../protocol/admin.md#accounts-limited-to-areas-accessareas) | [areas.rs](../../crates/blastfurnace-server/src/areas.rs) |
 | `/v1/admin/ai` | GET: `get_ai`<br>PUT: `put_ai` | [The server's AI (ai.providers, ai.complete)](../protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/ai/models` | GET: `get_ai_models` | [The server's AI (ai.providers, ai.complete)](../protocol/ai-mcp.md#the-servers-ai-aiproviders-aicomplete) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/ai/providers` | GET: `ai_providers` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
@@ -105,6 +106,8 @@ doc comment, if it has one.
 | `/v1/admin/logs/segments` | GET: `segments_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [admin.rs](../../crates/blastfurnace-server/src/admin.rs) |
 | `/v1/admin/maesters` | GET: `get_maesters`<br>PUT: `put_maester` | [The Library (library)](../protocol/library.md#the-library-library) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/admin/mail` | GET: `get_settings`<br>PUT: `put_settings` | [Project mail (mail)](../protocol/mail.md#project-mail-mail) | [mail.rs](../../crates/blastfurnace-server/src/mail.rs) |
+| `/v1/admin/members` | GET: `get_members` | [Accounts limited to areas (access.areas)](../protocol/admin.md#accounts-limited-to-areas-accessareas) | [areas.rs](../../crates/blastfurnace-server/src/areas.rs) |
+| `/v1/admin/members/{id}/access` | PUT: `put_access` | [Accounts limited to areas (access.areas)](../protocol/admin.md#accounts-limited-to-areas-accessareas) | [areas.rs](../../crates/blastfurnace-server/src/areas.rs) |
 | `/v1/admin/quotas` | GET: `get_report`<br>PUT: `put` | [Resource budgets (quotas)](../protocol/admin.md#resource-budgets-quotas) | [quotas.rs](../../crates/blastfurnace-server/src/quotas.rs) |
 | `/v1/admin/restart` | POST: `restart_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [upkeep.rs](../../crates/blastfurnace-server/src/upkeep.rs) |
 | `/v1/admin/scim/tokens` | GET: `r_scim_tokens`<br>POST: `r_scim_token` | [Automatic account set-up (scim)](../protocol/onboarding.md#automatic-account-set-up-scim) | [sso.rs](../../crates/blastfurnace-server/src/sso.rs) |
@@ -338,7 +341,7 @@ doc comment, if it has one.
 | `/v1/interactions/{id}` | GET: `r_interaction` | [Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
 | `/v1/interactions/{id}/followup` | POST: `r_followup` | [Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
 | `/v1/interactions/{id}/reply` | POST: `r_reply` | [Apps](../protocol/communities.md#apps) | [apps.rs](../../crates/blastfurnace-server/src/apps.rs) |
-| `/v1/invites` | GET: `r_list`<br>POST: `r_send` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
+| `/v1/invites` | GET: `r_list`<br>POST: `r_send` | [Accounts limited to areas (access.areas)](../protocol/admin.md#accounts-limited-to-areas-accessareas)<br>[Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
 | `/v1/invites/accept` | POST: `r_accept` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
 | `/v1/invites/link` | POST: `r_link` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
 | `/v1/invites/stop/{token}` | GET: `r_stop_page`<br>POST: `r_stop` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
@@ -376,7 +379,7 @@ doc comment, if it has one.
 | `/v1/mcp/{id}/grants` | PUT: `grant_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/rpc` | POST: `rpc` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/sign_in` | POST: `sign_in_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
-| `/v1/me` | GET: `me` | [8.4 Accounts, sessions and devices](../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices)<br>[HTTP API](../protocol/basics.md#http-api)<br>[Sessions](../protocol/onboarding.md#sessions) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
+| `/v1/me` | GET: `me` | [8.4 Accounts, sessions and devices](../spec/blastfurnace-protocol-1.0.md#84-accounts-sessions-and-devices)<br>[Accounts limited to areas (access.areas)](../protocol/admin.md#accounts-limited-to-areas-accessareas)<br>[HTTP API](../protocol/basics.md#http-api) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/meetings` | GET: `list_route`<br>POST: `add_route` | [Meeting notes (meetings)](../protocol/chat.md#meeting-notes-meetings) | [meetings.rs](../../crates/blastfurnace-server/src/meetings.rs) |
 | `/v1/meetings/import` | POST: `import_route` | [Meeting notes (meetings)](../protocol/chat.md#meeting-notes-meetings) | [meetings.rs](../../crates/blastfurnace-server/src/meetings.rs) |
 | `/v1/meetings/{id}` | DELETE: `remove_route` | [Meeting notes (meetings)](../protocol/chat.md#meeting-notes-meetings) | [meetings.rs](../../crates/blastfurnace-server/src/meetings.rs) |

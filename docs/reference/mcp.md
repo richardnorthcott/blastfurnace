@@ -68,9 +68,9 @@ do what the connection may not do itself.
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 10 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 70 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 83 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 86 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 50 |
+| `person` | Answer in a person's place | denied | 51 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -609,32 +609,32 @@ person's own folders, or read their private coding-agent conversations.
 A `tools/call` for one answers "no tool called …".
 
 <!-- generated:mcp-person-only begin -->
-`account_emails`, `add_forge`, `admin_anchor`, `admin_audit`,
-`admin_dashboard`, `admin_health`, `admin_keys`, `admin_log_read`,
-`admin_log_segments`, `admin_logs`, `admin_settings`,
-`agent_policy_set`, `agent_transcript_read`, `agent_transcripts`,
-`ai_borrow_answer`, `ai_offer_revoke`, `ai_offer_set`, `app_approve`,
-`app_create`, `app_rotate`, `basecamp_sign_in`, `bellows_tick`, `book`,
-`booking_cancel`, `calendar_connect`, `calendar_link`, `carrier_card`,
-`carrier_peer`, `carrier_settings`, `carriers`, `category`,
-`change_password`, `channel_adapters`, `channel_link_code`,
-`code_workspace_read`, `commission`, `commission_control`,
-`commission_review`, `commission_run`, `community_approve`,
-`community_import`, `community_join`, `community_verify`,
-`connect_basecamp`, `connect_forge`, `connect_meetings`, `connect_t3`,
-`connect_tool`, `connector_grants`, `create_admin_key`,
-`dashboard_link`, `device_log_start`, `device_recover`,
-`device_recover_cancel`, `device_recovery_code`, `device_trust`,
-`devices`, `directory_settings`, `discard`, `disconnect_connector`,
-`email_start`, `email_verify`, `federation_accept`, `federation_block`,
-`federation_decline`, `federation_requests`, `federation_rotate_key`,
-`federation_settings`, `federation_sync`, `files_browse`,
-`files_choose`, `files_connect`, `files_sign_in`,
-`flux_identity_finish`, `flux_identity_start`, `flux_node`,
-`flux_rotate`, `forge_connection_token`, `forge_hook_secret`,
-`forge_token`, `git_people`, `git_verify`, `help`, `hub_publish`,
-`hub_push_register`, `hub_settings`, `hub_sync`, `hub_verify_domain`,
-`identity`, `identity_link`, `identity_unlink`,
+`access`, `access_members`, `access_set`, `account_emails`, `add_forge`,
+`admin_anchor`, `admin_audit`, `admin_dashboard`, `admin_health`,
+`admin_keys`, `admin_log_read`, `admin_log_segments`, `admin_logs`,
+`admin_settings`, `agent_policy_set`, `agent_transcript_read`,
+`agent_transcripts`, `ai_borrow_answer`, `ai_offer_revoke`,
+`ai_offer_set`, `app_approve`, `app_create`, `app_rotate`,
+`basecamp_sign_in`, `bellows_tick`, `book`, `booking_cancel`,
+`calendar_connect`, `calendar_link`, `carrier_card`, `carrier_peer`,
+`carrier_settings`, `carriers`, `category`, `change_password`,
+`channel_adapters`, `channel_link_code`, `code_workspace_read`,
+`commission`, `commission_control`, `commission_review`,
+`commission_run`, `community_approve`, `community_import`,
+`community_join`, `community_verify`, `connect_basecamp`,
+`connect_forge`, `connect_meetings`, `connect_t3`, `connect_tool`,
+`connector_grants`, `create_admin_key`, `dashboard_link`,
+`device_log_start`, `device_recover`, `device_recover_cancel`,
+`device_recovery_code`, `device_trust`, `devices`, `directory_settings`,
+`discard`, `disconnect_connector`, `email_start`, `email_verify`,
+`federation_accept`, `federation_block`, `federation_decline`,
+`federation_requests`, `federation_rotate_key`, `federation_settings`,
+`federation_sync`, `files_browse`, `files_choose`, `files_connect`,
+`files_sign_in`, `flux_identity_finish`, `flux_identity_start`,
+`flux_node`, `flux_rotate`, `forge_connection_token`,
+`forge_hook_secret`, `forge_token`, `git_people`, `git_verify`, `help`,
+`hub_publish`, `hub_push_register`, `hub_settings`, `hub_sync`,
+`hub_verify_domain`, `identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_revoke`,
 `integration_token_rotate`, `invite`, `invite_accept`, `invite_link`,
 `invite_revoke`, `invites`, `invites_send`, `isolation_set`,

@@ -48,9 +48,11 @@ pub const COLUMNS: &[(&str, &str, &str)] = &[
     ("srv_invites", "revoked_at", "INTEGER"),
     ("srv_invites", "mail", "TEXT"),
     ("srv_invites", "mailed_at", "INTEGER"),
+    // The areas a new account is limited to (feature `access.areas`).
+    ("srv_invites", "areas", "TEXT"),
 ];
 
-const FIELDS: &str = "hash, id, created_by, email, name, spaces, role, max_uses, uses, used_by, created_at, expires_at, revoked_at, mail";
+const FIELDS: &str = "hash, id, created_by, email, name, spaces, role, max_uses, uses, used_by, created_at, expires_at, revoked_at, mail, areas";
 /// Not used up, revoked or over.
 const LIVE: &str = "revoked_at IS NULL AND uses < max_uses AND (max_uses > 1 OR used_by IS NULL)";
 
@@ -70,6 +72,7 @@ pub struct Invite {
     expires_at: i64,
     revoked: bool,
     mail: Option<String>,
+    areas: Option<Vec<String>>,
 }
 
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Invite> {
@@ -88,6 +91,10 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Invite> {
         expires_at: r.get(11)?,
         revoked: r.get::<_, Option<i64>>(12)?.is_some(),
         mail: r.get(13)?,
+        // One that can't be read opens nothing rather than everything.
+        areas: r
+            .get::<_, Option<String>>(14)?
+            .map(|a| serde_json::from_str(&a).unwrap_or_default()),
     })
 }
 
@@ -173,12 +180,17 @@ fn check(
     spaces: &[String],
     role: &str,
     link: bool,
+    areas: Option<&[String]>,
 ) -> Result<()> {
     ensure!(
         matches!(role, "guest" | "member"),
         "invalid: role is guest or member; give people more once they have joined"
     );
     ensure!(spaces.len() <= 20, "invalid: at most 20 spaces");
+    ensure!(
+        areas.is_none() || by == "cli" || live_admin(s, by)?,
+        "forbidden: only server admins choose what a new member can use"
+    );
     for sp in spaces {
         // A space the sender isn't in isn't said to exist.
         ensure!(s.role(sp, by)?.is_some(), "not found: no such space");
@@ -191,6 +203,12 @@ fn check(
             may_add(s, by, sp)?,
             "forbidden: only space admins can invite people to {name}"
         );
+        if let Some(a) = areas {
+            ensure!(
+                crate::areas::opens(s, a, sp)?,
+                "invalid: {name} isn't in the areas you chose for them"
+            );
+        }
         ensure!(
             !s.space_e2ee(sp)?.unwrap_or(false),
             "invalid: {name} is end-to-end encrypted, so only a member's device can add people; invite them to the server, then add them"
@@ -272,7 +290,7 @@ impl Invite {
         };
         Ok(
             json!({"id": self.id, "spaces": spaces, "from": from, "role": self.role,
-            "expires_at": self.expires_at}),
+            "areas": self.areas, "expires_at": self.expires_at}),
         )
     }
 }
@@ -309,6 +327,32 @@ pub fn note_registered(s: &Store, list: &[Invite], account: &str) -> Result<()> 
         Some(sp) => crate::community::note_lightweight(s, account, sp),
         None => Ok(()),
     }
+}
+
+/// Limits whoever joins with a one-time code to these areas.
+pub fn set_areas(s: &Store, code: &str, areas: &[String]) -> Result<()> {
+    s.conn().execute(
+        "UPDATE srv_invites SET areas = ?2 WHERE hash = ?1",
+        params![sha(code), json!(areas).to_string()],
+    )?;
+    Ok(())
+}
+
+/// Limits a new account to the areas its invites say (feature
+/// `access.areas`); whether it was. Of several invites, one without areas
+/// doesn't lift another's.
+pub fn limit_registered(s: &Store, list: &[Invite], account: &str) -> Result<bool> {
+    let mut areas = vec![];
+    let mut by = None;
+    for i in list {
+        if let Some(a) = &i.areas {
+            areas.extend(a.iter().cloned());
+            by = by.or(Some(i.by.as_str()));
+        }
+    }
+    let Some(by) = by else { return Ok(false) };
+    crate::areas::limit_new(s, account, &crate::areas::clean(&areas)?, by)?;
+    Ok(true)
 }
 
 /// Adds the account to the invites' spaces, where the sender may still add
@@ -357,6 +401,7 @@ struct New<'a> {
     role: &'a str,
     days: i64,
     uses: i64,
+    areas: Option<&'a [String]>,
 }
 
 /// Makes an invite; answers its id, its code and when it ends.
@@ -364,8 +409,8 @@ fn create(s: &Store, n: &New) -> Result<(String, String, i64)> {
     let code = db::create_invite(s, n.by, n.days)?;
     let id = new_id("iv");
     s.conn().execute(
-        "UPDATE srv_invites SET id = ?2, email = ?3, name = ?4, spaces = ?5, role = ?6, max_uses = ?7 WHERE hash = ?1",
-        params![sha(&code), id, n.email, n.name, json!(n.spaces).to_string(), n.role, n.uses],
+        "UPDATE srv_invites SET id = ?2, email = ?3, name = ?4, spaces = ?5, role = ?6, max_uses = ?7, areas = ?8 WHERE hash = ?1",
+        params![sha(&code), id, n.email, n.name, json!(n.spaces).to_string(), n.role, n.uses, n.areas.map(|a| json!(a).to_string())],
     )?;
     let until = s.conn().query_row(
         "SELECT expires_at FROM srv_invites WHERE id = ?1",
@@ -574,6 +619,9 @@ pub struct SendB {
     /// The address the links lead to: `auto`, `public` or `tailscale`.
     #[serde(default)]
     via: Option<String>,
+    /// The areas new accounts are limited to (server admins).
+    #[serde(default)]
+    areas: Option<Vec<String>>,
 }
 
 fn unique(v: &[String]) -> Vec<String> {
@@ -634,7 +682,8 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
     let spaces = unique(&b.spaces);
     let base = crate::reach::base(srv, b.via.as_deref())?;
     let role = b.role.as_deref().unwrap_or("member");
-    check(srv, s, by, &spaces, role, false)?;
+    let areas = b.areas.as_deref().map(crate::areas::clean).transpose()?;
+    check(srv, s, by, &spaces, role, false, areas.as_deref())?;
     let days = b.days.unwrap_or(14);
     ensure!((1..=30).contains(&days), "invalid: days is 1 to 30");
     let note = b.note.as_deref().unwrap_or("").trim();
@@ -702,6 +751,7 @@ pub fn send(srv: &crate::Server, s: &Store, by: &str, b: &SendB) -> Result<Value
                 role,
                 days,
                 uses: 1,
+                areas: areas.as_deref(),
             },
         )?;
         let (link, app_link) = links(&base, &code);
@@ -788,6 +838,9 @@ pub struct LinkB {
     /// The address the link leads to: `auto`, `public` or `tailscale`.
     #[serde(default)]
     via: Option<String>,
+    /// The areas new accounts are limited to (server admins).
+    #[serde(default)]
+    areas: Option<Vec<String>>,
 }
 
 /// `invite_link`: a link for anyone it is given to.
@@ -798,7 +851,8 @@ fn make_link(srv: &crate::Server, s: &Store, by: &str, b: &LinkB) -> Result<Valu
     let (days, uses) = (b.days.unwrap_or(7), b.uses.unwrap_or(1));
     ensure!((1..=30).contains(&days), "invalid: days is 1 to 30");
     ensure!((1..=1000).contains(&uses), "invalid: uses is 1 to 1000");
-    check(srv, s, by, &spaces, role, true)?;
+    let areas = b.areas.as_deref().map(crate::areas::clean).transpose()?;
+    check(srv, s, by, &spaces, role, true, areas.as_deref())?;
     let live: i64 = s.conn().query_row(
         &format!("SELECT count(*) FROM srv_invites WHERE created_by = ?1 AND email IS NULL AND id IS NOT NULL AND {LIVE} AND expires_at > ?2"),
         params![by, now_ms()],
@@ -818,6 +872,7 @@ fn make_link(srv: &crate::Server, s: &Store, by: &str, b: &LinkB) -> Result<Valu
             role,
             days,
             uses,
+            areas: areas.as_deref(),
         },
     )?;
     db::audit(
@@ -829,7 +884,7 @@ fn make_link(srv: &crate::Server, s: &Store, by: &str, b: &LinkB) -> Result<Valu
     let (link, app_link) = links(&base, &code);
     Ok(
         json!({"invite": id, "link": link, "app_link": app_link, "spaces": spaces,
-        "role": role, "uses": uses, "expires_at": until, "needs": needs(&base)}),
+        "role": role, "areas": areas, "uses": uses, "expires_at": until, "needs": needs(&base)}),
     )
 }
 

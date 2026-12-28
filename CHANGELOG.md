@@ -7,6 +7,15 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Accounts limited to areas** (feature `access.areas`): a server admin
+  chooses what a member can use, such as "Support staff": calendars,
+  support desks with their user forums, and public communities. The rest
+  of the server is closed to them on every way in, at once, and their
+  devices delete what they kept from it. Existing members keep the access
+  they have. In the dashboard under People, in invites, and in
+  [docs/protocol/admin.md](docs/protocol/admin.md#accounts-limited-to-areas-accessareas).
+
 ## [1.0.6] - 2026-12-28
 
 ### Added

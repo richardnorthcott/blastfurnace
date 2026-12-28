@@ -16,6 +16,7 @@ pub mod ai_lend;
 pub mod algorand;
 pub mod anchor;
 pub mod apps;
+pub mod areas;
 pub mod attachments;
 pub mod automod;
 pub mod avatars;
@@ -189,6 +190,8 @@ pub struct Server {
     pub(crate) mesh: mesh::Mesh,
     /// Whether the server has its first admin (`setup`).
     setup: watch::Sender<bool>,
+    /// The accounts limited to areas (`areas`).
+    pub(crate) limits: watch::Sender<areas::Limits>,
 }
 
 pub type Shared = Arc<Server>;
@@ -201,11 +204,12 @@ impl Server {
         admin::load_limits(&store);
         sessions::load(&store);
         let (setup, _) = watch::channel(!setup::needed(&store)?);
+        let limits = watch::channel(areas::load(&store)?).0;
         let last = store.last_seq()?;
         let _ = &mut store;
         let (seq, _) = watch::channel(last);
         let capabilities = server_capabilities(&config);
-        Ok(Arc::new(Self {
+        let srv = Arc::new(Self {
             store: Mutex::new(store),
             bot,
             seq,
@@ -220,7 +224,10 @@ impl Server {
             tailnet: Mutex::default(),
             mesh: mesh::Mesh::default(),
             setup,
-        }))
+            limits,
+        });
+        areas::settle(&srv)?;
+        Ok(srv)
     }
 
     /// Whether the server still waits for its first admin (`setup`).
@@ -351,6 +358,7 @@ impl IntoResponse for ApiError {
             "mfa_setup_required",
             "mfa_required",
             "setup_required",
+            areas::REFUSED,
         ] {
             if msg.starts_with(code) {
                 return (self.0, Json(json!({ "error": self.1, "code": code }))).into_response();
@@ -586,6 +594,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(mail::routes())
         .merge(voice::routes(srv.clone()))
         .merge(web::routes())
+        .merge(areas::routes())
         .fallback(|| async { ApiError(StatusCode::NOT_FOUND, "not found".into()) })
         .layer(axum::middleware::from_fn({
             let srv = srv.clone();
@@ -598,6 +607,10 @@ pub fn router(srv: Shared) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             srv.clone(),
             tools_down::tokens_only_read,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            srv.clone(),
+            areas::only_open_areas,
         ))
         .layer(axum::middleware::from_fn(admin::keys_only_for_admin))
         .layer(axum::middleware::from_fn(
@@ -650,6 +663,7 @@ async fn anonymous_limit(
 /// number when it gains requests or fields (old requests must keep working);
 /// add a name for something new. See `blastfurnace_proto::capabilities`.
 pub const FEATURES: &[(&str, u32)] = &[
+    ("access.areas", 1),
     ("acp", 1),
     ("admin.health", 1),
     ("admin.keys", 1),
@@ -1010,6 +1024,7 @@ async fn register(
             for i in &invites {
                 onboarding::invites::take(s, i, &a.id)?;
             }
+            let limited = onboarding::invites::limit_registered(s, &invites, &a.id)?;
             if let Some(t) = &ticket {
                 onboarding::use_ticket(s, t)?;
                 onboarding::link(s, t, &a.id)?;
@@ -1032,6 +1047,9 @@ async fn register(
                 db::audit(s, &a.id, "setup_done", &format!("first admin {} from {}", a.handle, addr.ip()))?;
             }
             tx.commit()?;
+            if limited {
+                areas::publish(&s2, s)?;
+            }
             let spaces = onboarding::invites::enter(&s2, s, &a.id, &invites)?;
             let session = session_json(s, &token)?;
             Ok(json!({ "token": token, "account": a, "device": device, "admin": first, "spaces": spaces, "session": session }))
@@ -1214,6 +1232,7 @@ async fn me(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
                 "admin": db::is_admin(s, &a.account)?,
                 "devices": s.devices_of(&a.account)?,
                 "session": session_json(s, &token)?,
+                "access": areas::view(s, &a.account)?,
             }))
         })
     })
@@ -1304,6 +1323,9 @@ struct EventsQuery {
     /// The `tools_down.rev` the caller has: a newer one answers at once.
     #[serde(default)]
     tools_down: Option<i64>,
+    /// The `access.rev` the caller has: another one answers at once.
+    #[serde(default)]
+    access: Option<i64>,
 }
 
 async fn get_events(
@@ -1319,22 +1341,31 @@ async fn get_events(
     loop {
         let s2 = srv.clone();
         let account = a.account.clone();
-        let (entries, last, dir, down, digest) = blocking(move || {
-            let (entries, last, dir, down) = s2.with_store(|s| {
+        let (entries, last, dir, down, access, digest) = blocking(move || {
+            let (entries, last, dir, down, access) = s2.with_store(|s| {
                 Ok((
                     s.events_for(&account, q.since, limit)?,
                     s.last_seq()?,
                     db::directory_version(s)?,
                     tools_down::view(s, &account)?,
+                    areas::view(s, &account)?,
                 ))
             })?;
-            Ok((entries, last, dir, down, capabilities_now(&s2).digest))
+            Ok((
+                entries,
+                last,
+                dir,
+                down,
+                access,
+                capabilities_now(&s2).digest,
+            ))
         })
         .await?;
         let news = q
             .tools_down
             .zip(down["rev"].as_i64())
-            .is_some_and(|(has, now)| has != now);
+            .is_some_and(|(has, now)| has != now)
+            || q.access.is_some_and(|has| access["rev"] != has);
         if !entries.is_empty() || news || Instant::now() >= deadline {
             let next = entries.last().map(|e| e.seq).unwrap_or(last.max(q.since));
             return Ok(Json(json!({
@@ -1344,6 +1375,7 @@ async fn get_events(
                 "directory_version": dir,
                 "capabilities": digest,
                 "tools_down": down,
+                "access": access,
             })));
         }
         rx.borrow_and_update();
@@ -1442,7 +1474,7 @@ async fn post_events(
                 let r = if ev.event.author != a.account || ev.event.device != a.device {
                     json!({ "id": ev.id, "error": "forbidden: a device can only send its own account's events" })
                 } else if federation::replica_link(s, &ev.event.space)?.is_some() {
-                    match tools_down::check_event(s, ev) {
+                    match tools_down::check_event(s, ev).and_then(|_| areas::check_event(s, ev)) {
                         Ok(()) => {
                             shared.push((out.len(), ev.clone()));
                             Value::Null
@@ -1458,6 +1490,7 @@ async fn post_events(
                         .and_then(|_| signoffs::check_event(s, ev))
                         .and_then(|_| standing::check_event(s, ev))
                         .and_then(|_| tools_down::check_event(s, ev))
+                        .and_then(|_| areas::check_event(s, ev))
                         .and_then(|_| quotas::check_event(s, ev))
                 {
                     json!({ "id": ev.id, "error": e.to_string() })
@@ -1759,17 +1792,41 @@ async fn webhook(
     Ok(Json(json!({ "ok": true, "events": n })))
 }
 
-async fn create_invite(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+#[derive(Default, Deserialize)]
+struct InviteB {
+    /// The areas the new account is limited to (feature `access.areas`).
+    #[serde(default)]
+    areas: Option<Vec<String>>,
+}
+
+/// A one-time code for a new account. The body may be left out.
+async fn create_invite(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    body: Option<Json<InviteB>>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
+    let b = body.map(|Json(b)| b).unwrap_or_default();
     let out = blocking(move || {
         srv.with_store(|s| {
             anyhow::ensure!(
                 db::is_admin(s, &a.account)?,
                 "forbidden: only server admins can invite"
             );
+            let areas = b.areas.as_deref().map(areas::clean).transpose()?;
             let code = db::create_invite(s, &a.account, 7)?;
-            db::audit(s, &a.account, "invite_created", "")?;
-            Ok(json!({ "code": code, "expires_in_days": 7 }))
+            if let Some(x) = &areas {
+                onboarding::invites::set_areas(s, &code, x)?;
+            }
+            db::audit(
+                s,
+                &a.account,
+                "invite_created",
+                &areas
+                    .as_ref()
+                    .map_or(String::new(), |x| format!("areas {}", x.join(","))),
+            )?;
+            Ok(json!({ "code": code, "expires_in_days": 7, "areas": areas }))
         })
     })
     .await?;

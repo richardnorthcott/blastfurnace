@@ -1858,8 +1858,8 @@ the core ops whether or not it does.
 <!-- generated:features-informative begin -->
 These features are specified, for now, only in the protocol reference
 ([docs/protocol/](../protocol/README.md)) and are informative in 1.0:
-`acp`, `admin.health`, `admin.keys`, `admin.logs`, `admin.settings`,
-`admin.upkeep`, `agent_transcripts`, `agents.outside`,
+`access.areas`, `acp`, `admin.health`, `admin.keys`, `admin.logs`,
+`admin.settings`, `admin.upkeep`, `agent_transcripts`, `agents.outside`,
 `agents.secret_requests`, `ai.complete`, `ai.lend`, `ai.providers`,
 `apps.mentions`, `apps.queue`, `automod`, `avatars`, `basecamp`,
 `bellows`, `bellows.digest`, `bellows.when_build`, `budgets`,

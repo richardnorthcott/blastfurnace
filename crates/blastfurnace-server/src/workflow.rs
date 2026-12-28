@@ -377,6 +377,11 @@ pub(crate) fn owner_lapsed(s: &Store, space: &str, owner: &str) -> Result<Option
     if off {
         return Ok(Some(format!("{who}'s account is turned off or gone")));
     }
+    if crate::areas::limited(s, owner)? {
+        return Ok(Some(format!(
+            "{who}, who owns it, is limited to certain areas"
+        )));
+    }
     if !can_manage(s, space, owner)? {
         return Ok(Some(format!(
             "{who}, who owns it, can no longer manage the space"

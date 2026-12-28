@@ -393,6 +393,42 @@
         },
         "type": "object"
       },
+      "areas.MembersQ": {
+        "properties": {
+          "after": {
+            "description": "The `next` of the page before.",
+            "type": "string"
+          },
+          "id": {
+            "description": "One account.",
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "q": {
+            "description": "Part of a handle or name.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "areas.SetB": {
+        "properties": {
+          "areas": {
+            "description": "`null`: no limit. Left out is a mistake, not a lifted limit.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "leave": {
+            "description": "Take the person out of the spaces the areas don't open. Without it nothing changes while there are any, and the answer lists them.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "attachments.DownloadQ": {
         "properties": {
           "by": {
@@ -2930,6 +2966,10 @@
       },
       "lib.EventsQuery": {
         "properties": {
+          "access": {
+            "description": "The `access.rev` the caller has: another one answers at once.",
+            "type": "integer"
+          },
           "limit": {
             "type": "integer"
           },
@@ -2991,6 +3031,18 @@
         "required": [
           "id"
         ],
+        "type": "object"
+      },
+      "lib.InviteB": {
+        "properties": {
+          "areas": {
+            "description": "The areas the new account is limited to (feature `access.areas`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "lib.KeyQ": {
@@ -3669,6 +3721,13 @@
       },
       "onboarding.invites.LinkB": {
         "properties": {
+          "areas": {
+            "description": "The areas new accounts are limited to (server admins).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "days": {
             "type": "integer"
           },
@@ -3716,6 +3775,13 @@
       },
       "onboarding.invites.SendB": {
         "properties": {
+          "areas": {
+            "description": "The areas new accounts are limited to (server admins).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "days": {
             "type": "integer"
           },
@@ -6233,7 +6299,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 746 operations on 596 paths. Of 344 request bodies, 207 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 146 query extractors, 133 are typed. Answers are built with `json!`, so 465 of 668 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 749 operations on 599 paths. Of 346 request bodies, 209 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 147 query extractors, 134 are typed. Answers are built with `json!`, so 466 of 670 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -7979,6 +8045,45 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "onboarding::r_link"
+      }
+    },
+    "/v1/admin/access": {
+      "get": {
+        "externalDocs": {
+          "description": "Accounts limited to areas (access.areas)",
+          "url": "../protocol/admin.md#accounts-limited-to-areas-accessareas"
+        },
+        "operationId": "get_v1_admin_access",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The areas an account can be limited to, and the ready-made choices.",
+        "tags": [
+          "areas"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "areas::get_access"
       }
     },
     "/v1/admin/ai": {
@@ -9891,17 +9996,29 @@
     },
     "/v1/admin/invites": {
       "post": {
+        "description": "A one-time code for a new account. The body may be left out.",
         "externalDocs": {
           "description": "7.4 Features",
           "url": "../spec/blastfurnace-protocol-1.0.md#74-features"
         },
         "operationId": "post_v1_admin_invites",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/lib.InviteB"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "properties": {
+                    "areas": {},
                     "code": {},
                     "expires_in_days": {
                       "type": "integer"
@@ -9926,6 +10043,7 @@
             "bearer": []
           }
         ],
+        "summary": "A one-time code for a new account.",
         "tags": [
           "core"
         ],
@@ -10479,6 +10597,151 @@
         ],
         "x-blastfurnace-auth": "admin",
         "x-blastfurnace-handler": "mail::put_settings"
+      }
+    },
+    "/v1/admin/members": {
+      "get": {
+        "externalDocs": {
+          "description": "Accounts limited to areas (access.areas)",
+          "url": "../protocol/admin.md#accounts-limited-to-areas-accessareas"
+        },
+        "operationId": "get_v1_admin_members",
+        "parameters": [
+          {
+            "description": "The `next` of the page before.",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "description": "The `next` of the page before.",
+              "type": "string"
+            }
+          },
+          {
+            "description": "One account.",
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "description": "One account.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Part of a handle or name.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "description": "Part of a handle or name.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "admin": {},
+                    "agent": {},
+                    "areas": {},
+                    "disabled": {},
+                    "handle": {},
+                    "id": {},
+                    "limited_at": {},
+                    "limited_by": {},
+                    "members": {},
+                    "name": {},
+                    "next": {},
+                    "total": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The server's accounts, and which are limited to what.",
+        "tags": [
+          "areas"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "areas::get_members"
+      }
+    },
+    "/v1/admin/members/{id}/access": {
+      "put": {
+        "description": "Limits an account to areas, or lifts its limit. An admin key may only take access away; giving some back takes a person and their password.",
+        "externalDocs": {
+          "description": "Accounts limited to areas (access.areas)",
+          "url": "../protocol/admin.md#accounts-limited-to-areas-accessareas"
+        },
+        "operationId": "put_v1_admin_members_id_access",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/areas.SetB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Limits an account to areas, or lifts its limit.",
+        "tags": [
+          "areas"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "areas::put_access"
       }
     },
     "/v1/admin/quotas": {
@@ -20117,6 +20380,16 @@
         "operationId": "get_v1_events",
         "parameters": [
           {
+            "description": "The `access.rev` the caller has: another one answers at once.",
+            "in": "query",
+            "name": "access",
+            "required": false,
+            "schema": {
+              "description": "The `access.rev` the caller has: another one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -20160,6 +20433,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "access": {},
                     "capabilities": {},
                     "directory_version": {},
                     "entries": {},
@@ -25940,8 +26214,8 @@
     "/v1/invites": {
       "get": {
         "externalDocs": {
-          "description": "Invites (invites 2)",
-          "url": "../protocol/onboarding.md#invites-invites-2"
+          "description": "Accounts limited to areas (access.areas)",
+          "url": "../protocol/admin.md#accounts-limited-to-areas-accessareas"
         },
         "operationId": "get_v1_invites",
         "parameters": [
@@ -25992,8 +26266,8 @@
       },
       "post": {
         "externalDocs": {
-          "description": "Invites (invites 2)",
-          "url": "../protocol/onboarding.md#invites-invites-2"
+          "description": "Accounts limited to areas (access.areas)",
+          "url": "../protocol/admin.md#accounts-limited-to-areas-accessareas"
         },
         "operationId": "post_v1_invites",
         "requestBody": {
@@ -26121,6 +26395,7 @@
                 "schema": {
                   "properties": {
                     "app_link": {},
+                    "areas": {},
                     "expires_at": {},
                     "invite": {},
                     "link": {},
@@ -28649,6 +28924,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "access": {},
                     "account": {},
                     "admin": {},
                     "device": {},
@@ -37506,6 +37782,16 @@
             }
           },
           {
+            "description": "The `access.rev` the caller has: another one answers at once.",
+            "in": "query",
+            "name": "access",
+            "required": false,
+            "schema": {
+              "description": "The `access.rev` the caller has: another one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -44737,6 +45023,9 @@
     },
     {
       "name": "apps"
+    },
+    {
+      "name": "areas"
     },
     {
       "name": "attachments"

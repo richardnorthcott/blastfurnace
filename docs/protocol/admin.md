@@ -144,6 +144,85 @@ Client actions: `tools_down` (`cached: true` for what the last sync said),
 `tools_down_order`, `tools_down_notice`, `tools_down_lift`; `sync` answers
 `tools_down_changed`.
 
+## Accounts limited to areas (`access.areas`)
+
+A server admin limits what a member can use, for support staff and others
+who don't build the product. Every other account keeps the access it has.
+Limits are kept in the server's database, so each team with its own server
+has its own.
+
+| Area | What it opens |
+|---|---|
+| `calendar` | the team's calendars, bookings and meeting times |
+| `support` | the support desks (Counters) the person is a member of, with their tickets and user forums (Forecourts) |
+| `community` | the public communities they are a member of |
+
+The ready-made choice `support_staff` is all three. Direct messages always
+work, and so does the account itself (password, devices, status, saved
+posts). The rest of the server is closed: other spaces, the list of open
+spaces, the Library, team memory, tasks and planning, agents and runs, AI,
+forges, connectors, workflows, voice and administration.
+
+| Route | |
+|---|---|
+| `GET /v1/admin/access` | `{areas: [{id, name, about}], presets: [{id, name, about, areas}]}` |
+| `GET /v1/admin/members?q=&id=&after=&limit=` | the server's accounts by handle: `{members: [{id, handle, name, admin, agent, disabled, areas, limited_by, limited_at}], total, next}`. `areas` is null without a limit; `q` is part of a handle or name; `limit` is 1 to 200 (50); `next` goes in `after` |
+| `PUT /v1/admin/members/{id}/access {areas: [id] \| null, leave?: true}` | limits the account, or with null lifts its limit: `{id, areas, left}` |
+| `GET /v1/events?…&access=<rev>` | every answer carries `access: {rev, areas, spaces}`, the asker's own; with a `rev` other than the server's it answers at once. Without a limit `rev` is 0 and `areas` null; `spaces` are the only ones a limited account's app should still hold. `GET /v1/me` has it too |
+
+An admin key can read these and take access away. Giving an account more
+than it has is for a person with a fresh password: a key gets 403 with
+`code: needs_person`. Server admins and agents can't be limited, and a
+limited account can't be made an admin.
+
+**Nobody is left half limited.** While the person is in spaces the areas
+don't open, nothing changes and the answer is 409 `{code: in_other_spaces,
+spaces: [{id, name, kind, blocked}], can_leave}`; `name` is null for a
+private space the admin isn't in. With `leave: true` they are taken out of
+those spaces in the same step, by `member_remove` events that `@furnace`
+signs, also where it isn't a member. That can't be done, and nothing
+changes, while a space is `blocked`: `only_owner` (someone else has to
+become an owner first) or `shared` (with another company's server; take the
+person out there). Lifting a limit doesn't put anyone back in a space.
+
+**When a limit is set** it holds at once, for every session and device:
+
+- A request outside the areas gets 403 with `code: outside_areas`, also one
+  that was already waiting for its answer. The person leaves voice rooms,
+  and streams of those end.
+- Their own app deletes what it kept from the spaces they left the next
+  time it reaches the server, which is at once when it is running.
+- Integration tokens, connectors (MCP), bot apps and workflows that act for
+  them stop until the limit is lifted. A calendar link works with
+  `calendar`.
+- Nobody can add them to a space outside their areas, admins included; the
+  database refuses it.
+
+**Closed by default.** The server keeps a list of the requests each area
+opens and of the kinds of events a limited account may send. Whatever isn't
+on it is refused, so a new request or kind of event stays closed until
+someone opens it; the build's tests fail until it is named either way.
+
+**Invites.** `areas` in `POST /v1/invites`, `/v1/invites/link` and
+`/v1/admin/invites` (server admins) limits the accounts made with the
+invite, from their first moment. An account that exists already keeps its
+access when it accepts one.
+
+**When support needs a developer**, add the developer to the support desk's
+space: they answer in the ticket's thread, which customers don't see. Or
+write to them directly. Someone with full access can turn a ticket into a
+post in a team space (`ticket_escalate`).
+
+**Limits.** Someone limited still sees the names of everyone on the server.
+They see everything in the desk's own space, so keep that for support. An
+agent in that space answers them with what the agent itself may read. A
+device that never comes online again keeps what it had. While anyone can
+register, a limited person can make a second account.
+
+Client actions: `access`, `access_members`, `access_set`; `invite`,
+`invites_send` and `invite_link` take `areas`; `status` answers `areas`, and
+`sync` `access_changed`.
+
 ## The dashboard (`dashboard`)
 
 `GET /v1/admin/dashboard` answers a server admin, an admin key or a

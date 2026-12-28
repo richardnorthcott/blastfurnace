@@ -588,6 +588,7 @@ pub fn feed_for(srv: &Server, s: &Store, token: &str) -> Result<String> {
     let account = s
         .meta_get(&format!("cal_account:{token}"))?
         .ok_or_else(|| anyhow!("not found"))?;
+    crate::areas::need(s, &account, crate::areas::CALENDAR)?;
     let v = list(s, srv, &account, today() - PAST_DAYS, 366, None)?;
     let evs: Vec<(String, Occurrence, String)> = v
         .as_array()

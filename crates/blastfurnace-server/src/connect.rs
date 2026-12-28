@@ -784,6 +784,9 @@ pub(crate) fn by_access_token(srv: &crate::Server, s: &Store, tok: &str) -> Resu
         [&id],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    if crate::areas::limited(s, &account)? {
+        return Ok(None);
+    }
     s.conn().execute(
         "UPDATE srv_connectors SET last_used = ?2 WHERE id = ?1",
         params![id, now_ms()],

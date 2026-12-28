@@ -13,6 +13,7 @@
 //! surface the CLI and agents use, so a feature added here reaches every
 //! client.
 
+mod access;
 pub mod acp;
 pub mod actions;
 mod ai_lend;
@@ -87,6 +88,7 @@ pub struct Session {
 /// Features this client core understands, each with its version. When the
 /// server lacks one, apps hide what needs it (see the `capabilities` action).
 pub const CLIENT_FEATURES: &[(&str, u32)] = &[
+    ("access.areas", 1),
     ("acp", 1),
     ("admin.health", 1),
     ("admin.keys", 1),
@@ -635,6 +637,7 @@ impl Client {
             s.meta_delete(blastfurnace_engine::TOOLS_DOWN_KEY)?;
             // Notification text, from encrypted spaces too.
             s.meta_delete(crate::net::KEPT_NOTES)?;
+            s.meta_delete(crate::access::KEY)?;
             if wipe {
                 s.meta_delete("device_key")?;
                 let mut tables = Store::space_tables();
@@ -758,6 +761,8 @@ mod skills_tests;
 mod smelter_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_access;
 #[cfg(test)]
 mod tests_acp;
 #[cfg(test)]

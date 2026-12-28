@@ -347,6 +347,9 @@ pub const ACTIONS: &[Action] = &[
     ("standing_track", "{space, track: triage|projects|pull_requests, on, agent?, at?, days?, month_day?, time_zone?}: space admins turn a track on, with the agent that does it, or off; the times are the projects track's", &[Cap::PersonsDecision]),
     ("workflow_approvals", "{space?}: workflow steps waiting for a yes in the spaces you run: [{id, workflow, name, space, post?, would, text, head?, asked_at, expires_at}]", &[Cap::ReadMessages]),
     ("workflow_answer", "{approval, approve: true|false}: a person who runs the space lets a waiting workflow go on, or not (once, within 3 days); a merge is made as you, at the commit shown; also the card's buttons", &[Cap::PersonsDecision]),
+    ("access", "{}: the areas a server admin can limit a member to (feature access.areas), and the ready-made choices -> {areas: [{id, name, about}], presets: [{id, name, about, areas}]}", &[Cap::ManageAdministrators]),
+    ("access_members", "{q?, id?, after?, limit?: 50}: the server's accounts, by handle, and which are limited to what (server admins) -> {members: [{id, handle, name, admin, agent, disabled, areas (null: everything), limited_by?, limited_at?}], total, next}; next goes in after for the next page", &[Cap::ManageAdministrators]),
+    ("access_set", "{account, areas: [id] | null, leave?}: limit a member, by id, to areas such as calendar, support and community (null: everything again, which needs a fresh password). They keep direct messages and the spaces of those areas, and lose the rest of the server at once, on every device and with every token (server admins, in person) -> {id, areas, left}. Still in other spaces: nothing changes, and the answer is {code: in_other_spaces, spaces: [{id, name, kind, blocked?: only_owner|shared}], can_leave}; leave: true takes them out of those in the same step", &[Cap::ManageAdministrators, Cap::PersonsDecision]),
     ("tools_down", "Tools Down (feature tools_down): whether a server admin has paused all agent and automated work on the server, and the notice for everyone -> {on, rev, message (empty: the standard words), by, since, edited_by?, edited_at?, lifted_by?, lifted_at?, can_change, paused_runs?, not_stopped?: [T3 Code threads that didn't confirm]}. cached: true answers from this device, without the server: what the last sync said", &[Cap::ReadMessages]),
     ("tools_down_order", "{message?}: call tools down: every agent run, workflow, scheduled job, bot and automation on the server stops at once and stays stopped, also after a restart, until a server admin lifts it; everyone gets the notice (server admins, in person)", &[Cap::ManageAdministrators, Cap::PersonsDecision]),
     ("tools_down_notice", "{message}: reword the notice while tools are down (\"\": the standard words); everyone sees the new one (server admins, in person)", &[Cap::ManageAdministrators, Cap::PersonsDecision]),
@@ -709,9 +712,9 @@ pub const ACTIONS: &[Action] = &[
     ("weld_links", "{space?}: welds: [{id, space, space_name, gateway, state: invited|pending|active|declined|disconnected|expired, company_name, team, team_name, team_domain, channel, channel_name, approved_by, product, plan, slack_plan, retention_days, keep_days, ai, code (the verification code), invite_code (while invited; server admins), error, messages_in, messages_out}]", &[Cap::ReadMessages]),
     ("weld_update", "{link, retention_days?, slack_plan?: free|paid|auto, ai?}: change a weld's retention, the Slack plan its history limit follows (free keeps 90 days at most) or the space's AI label (server admins); older Slack messages are removed at once", &[Cap::ManageSpace]),
     ("weld_disconnect", "{link}: end a weld (server admins or the space's admins); the gateway posts a notice and the app leaves the channel. Posts already here stay, under the link's retention", &[Cap::ManageSpace]),
-    ("invite", "Make a one-time invite code (server admins)", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
-    ("invites_send", "{people: [{email, name?}], spaces?, role?: guest|member, note?, days?, via?: auto|public|tailscale, add_furnace?}: invite up to 300 people by email, into spaces if given (server admins; in a community, whoever may make join links). note is plain text. add_furnace: true makes @furnace an admin of the spaces, which signs people in when they accept -> {people: [{email, state: queued|link|suppressed|limited|invalid, link, app_link, invite, expires_at}], queued, mail, needs}. Anything but queued: hand the link over yourself", &[Cap::ManageAccount]),
-    ("invite_link", "{spaces?, role?: guest|member, days?, uses?, via?, add_furnace?}: an invite link to hand round (as invites_send; 7 days and one use unless given) -> {invite, link, app_link, spaces, role, uses, expires_at, needs}; needs is tailscale when the link opens only on the server's Tailscale network", &[Cap::ManageCredentials, Cap::ManageAccount]),
+    ("invite", "{areas?}: make a one-time invite code (server admins); areas limits the new account to these (see access)", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
+    ("invites_send", "{people: [{email, name?}], spaces?, role?: guest|member, areas?, note?, days?, via?: auto|public|tailscale, add_furnace?}: invite up to 300 people by email, into spaces if given (server admins; in a community, whoever may make join links). note is plain text. areas: limits the new accounts to these (see access; server admins). add_furnace: true makes @furnace an admin of the spaces, which signs people in when they accept -> {people: [{email, state: queued|link|suppressed|limited|invalid, link, app_link, invite, expires_at}], queued, mail, needs}. Anything but queued: hand the link over yourself", &[Cap::ManageAccount]),
+    ("invite_link", "{spaces?, role?: guest|member, areas?, days?, uses?, via?, add_furnace?}: an invite link to hand round (as invites_send; 7 days and one use unless given) -> {invite, link, app_link, spaces, role, uses, expires_at, needs}; needs is tailscale when the link opens only on the server's Tailscale network", &[Cap::ManageCredentials, Cap::ManageAccount]),
     ("invites", "{all?}: your invites, or everyone's (server admins) -> {invites: [{id, email, name, spaces, role, state: open|queued|sent|failed|bounced|accepted|expired|revoked, uses, max_uses, from, created_at, expires_at}]}", &[Cap::ManageAccount]),
     ("invite_revoke", "{invite}: end an invite; its link stops working and its mail isn't sent if it hasn't gone", &[Cap::ManageAccount]),
     ("invite_accept", "{url | server + code | invite, handle?, name?, password?, ticket?, agent?}: use an invite link (or a community's join link, or the id of an invite mailed to your linked address); signed out, makes the account with handle and password first (an agent account with agent: true) -> {account, handle, name, server, spaces}", &[Cap::ManageAccount]),
@@ -1338,6 +1341,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
                 "security_warnings": warnings,
                 "last_security_warning": last_warning,
                 "library": c.dir().display().to_string(),
+                "areas": c.areas()?,
             });
             c.tell_newer(&mut out)?;
             Ok(out)
@@ -4757,13 +4761,14 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         }
         "invite" => {
             let sess = c.require_session()?;
-            c.post(&sess, "/v1/admin/invites", &json!({}))
+            c.post(&sess, "/v1/admin/invites", &json!({"areas": r["areas"]}))
         }
         a @ ("email_start" | "email_verify" | "git_verify" | "git_people" | "identity" | "identity_link"
         | "identity_unlink" | "signup_settings" | "account_emails" | "invites_send" | "invite_link" | "invites"
         | "invite_revoke" | "invite_accept" | "pair_start" | "pair_claim" | "pair_status" | "pair_approve"
         | "pair_reject" | "sso_providers" | "sso_start" | "sso_finish" | "sso_settings" | "scim_token_create"
         | "scim_tokens" | "scim_token_remove") => crate::onboarding::action(c, a, r),
+        a @ ("access" | "access_members" | "access_set") => crate::access::action(c, a, r),
         a @ ("machines" | "machine_search" | "machine_search_status" | "machine_search_set" | "machine_search_allow"
         | "machine_search_revoke" | "machine_search_here" | "machine_search_next" | "machine_search_answer") => crate::machines::action(c, a, r),
         a @ ("secret_request" | "secret_status" | "secret_requests" | "secret_answer" | "secret_decline") => crate::secrets::action(c, a, r),

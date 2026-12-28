@@ -143,7 +143,7 @@ async function api(method, path, body, token = session?.token) {
       return api(method, path, body, token);
     }
   }
-  if (!r.ok) { const e = new HttpError(r.status, v.error || r.statusText); e.code = v.code; e.warnings = v.warnings; throw e; }
+  if (!r.ok) { const e = new HttpError(r.status, v.error || r.statusText); e.code = v.code; e.warnings = v.warnings; e.body = v; throw e; }
   return v;
 }
 
@@ -161,8 +161,13 @@ function clear() {
   $("invite-out").hidden = true;
   $("invite-code").value = "";
   if ($("confirm").open) $("confirm").close("no");
+  if ($("access").open) $("access").close("no");
+  choices = null;
+  people = [];
+  $("people-q").value = "";
+  $("people-more").hidden = true;
   for (const id of ["server-name", "state", "updated", "alert-list", "tiles", "charts", "server-facts", "storage-facts", "run-facts", "ai-facts",
-    "network-facts", "cert-table", "queue-table", "connector-table", "peer-table", "audit-state", "audit-table", "key-table", "settings", "admin-result"]) {
+    "network-facts", "cert-table", "queue-table", "connector-table", "peer-table", "audit-state", "audit-table", "key-table", "people-table", "invite-access", "access-choice", "settings", "admin-result"]) {
     $(id).replaceChildren();
     delete $(id).dataset.shown;
   }
@@ -565,19 +570,146 @@ async function loadAdmin() {
     showSettings(st.settings);
     showKeys(keys);
     showUpkeep(up);
+    choices = await api("GET", "/v1/admin/access");
+    if (!session) return;
+    inviteAreas = accessForm($("invite-access"), "What they can use", null);
+    await findPeople();
+    await openLinked();
   } catch (err) {
     $("admin-result").className = "error";
     $("admin-result").textContent = `Settings couldn't be read: ${err.message}`;
   }
 }
 
+// --- people and what they can use ---
+
+let choices = null; // the areas and ready-made choices the server has
+let people = [];
+let inviteAreas = () => null;
+
+const areaName = (id) => choices.areas.find((a) => a.id === id)?.name ?? id;
+const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+function accessWords(areas) {
+  if (!areas) return "Everything";
+  return choices.presets.find((p) => same(p.areas, areas))?.name ?? areas.map(areaName).join(", ");
+}
+
+// A choice of access in `box`; returns what reads it: a list of areas, null
+// for everything, or undefined while no area is ticked.
+function accessForm(box, label, areas) {
+  const id = `${box.id}-kind`;
+  const preset = areas && choices.presets.find((p) => same(p.areas, areas));
+  const kind = el("select", { id }, el("option", { value: "all" }, "Everything"),
+    ...choices.presets.map((p) => el("option", { value: `p:${p.id}` }, p.name)), el("option", { value: "some" }, "Chosen areas"));
+  kind.value = !areas ? "all" : preset ? `p:${preset.id}` : "some";
+  const boxes = choices.areas.map((a) => {
+    const c = el("input", { type: "checkbox", value: a.id });
+    c.checked = Boolean(areas?.includes(a.id));
+    return c;
+  });
+  const about = el("p", { class: "muted small" });
+  const list = el("div", { class: "areas", role: "group", "aria-label": "Areas" },
+    ...choices.areas.map((a, i) => el("label", {}, boxes[i], el("span", {}, `${a.name}: ${a.about}`))));
+  const show = () => {
+    const p = choices.presets.find((x) => `p:${x.id}` === kind.value);
+    about.textContent = kind.value === "all" ? "As every member: open workspaces, the Library, agents and the rest, within the workspaces they are in."
+      : p ? p.about : "Only what you tick, and direct messages.";
+    list.hidden = kind.value !== "some";
+  };
+  kind.addEventListener("change", show);
+  show();
+  box.replaceChildren(el("label", { for: id }, label), kind, about, list);
+  return () => {
+    if (kind.value === "all") return null;
+    const p = choices.presets.find((x) => `p:${x.id}` === kind.value);
+    const picked = p ? p.areas : boxes.filter((b) => b.checked).map((b) => b.value);
+    return picked.length ? picked : undefined;
+  };
+}
+
+async function findPeople(after = "") {
+  const q = $("people-q").value.trim();
+  const r = await api("GET", `/v1/admin/members?limit=50&q=${encodeURIComponent(q)}&after=${encodeURIComponent(after)}`);
+  if (!session) return;
+  people = after ? [...people, ...r.members] : r.members;
+  $("people-more").hidden = !r.next;
+  $("people-more").onclick = () => findPeople(r.next).catch(peopleError);
+  $("people-table").replaceChildren(table(`People (${num(r.total)})`, [
+    ["Name", (m) => `${m.name || m.handle} (@${m.handle})`],
+    ["Role", (m) => [m.admin ? "Server admin" : m.agent ? "Agent" : "Member", m.disabled ? "switched off" : ""].filter(Boolean).join(", ")],
+    ["Can use", (m) => accessWords(m.areas)],
+    ["Change", (m) => (m.admin || m.agent ? "" : el("button", { class: "quiet", "aria-label": `Change what ${m.name || m.handle} can use`, onclick: () => changeAccess(m) }, "Change"))],
+  ], people, "Nobody by that name."));
+}
+function peopleError(err) {
+  $("admin-result").className = "error";
+  $("admin-result").textContent = `People couldn't be read: ${err.message}`;
+}
+$("people-search").addEventListener("submit", (e) => { e.preventDefault(); findPeople().catch(peopleError); });
+
+async function changeAccess(m) {
+  const who = m.name || m.handle;
+  const d = $("access");
+  $("access-title").textContent = `What can ${who} use?`;
+  const read = accessForm($("access-choice"), "Access", m.areas);
+  d.returnValue = "no";
+  d.showModal();
+  await new Promise((ok) => { d.addEventListener("close", ok, { once: true }); });
+  if (d.returnValue !== "yes" || !session) return;
+  const out = $("admin-result");
+  const areas = read();
+  out.className = areas === undefined ? "error" : "";
+  out.textContent = areas === undefined ? "Choose at least one area. Nothing was changed." : "Working…";
+  if (areas === undefined) return;
+  const path = `/v1/admin/members/${encodeURIComponent(m.id)}/access`;
+  try {
+    let r;
+    try {
+      r = await api("PUT", path, { areas });
+    } catch (err) {
+      if (err.code !== "in_other_spaces") throw err;
+      const { spaces, can_leave: can } = err.body;
+      const name = (s) => s.name ?? "a private workspace";
+      const stuck = spaces.filter((s) => s.blocked);
+      if (!can) {
+        const why = stuck.map((s) => `${name(s)} (${s.blocked === "only_owner" ? "they are its only owner: someone else has to become one" : "it is shared with another company: take them out there"})`).join("; ");
+        throw new Error(`${who} can't be taken out of ${why}. Nothing was changed.`);
+      }
+      if (!(await ask(`Take ${who} out of ${spaces.length === 1 ? "1 workspace" : `${num(spaces.length)} workspaces`}?`,
+        `${spaces.map(name).join(", ")}. Their devices delete what they kept from there. Giving back access later doesn't put them back in.`, "Take out and limit"))) {
+        out.textContent = "Not changed.";
+        return;
+      }
+      r = await api("PUT", path, { areas, leave: true });
+    }
+    out.textContent = r.areas ? `${who} can now use: ${accessWords(r.areas)}.` : `${who} can use everything again. Add them to the workspaces they need.`;
+    await findPeople();
+    refresh();
+  } catch (err) {
+    out.className = "error";
+    out.textContent = `That didn't work: ${err.message}`;
+  }
+}
+
+// #people/<id>, from the admin app: that person's access.
+async function openLinked() {
+  const id = location.hash.startsWith("#people/") ? decodeURIComponent(location.hash.slice(8)) : "";
+  if (!id || !session || !choices) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  $("people").scrollIntoView();
+  const m = (await api("GET", `/v1/admin/members?id=${encodeURIComponent(id)}`)).members[0];
+  if (m && !m.admin && !m.agent) changeAccess(m);
+}
+
 $("make-invite").addEventListener("click", (e) => act(e.target, "Create an invite?",
   "Whoever has the code can make one account on this server within 7 days.", "Create", async () => {
-    const r = await api("POST", "/v1/admin/invites");
+    const areas = inviteAreas();
+    if (areas === undefined) throw new Error("choose at least one area");
+    const r = await api("POST", "/v1/admin/invites", { areas });
     $("invite-code").value = r.code;
     $("invite-out").hidden = false;
     $("invite-code").select();
-    return `Invite made. It works once, within ${r.expires_in_days} days.`;
+    return `Invite made. It works once, within ${r.expires_in_days} days${r.areas ? `, for: ${accessWords(r.areas)}` : ""}.`;
   }));
 
 $("fed-sync").addEventListener("click", (e) => act(e.target, "Sync with partners now?",
@@ -714,5 +846,5 @@ async function start() {
   const s = await Device.session();
   if (s) open({ token: s.token, readOnly: false }); else showSignIn();
 }
-addEventListener("hashchange", () => { if (location.hash.startsWith("#link=")) start(); });
+addEventListener("hashchange", () => { if (location.hash.startsWith("#link=")) start(); else openLinked().catch(peopleError); });
 start();

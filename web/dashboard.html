@@ -74,9 +74,17 @@
       <section id="admin" aria-labelledby="h-admin" hidden>
         <h2 id="h-admin">Administration</h2>
         <p id="admin-result" role="status"></p>
+        <div class="card" id="people">
+          <h3>People</h3>
+          <p class="muted">Support staff and others who don't build the product can be limited to the areas they need. They keep direct messages, and see nothing else of this server.</p>
+          <form id="people-search" class="row" role="search"><label for="people-q">Find by name</label> <input id="people-q" type="search" autocomplete="off"> <button class="quiet">Find</button></form>
+          <div id="people-table"></div>
+          <button id="people-more" class="quiet" hidden>Show more</button>
+        </div>
         <div class="card">
           <h3>Invite someone</h3>
           <p class="muted">Makes a code that lets one person create an account within 7 days.</p>
+          <div id="invite-access"></div>
           <button id="make-invite">Create an invite</button>
           <p id="invite-out" hidden><label>Invite code, shown once <input id="invite-code" readonly></label></p>
         </div>
@@ -109,6 +117,13 @@
       <h2 id="confirm-title"></h2>
       <p id="confirm-text"></p>
       <div class="row end"><button value="no" class="quiet">Cancel</button> <button value="yes" id="confirm-yes"></button></div>
+    </form>
+  </dialog>
+  <dialog id="access" aria-labelledby="access-title">
+    <form method="dialog">
+      <h2 id="access-title"></h2>
+      <div id="access-choice"></div>
+      <div class="row end"><button value="no" class="quiet">Cancel</button> <button value="yes" id="access-save">Save</button></div>
     </form>
   </dialog>
   <div id="tip" hidden></div>

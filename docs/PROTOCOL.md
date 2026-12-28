@@ -10,6 +10,7 @@ Where each section of this file went:
 - [Running the server from an app](protocol/admin.md)
   - [Running the server from an app (`admin.*`)](protocol/admin.md#running-the-server-from-an-app-admin)
   - [Tools down (`tools_down`)](protocol/admin.md#tools-down-tools_down)
+  - [Accounts limited to areas (`access.areas`)](protocol/admin.md#accounts-limited-to-areas-accessareas)
   - [The dashboard (`dashboard`)](protocol/admin.md#the-dashboard-dashboard)
   - [Resource budgets (`quotas`)](protocol/admin.md#resource-budgets-quotas)
 - [Agents, Forge Floor and ACP](protocol/agents.md)

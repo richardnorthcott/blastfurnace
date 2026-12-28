@@ -818,15 +818,26 @@ function drawToolsDown(t) {
   $("tools-down-by").textContent = t.edited_at ? `${by}, notice changed ${when(t.edited_at)}` : by;
 }
 
+// An account limited to areas (`access.areas`) has no open spaces to join
+// and makes none. Answers whether that changed.
+function drawAccess(a) {
+  const rev = a?.rev ?? 0;
+  $("add-space").hidden = Boolean(a?.areas);
+  if (rev === (state.access ?? 0)) return false;
+  state.access = rev;
+  return true;
+}
+
 // One request waits at the server for the next events; anything new redraws
 // the page from the views. Trouble backs off, up to half a minute.
 async function listen(mine) {
   let wait = 1000;
   while (session === mine) {
     try {
-      const r = await api("GET", `/v1/events?since=${state.seq}&wait=50&limit=200&tools_down=${state.down}`);
+      const r = await api("GET", `/v1/events?since=${state.seq}&wait=50&limit=200&tools_down=${state.down}&access=${state.access ?? 0}`);
       if (session !== mine) return;
       drawToolsDown(r.tools_down);
+      if (drawAccess(r.access)) await loadSpaces();
       wait = 1000;
       $("offline").hidden = true;
       if (!r.entries.length) { state.seq = Math.max(state.seq, r.next); continue; }

@@ -263,6 +263,31 @@ when revoked or when that person is no longer an admin. The program that
 writes anchors to a chain runs on the server's machine, so it is only set
 there: `PUT /v1/admin/anchor` keeps the existing command.
 
+## Accounts limited to areas
+
+A server admin can limit a member to some areas (calendar, support,
+community); direct messages always work ([admin.md](protocol/admin.md),
+`access.areas`). The limit is kept in the server's database and checked in
+the server, not in the app:
+
+- **Closed by default.** Every HTTP route is listed as open to an area or as
+  closed, a route in neither list is refused to a limited account, and a test
+  fails until it is listed. Signed events are checked by kind in the same way.
+  Tokens, MCP connections and exports that act for the account meet the same
+  check, because they reach the server by the same routes.
+- **Nobody is left half limited.** Someone still in a space outside their
+  areas is taken out of it in the same step, or nothing changes. Open streams
+  and calls in closed areas end at once.
+- **Giving access back needs a person.** An admin key can take access away or
+  narrow it. Widening it needs an admin signed in with a fresh password. A
+  limited account can't be made a server admin.
+
+What it doesn't do: a limited member still sees the names of everyone on the
+server, and every post of a space they are in, so a support desk needs a space
+of its own. A device that is offline keeps what it had until it connects
+again, and a modified client could keep it for good. Where registration is
+open, a limited person can make a second account without a limit.
+
 ## The dashboard (`/dashboard`)
 
 - **Who sees it.** The page itself is the same on every server and says

@@ -193,6 +193,8 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::community::SCHEMA)?;
     s.conn().execute_batch(crate::onboarding::SCHEMA)?;
     s.conn().execute_batch(crate::dashboard::SCHEMA)?;
+    s.conn().execute_batch(crate::areas::SCHEMA)?;
+    crate::areas::migrate(s)?;
     crate::mail::upgrade(s)?;
     crate::desk::upgrade(s)?;
     // Columns added after the first release of the schema.

@@ -2041,7 +2041,11 @@ fn app_by_token_at(s: &Store, tok: &str, now: i64) -> Result<Option<App>> {
     let Some(id) = id else {
         return Ok(None);
     };
-    Ok(app_where(s, "id = ?1", &id)?.filter(|a| a.state != "deleted"))
+    let Some(app) = app_where(s, "id = ?1", &id)?.filter(|a| a.state != "deleted") else {
+        return Ok(None);
+    };
+    // An app acts for whoever owns it.
+    Ok((!crate::areas::limited(s, &app.owner)?).then_some(app))
 }
 
 use crate::bearer;

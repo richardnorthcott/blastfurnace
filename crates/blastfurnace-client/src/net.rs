@@ -31,6 +31,16 @@ impl Client {
     }
 
     pub(crate) fn send(&self, rb: reqwest::blocking::RequestBuilder) -> Result<Value> {
+        self.send_or(rb, None)
+    }
+
+    /// [`Client::send`], where a refusal with the code `answer` is an
+    /// answer too: its body says more than its words.
+    pub(crate) fn send_or(
+        &self,
+        rb: reqwest::blocking::RequestBuilder,
+        answer: Option<&str>,
+    ) -> Result<Value> {
         let resp = rb.send().map_err(|e| {
             if e.is_timeout() || e.is_connect() {
                 anyhow!(crate::reach::unreachable(
@@ -42,7 +52,7 @@ impl Client {
         })?;
         let status = resp.status();
         let body: Value = resp.json().unwrap_or_else(|_| json!({}));
-        if status.is_success() {
+        if status.is_success() || (answer.is_some() && body["code"].as_str() == answer) {
             return Ok(body);
         }
         let msg = body["error"]
@@ -55,6 +65,7 @@ impl Client {
             "mfa_setup_required",
             "mfa_required",
             "setup_required",
+            "outside_areas",
         ] {
             if body["code"] == code {
                 let rest = msg
@@ -451,6 +462,11 @@ impl Client {
                     s.meta_set("security_warnings", &(n + 1).to_string())?;
                     s.meta_set("last_security_warning", &format!("device {}: {e}", dv.id))?;
                 }
+            }
+            // The server's own account, which may take a limited account out of
+            // a space it isn't in itself (`access.areas`).
+            if let Some(a) = s.account_by_handle("furnace")?.filter(|a| a.agent) {
+                s.meta_set(blastfurnace_engine::INTEGRATION_KEY, &a.id)?;
             }
             // Which devices the server signs for (`via`), to mark what they wrote.
             s.set_device_via(d["devices"].as_array().map_or(&[][..], |v| v.as_slice()))?;
@@ -924,8 +940,9 @@ impl Client {
                 applied: v["applied"].as_u64().unwrap_or(0),
                 tools_down: v["tools_down_changed"].as_bool().unwrap_or(false),
                 caps: v["capabilities_changed"].as_bool().unwrap_or(false),
+                access: v["access_changed"].as_bool().unwrap_or(false),
             })
-            .filter(|k| !k.notes.is_empty() || k.applied > 0 || k.tools_down || k.caps))
+            .filter(|k| !k.notes.is_empty() || k.applied > 0 || k.tools_down || k.caps || k.access))
     }
 
     /// A kept note whose event was deleted since, or whose space this
@@ -965,7 +982,7 @@ impl Client {
 
     /// A sync whose caller doesn't show its result (a quiet one) keeps its
     /// notifications, how many events it applied and whether the emergency
-    /// stop or the capabilities changed; the next sync that does show it
+    /// stop, the capabilities or the account's access changed; the next sync that does show it
     /// hands them over (notes oldest first, still-current ones only) and
     /// counts those events in its `applied`, so the app knows to refresh.
     /// Kept for the account they were made for only, and the newest
@@ -986,6 +1003,7 @@ impl Client {
         let applied = out["applied"].as_u64().unwrap_or(0);
         let down = out["tools_down_changed"].as_bool().unwrap_or(false);
         let caps = out["capabilities_changed"].as_bool().unwrap_or(false);
+        let access = out["access_changed"].as_bool().unwrap_or(false);
         let kept = self.kept(account)?;
         if deliver {
             if let Some(k) = kept {
@@ -999,11 +1017,12 @@ impl Client {
                 out["applied"] = json!(applied + k.applied);
                 out["tools_down_changed"] = json!(down || k.tools_down);
                 out["capabilities_changed"] = json!(caps || k.caps);
+                out["access_changed"] = json!(access || k.access);
                 self.with_store(|s| s.meta_delete(KEPT_NOTES))?;
             }
             return Ok(());
         }
-        if new.is_empty() && applied == 0 && !down && !caps {
+        if new.is_empty() && applied == 0 && !down && !caps && !access {
             return Ok(());
         }
         let k = kept.unwrap_or_default();
@@ -1014,6 +1033,7 @@ impl Client {
         let v = json!({
             "account": account, "notes": all, "applied": k.applied + applied,
             "tools_down_changed": k.tools_down || down, "capabilities_changed": k.caps || caps,
+            "access_changed": k.access || access,
         })
         .to_string();
         self.with_store(|s| s.meta_set(KEPT_NOTES, &v))?;
@@ -1039,6 +1059,7 @@ impl Client {
         let mut notes = Vec::new();
         let mut caps_changed = false;
         let mut down_changed = false;
+        let mut access_changed = false;
         let mut wait = if pushed > 0 { 0 } else { wait.min(55) };
         // A second round when an MLS commit or a stale refusal needs the
         // outbox sent again and the space's state brought up to date.
@@ -1059,9 +1080,10 @@ impl Client {
                 let r = self.get(
                     &sess,
                     &format!(
-                        "/v1/events?since={cursor}&wait={wait}&limit=500&tools_down={}",
+                        "/v1/events?since={cursor}&wait={wait}&limit=500&tools_down={}&access={}",
                         self.tools_down_notice()?
-                            .map_or(0, |t| t["rev"].as_i64().unwrap_or(0))
+                            .map_or(0, |t| t["rev"].as_i64().unwrap_or(0)),
+                        self.access_rev(&sess)?
                     ),
                     Duration::from_secs(wait + 20),
                 )?;
@@ -1092,6 +1114,9 @@ impl Client {
                 self.refresh_ways_if_due(&sess);
                 let entries = r["entries"].as_array().map_or(&[][..], Vec::as_slice);
                 applied += self.apply_entries(&sess, entries, true, &mut notes)?;
+                if self.keep_access(&sess, &r["access"])? {
+                    access_changed = true;
+                }
                 let next = r["next"].as_i64().unwrap_or(cursor);
                 self.with_store(|s| {
                     s.meta_set("cursor", &next.max(cursor).to_string())?;
@@ -1145,7 +1170,7 @@ impl Client {
             eprintln!("secrets: {e:#}");
         }
         let (pending, failed) = self.pending_count()?;
-        let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "tools_down_changed": down_changed, "read_marks": read_marks });
+        let mut out = json!({ "pushed": pushed, "applied": applied + usize::from(caught_up), "notifications": notes, "pending": pending, "failed": failed, "capabilities_changed": caps_changed, "tools_down_changed": down_changed, "access_changed": access_changed, "read_marks": read_marks });
         self.tell_newer(&mut out)?;
         Ok(out)
     }
@@ -1161,6 +1186,7 @@ struct KeptForApp {
     applied: u64,
     tools_down: bool,
     caps: bool,
+    access: bool,
 }
 /// The most kept: a device away for long shows the newest.
 const KEPT_NOTES_MAX: usize = 200;

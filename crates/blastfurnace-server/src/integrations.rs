@@ -870,7 +870,7 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
         let Some(r) = id.map(|id| get_row(s, &id)).transpose()?.flatten() else {
             return Ok(None);
         };
-        if !usable(s, &r)? {
+        if !usable(s, &r)? || crate::areas::limited(s, &r.account)? {
             return Ok(None);
         }
         s.conn().execute(
