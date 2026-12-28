@@ -212,6 +212,10 @@ fn show(hook: &str, macs: &[Seen]) -> Result<Option<Shown>> {
 /// Takes one delivery, its secret already checked.
 pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, ApiError> {
     let bad = |e: &str| ApiError(StatusCode::BAD_REQUEST, format!("invalid: {e}"));
+    let _one = ONE.lock().await;
+    if let Some(a) = too_old(&raw) {
+        return problem_or_end(srv, row, a, true).await;
+    }
     let a: Alert = serde_json::from_value(raw).map_err(|e| {
         bad(&format!(
             "this isn't an alert from a FrontierStack that can keep one post per problem: {e}"
@@ -226,9 +230,15 @@ pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, Ap
     {
         return Err(bad("mac, id and subject are at most 500 bytes"));
     }
-    let nothing = |why: &str| Ok(json!({"did": "nothing", "why": why}));
-    let _one = ONE.lock().await;
-    let hook = row.id.clone();
+    // It has been updated since: what was said about that is over.
+    let old = update(&a.host, "", "");
+    let (s2, h2, i2) = (srv.clone(), row.id.clone(), old.issue());
+    let said =
+        blocking(move || s2.with_store(|s| Ok(seen(s, &h2, &i2)?.iter().any(|m| m.problem))))
+            .await?;
+    if said {
+        problem_or_end(srv, row.clone(), old, false).await?;
+    }
     let problem = match a.status.as_str() {
         "problem" => true,
         "recovered" => false,
@@ -246,8 +256,57 @@ pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, Ap
             return write(srv, row, None, new).await;
         }
         // Reports and digests aren't problems.
-        _ => return nothing("only problems, their end and tests are posted"),
+        _ => {
+            return Ok(
+                json!({"did": "nothing", "why": "only problems, their end and tests are posted"}),
+            )
+        }
     };
+    problem_or_end(srv, row, a, problem).await
+}
+
+/// An alert from a FrontierStack from before alerts said what they are
+/// about. Nothing tells its problems apart or says when one is over, so
+/// there is one post for the Mac, which asks for the update and carries the
+/// latest alert. It is over when the Mac sends one that does say.
+fn too_old(raw: &Value) -> Option<Alert> {
+    if raw["source"] != "FrontierStack" || !raw["event"].is_null() {
+        return None;
+    }
+    let host = raw["host"].as_str().filter(|h| !h.trim().is_empty())?;
+    let text = |k: &str| raw[k].as_str().unwrap_or("").trim();
+    Some(update(host, text("title"), text("body")))
+}
+
+fn update(host: &str, title: &str, body: &str) -> Alert {
+    let name = clip(host.trim(), 80);
+    Alert {
+        event: "frontierstack.alert".into(),
+        status: "problem".into(),
+        title: format!("Update FrontierStack on {name}"),
+        body: format!(
+            "FrontierStack on {name} is too old for this: its alerts don't say what they are about, so they can't each have a post here. Update FrontierStack on that Mac. Until then its latest alert is shown here, and nothing says when it is over.\n\nLatest alert: {title}\n\n{body}"
+        ),
+        severity: Some("warning".into()),
+        host: host.into(),
+        mac: None,
+        id: Some("frontierstack:too-old".into()),
+        name: None,
+        area: None,
+        subject: None,
+        reminder: false,
+    }
+}
+
+/// Posts a problem, adds to its post, or says there that it is over. The
+/// caller holds [`ONE`].
+async fn problem_or_end(
+    srv: &Shared,
+    row: Row,
+    a: Alert,
+    problem: bool,
+) -> Result<Value, ApiError> {
+    let hook = row.id.clone();
     let issue = a.issue();
     let (s2, h2, i2, name) = (srv.clone(), hook.clone(), issue.clone(), row.name.clone());
     let found = blocking(move || {
@@ -287,7 +346,7 @@ pub(crate) async fn take(srv: &Shared, row: Row, raw: Value) -> Result<Value, Ap
     .await?;
     match found {
         Some(new) => write(srv, row, Some(issue), new).await,
-        None => nothing("nothing new"),
+        None => Ok(json!({"did": "nothing", "why": "nothing new"})),
     }
 }
 
