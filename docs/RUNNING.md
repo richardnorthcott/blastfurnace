@@ -238,6 +238,18 @@ repository's address.
 ### More server commands
 
 ```bash
+blastfurnace-server --data /var/lib/blastfurnace settings list
+blastfurnace-server --data /var/lib/blastfurnace settings reset https_listen
+```
+
+`settings list` shows what admins saved from an app (Settings in Smithy,
+the admin page); `settings reset KEY` puts one back to its default, for a
+setting that stops the server from working. Stop the server first; it
+applies at the next start and is written to the audit log. A saved
+`https_listen` without a certificate given at start no longer stops the
+server: it starts without that address and says why in its log.
+
+```bash
 blastfurnace-server --data /var/lib/blastfurnace serve … --dht-peer https://blastfurnace.other.example
 ```
 

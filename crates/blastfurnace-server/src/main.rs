@@ -242,6 +242,13 @@ enum Cmd {
         #[command(subcommand)]
         cmd: BackupCmd,
     },
+    /// Settings an admin saved from an app: list them, or put one back to
+    /// its default while the server is stopped (one that stops it from
+    /// working, say). Takes effect at the next start.
+    Settings {
+        #[command(subcommand)]
+        cmd: SettingsCmd,
+    },
     /// Make an admin key for a supervisor on this machine (Syrup's agent,
     /// say). It reaches /v1/admin/ only, acting as the admin you name, and
     /// is printed once.
@@ -292,6 +299,43 @@ enum KeyCmd {
         #[arg(long)]
         new_key: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum SettingsCmd {
+    /// The saved settings, one per line.
+    List,
+    /// Forget a saved setting, so its default (or the flag given at start)
+    /// is used again.
+    Reset {
+        /// The setting's key, as `list` shows it (https_listen, say).
+        key: String,
+    },
+}
+
+fn settings_cmd(at: &At, cmd: SettingsCmd) -> Result<()> {
+    let store = open(at)?;
+    let mut saved = blastfurnace_server::admin::saved(&store);
+    match cmd {
+        SettingsCmd::List => {
+            for (k, v) in &saved {
+                println!("{k} = {v}");
+            }
+        }
+        SettingsCmd::Reset { key } => {
+            if saved.remove(&key).is_none() {
+                println!("{key} isn't saved; nothing to do");
+                return Ok(());
+            }
+            store.meta_set(
+                "admin_settings",
+                &serde_json::Value::Object(saved).to_string(),
+            )?;
+            db::audit(&store, "cli", "setting_restored", &key)?;
+            println!("{key} is back to its default; it applies when the server next starts");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Subcommand)]
@@ -479,6 +523,32 @@ fn read_password() -> Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
+#[cfg(test)]
+mod listen_tests {
+    use super::{can_bind, https_usable};
+
+    #[test]
+    fn a_saved_https_address_without_a_certificate_is_skipped() {
+        assert!(https_usable("0.0.0.0:443", false)
+            .unwrap_err()
+            .contains("no certificate"));
+        assert!(https_usable("not an address", true).is_err());
+        assert_eq!(
+            https_usable("127.0.0.1:8443", true).unwrap().port(),
+            8443
+        );
+    }
+
+    #[test]
+    fn an_address_in_use_is_not_offered() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = held.local_addr().unwrap();
+        assert!(can_bind(a).is_err());
+        drop(held);
+        assert!(can_bind(a).is_ok());
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let at = At {
@@ -488,6 +558,7 @@ fn main() -> Result<()> {
     match cli.cmd {
         Cmd::Key { cmd } => key(&at, cmd),
         Cmd::Backup { cmd } => backup_cmd(&at, cmd),
+        Cmd::Settings { cmd } => settings_cmd(&at, cmd),
         Cmd::Serve {
             listen,
             tls_cert,
@@ -618,6 +689,9 @@ fn main() -> Result<()> {
                     .and_then(|p| u16::try_from(p).ok())
             });
             let no_bonjour = no_bonjour || flag("bonjour") == Some(false);
+            // Given at start, or saved on the admin page (`saved_https`): a
+            // saved one never stops the server from starting.
+            let saved_https = https_listen.is_none() && text("https_listen").is_some();
             let https_listen = https_listen.or_else(|| text("https_listen"));
             let pq_only = pq_only || flag("pq_only") == Some(true);
             let signpost = signpost || flag("signpost") == Some(true);
@@ -662,6 +736,15 @@ fn main() -> Result<()> {
             // With --https-listen the certificate goes there and --listen
             // keeps plain HTTP; without it, --listen itself uses it.
             let https_addr: Option<std::net::SocketAddr> = match &https_listen {
+                Some(a) if saved_https => match https_usable(a, cert_tls.is_some() || acme.is_some()) {
+                    Ok(a) => Some(a),
+                    Err(why) => {
+                        blastfurnace_server::report!(
+                            "Not serving on https://{a} (Settings ▸ Also serve HTTPS at): {why}"
+                        );
+                        None
+                    }
+                },
                 Some(a) => {
                     ensure!(
                         cert_tls.is_some() || acme.is_some(),
@@ -725,7 +808,16 @@ fn main() -> Result<()> {
                 }
                 _ => None,
             };
-            let public_url = public_url.unwrap_or_else(|| match (&https_addr, &ts_name) {
+            // Only an address that can be opened: one that can't is never
+            // the public URL, nor announced on the network.
+            let https_opens = https_addr.filter(|a| match can_bind(*a) {
+                Ok(()) => true,
+                Err(e) => {
+                    blastfurnace_server::report!("Not serving on https://{a}: {e}");
+                    false
+                }
+            });
+            let public_url = public_url.unwrap_or_else(|| match (&https_opens, &ts_name) {
                 (Some(a), _) => format!("https://{a}"),
                 (None, Some(dns)) => blastfurnace_server::tailscale::url(dns, ts_port),
                 _ => format!("{scheme}://{addr}"),
@@ -845,7 +937,7 @@ fn main() -> Result<()> {
                             }
                         }
                     }
-                    if let (Some(a), Some(cfg)) = (https_addr, cert_tls) {
+                    if let (Some(a), Some(cfg)) = (https_opens, cert_tls) {
                         match tokio::net::TcpListener::bind(a).await {
                             Ok(l) => {
                                 out.push((l, Some(cfg)));
@@ -1294,6 +1386,26 @@ fn main() -> Result<()> {
 /// Each connection is an open file, and the usual limit (256 on macOS,
 /// 1,024 on Linux) is soon reached: asks for as many as the listener takes
 /// ([`blastfurnace_server::tls`]) and room for the database and files.
+/// A saved `https_listen`, if it can be served: an address, and a
+/// certificate given at start (or ACME).
+fn https_usable(a: &str, has_cert: bool) -> std::result::Result<std::net::SocketAddr, String> {
+    let addr: std::net::SocketAddr = a
+        .parse()
+        .map_err(|_| "it isn't address:port".to_string())?;
+    if !has_cert {
+        return Err(
+            "no certificate was given at start (--tls-cert and --tls-key, or --acme-domain)".into(),
+        );
+    }
+    Ok(addr)
+}
+
+/// Whether this server may listen on `a` now: a port below 1024 without
+/// the right to, or one another program has, can't.
+fn can_bind(a: std::net::SocketAddr) -> std::io::Result<()> {
+    std::net::TcpListener::bind(a).map(drop)
+}
+
 fn more_files() {
     #[cfg(unix)]
     // SAFETY: both calls only read and write the struct they're given.

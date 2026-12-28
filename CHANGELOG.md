@@ -7,7 +7,21 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `blastfurnace-server settings list` and `settings reset <key>`: see the
+  settings an admin saved from an app, and put one back to its default
+  while the server is stopped. Recorded in the audit log.
+
 ### Fixed
+- A saved "Also serve HTTPS at" (`https_listen`) without a certificate
+  given at start no longer stops the server from starting: it serves
+  without that address and says why. The flag `--https-listen` still
+  needs a certificate.
+- The server's public URL and its Bonjour announcement no longer name an
+  HTTPS address it can't open (a port below 1024 without the right to
+  it, or one in use); it uses its Tailscale address, or `--listen`, then.
+  Apps searching the local network were offered an address that didn't
+  answer.
 - Notifications that a sync brought in while an action was reading
   (`lists`, `list` and about thirty others sync first) are kept and
   handed over at the app's next `sync`, once. Before, they were lost, so
