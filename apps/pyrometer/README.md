@@ -16,6 +16,14 @@ that reads a furnace's heat from outside. (Working name.)
   Pyrometer says when a new version is out, with the steps to update. Restart
   opens the server's own dashboard page, because the server asks a person for
   their password there and refuses an admin key.
+- **Teams**, on a server that hosts several (`hosting`): each one's state,
+  people, size and last backup, with New team, Back up, Pause and Restart.
+  Pyrometer notifies when a team stops, turns critical or can't be backed up.
+  A team's own health, log and settings need a key of its own.
+- **People and what they may use** (`access.areas`): limit a member to chosen
+  areas, such as support staff, and make invites that start limited. Giving
+  access back, and removing a team, are for a person: Pyrometer opens the
+  server's dashboard page at the right place.
 - **Sample servers**, to look around without one.
 
 It is also a small example of an app on the public

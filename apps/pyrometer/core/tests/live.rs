@@ -6,7 +6,7 @@
 //!
 //!   BLASTFURNACE_SERVER_BIN=../../target/debug/blastfurnace-server cargo test -p pyrometer-core
 
-use pyrometer_core::api::{parse_address, Api, Fault};
+use pyrometer_core::api::{parse_address, Api, Fault, TeamAct, UPKEEP};
 use pyrometer_core::checks::{self, Check, MessageTest, Outcome};
 use serde_json::json;
 use std::path::PathBuf;
@@ -142,10 +142,6 @@ async fn a_healthy_server_a_wrong_key_and_a_stopped_server() {
         .unwrap();
     assert_eq!(hour["value"], 7);
 
-    // Either not offered (1.0.3 and before), or a full answer.
-    let up = good.upkeep().await.unwrap();
-    assert!(up.is_null() || up["update"]["steps"].is_array(), "{up}");
-
     let bad = api(&s, Some("bfadm_wrong"));
     assert!(matches!(bad.dashboard(false).await, Err(Fault::Refused(_))));
     let r = checks::run(&bad, MessageTest::default(), |_| {}).await;
@@ -190,11 +186,11 @@ async fn defaults_and_versions() {
     let Some(bin) = bin() else { return };
     let s = start(&bin).await;
     let a = api(&s, Some(&s.key));
-    let up = a.upkeep().await.unwrap();
-    if up.is_null() {
+    if a.well_known().await.unwrap()["features"][UPKEEP].is_null() {
         eprintln!("skipped: this server has no admin.upkeep");
         return;
     }
+    let up = a.upkeep().await.unwrap();
     assert_eq!(up["update"]["automatic"], false);
     assert!(
         up["restart"]["possible"] == true || up["restart"]["by_hand"].is_string(),
@@ -218,7 +214,7 @@ async fn defaults_and_versions() {
     a.set_setting("public_url", json!(there)).await.unwrap();
     let r = a.restore_setting("public_url", false).await;
     assert!(
-        matches!(&r, Err(Fault::Confirm(w)) if w[0]["why"].is_string()),
+        matches!(&r, Err(Fault::Confirm(c)) if c["warnings"][0]["why"].is_string()),
         "{r:?}"
     );
     let now = a.settings().await.unwrap();
@@ -266,12 +262,9 @@ async fn canned(status: &str, body: serde_json::Value) -> (Api, tokio::task::Joi
 
 #[tokio::test]
 async fn a_risky_default_asks_first() {
-    let why = json!([{"key": "public_url", "why": "You reached the server there."}]);
-    let (api, asked) = canned(
-        "409 Conflict",
-        json!({"error": "confirm_needed: look", "code": "confirm_needed", "warnings": why}),
-    )
-    .await;
+    let why = json!({"error": "confirm_needed: look", "code": "confirm_needed",
+        "warnings": [{"key": "public_url", "why": "You reached the server there."}]});
+    let (api, asked) = canned("409 Conflict", why.clone()).await;
     let r = api.restore_setting("public_url", false).await;
     assert_eq!(r, Err(Fault::Confirm(why)));
     let asked = asked.await.unwrap();
@@ -281,4 +274,34 @@ async fn a_risky_default_asks_first() {
     let (api, _) = canned("200 OK", json!({"restart_needed": true, "warnings": []})).await;
     let r = api.restore_setting("public_url", true).await.unwrap();
     assert_eq!(r["restart_needed"], true);
+}
+
+#[tokio::test]
+async fn a_limit_names_the_workspaces_first() {
+    let areas = ["support".to_string()];
+    let still = json!({"error": "still in 1 other workspace", "code": "in_other_spaces",
+        "spaces": [{"id": "s_1", "name": "Engine", "kind": "team", "blocked": null}], "can_leave": true});
+    let (api, asked) = canned("409 Conflict", still.clone()).await;
+    let r = api.set_access("p_1", &areas, false).await;
+    assert_eq!(r, Err(Fault::Confirm(still)));
+    let asked = asked.await.unwrap();
+    assert!(asked.starts_with("PUT /v1/admin/members/p_1/access "));
+    assert!(asked.contains(r#"{"areas":["support"]}"#));
+
+    let no = json!({"error": "forbidden: a person gives access back", "code": "needs_person"});
+    let (api, _) = canned("403 Forbidden", no).await;
+    let r = api.set_access("p_1", &areas, true).await;
+    assert_eq!(
+        r,
+        Err(Fault::Forbidden("a person gives access back".into()))
+    );
+}
+
+#[tokio::test]
+async fn an_id_from_a_server_stays_one_part_of_the_path() {
+    let api = Api::new(parse_address("http://127.0.0.1:9").unwrap(), None).unwrap();
+    for id in ["", "../keys", "a/b", "a?b", "a%2fb"] {
+        let r = api.team_do(id, TeamAct::Pause).await;
+        assert!(matches!(r, Err(Fault::Answered(..))), "{id}: {r:?}");
+    }
 }

@@ -87,6 +87,22 @@ const UPKEEP = {
   c: () => upkeep("other", "1.0.3", { restart: { possible: false, why: "Nothing on this machine would start the server again, so it isn't stopped from here.", by_hand: "Stop the server and start it again where it runs" } }),
 };
 
+const team = (id, name, o) => ({ id, name, url: id === "main" ? "https://foundry.example" : `https://${id}.foundry.example`, main: id === "main", state: "running", reason: null, health: "ok", people: 0, database_bytes: 0, data_bytes: 0, memory_bytes: 0, listed: true, needs_admin: false, forward_to: null, next_backup: null,
+  can: id === "main" ? ["backup", "restart"] : ["backup", "pause", "resume", "restart", "setup-link", "listed"], ...o, backup: { at: Date.now() - 7 * HOUR, ok: true, checked: true, error: null, running: false, ...o.backup } });
+const TEAMS = () => ({ address: { needed: false, help: "Leave it empty for an address under this server's own." }, backups: { folder: "/var/backups/blastfurnace", key_on_same_disk: false }, teams: [
+  team("main", "Foundry", { people: 46, database_bytes: 18.3 * GB, memory_bytes: .33 * GB }),
+  team("bellows", "Bellows Design", { people: 12, database_bytes: 2.1 * GB, memory_bytes: .12 * GB }),
+  team("anvil", "Anvil Repairs", { people: 7, database_bytes: .4 * GB, memory_bytes: .08 * GB, health: "warn", backup: { ok: false, error: "the backup disk is full" } }),
+  team("archive", "Old Harbour project", { state: "paused", health: null, people: 5, database_bytes: .9 * GB, backup: { at: Date.now() - 21 * DAY } }),
+] });
+
+const ACCESS = {
+  areas: [{ id: "calendar", name: "Calendar", about: "Calendars and booking rooms." }, { id: "support", name: "Support", about: "The support desk and its user forum." }, { id: "community", name: "Community", about: "Public community workspaces." }],
+  presets: [{ id: "support_staff", name: "Support staff", about: "The calendar, the support desk and the communities, and nothing of the development work.", areas: ["calendar", "support", "community"] }],
+};
+const PEOPLE = [["aiko", "Aiko Mori", { admin: true }], ["ben", "Ben Okafor", {}], ["chitose", "Chitose Arai", { areas: ["calendar", "support", "community"] }], ["dana", "Dana Whitlock", { areas: ["support"] }], ["emil", "Emil Sand", {}], ["furnace-helper", "Build helper", { agent: true }], ["grace", "Grace Lindqvist", { disabled: true }]]
+  .map(([handle, name, o]) => ({ id: `p_${handle}`, handle, name, admin: false, agent: false, disabled: false, areas: null, limited_by: null, limited_at: null, ...o }));
+
 function tests(s) {
   const c = (id, group, label, outcome, value, detail) => ({ id, group, label, outcome, value, ...(detail && { detail }) });
   const days = s.doc.network.certificates[0].days_left;
@@ -117,9 +133,12 @@ const SETTINGS = [
 
 export function sampleApp(tell) {
   const list = all(Date.now());
-  for (const s of list) s.upkeep = UPKEEP[s.id]();
-  const settings = structuredClone(SETTINGS);
   const one = (id) => list.find((s) => s.id === id);
+  for (const s of list) s.upkeep = UPKEEP[s.id]();
+  one("a").teams = TEAMS();
+  for (const id of ["a", "c"]) one(id).limits = true;
+  const folk = structuredClone(PEOPLE);
+  const settings = structuredClone(SETTINGS);
   const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
   const no = () => { throw new Error("Not with the sample servers."); };
   const calls = {
@@ -143,6 +162,33 @@ export function sampleApp(tell) {
     set_setting: ({ key, value }) => { const f = settings.find((x) => x.key === key); f.value = value; return { restart_needed: f.restart }; },
     restore_setting: ({ key }) => { const f = settings.find((x) => x.key === key); f.value = f.default; return { restart_needed: f.restart, warnings: [] }; },
     check_update: async ({ id }) => { await pause(500); const u = one(id).upkeep; u.update.checked_at = Date.now(); return structuredClone(u); },
+    new_team: ({ name, address }) => {
+      const t = team(`team${one("a").teams.teams.length}`, name, { needs_admin: true, backup: { at: null, ok: null } });
+      if (address) t.url = address.includes("://") ? address : `https://${address}`;
+      one("a").teams.teams.push(t);
+      return { team: structuredClone(t), setup_link: `${t.url}/setup#sample-link`, app_link: null };
+    },
+    team_do: async ({ team: id, act }) => {
+      const t = one("a").teams.teams.find((x) => x.id === id);
+      if (act === "setup-link") return { setup_link: `${t.url}/setup#sample-link` };
+      if (act === "pause") t.state = "paused";
+      if (act === "resume" || act === "restart") { t.state = "running"; t.health ??= "ok"; }
+      if (act === "backup") {
+        t.backup.running = true;
+        setTimeout(() => { t.backup = { at: Date.now(), ok: true, checked: true, error: null, running: false }; tell("changed"); }, 1500);
+      }
+      tell("changed");
+      return { ok: true };
+    },
+    access: () => structuredClone(ACCESS),
+    members: ({ q }) => { const l = folk.filter((m) => `${m.handle} ${m.name}`.toLowerCase().includes(q.toLowerCase())); return structuredClone({ members: l, total: l.length, next: null }); },
+    set_access: ({ member, areas, leave }) => {
+      const m = folk.find((x) => x.id === member);
+      if (!m.areas && !leave) return { confirm: { code: "in_other_spaces", can_leave: m.handle !== "emil", spaces: [{ id: "s1", name: "Engine", kind: "team", blocked: null }, { id: "s2", name: "Website", kind: "team", blocked: m.handle === "emil" ? "only_owner" : null }] } };
+      m.areas = areas;
+      return { id: m.id, areas, left: [] };
+    },
+    invite: ({ areas }) => ({ code: "sample-invite", expires_in_days: 7, areas }),
     open_release: no,
     add_server: no, replace_key: no, remove_server: no, set_test_token: no, open_dashboard: no,
   };

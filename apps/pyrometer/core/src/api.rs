@@ -10,7 +10,10 @@ use url::Url;
 /// What an admin key starts with. A person's session or an integration
 /// token is refused: this app should hold nothing that can write posts.
 pub const KEY_PREFIX: &str = "bfadm_";
-const UPKEEP: &str = "admin.upkeep";
+/// Features, as a server lists them.
+pub const UPKEEP: &str = "admin.upkeep";
+pub const HOSTING: &str = "hosting";
+pub const AREAS: &str = "access.areas";
 pub const TEST_TOKEN_PREFIX: &str = "bfit_";
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// No answer of these routes comes near this; a server that sends more is
@@ -27,7 +30,8 @@ pub enum Fault {
     Forbidden(String),
     /// The server answered with another error.
     Answered(u16, String),
-    /// It wants a yes first: `[{key, why}]`.
+    /// It wants a yes first; its whole answer, whose `code` says about what
+    /// (`confirm_needed`, `in_other_spaces`).
     Confirm(Value),
 }
 
@@ -40,7 +44,11 @@ impl std::fmt::Display for Fault {
                 write!(f, "The server doesn't allow that with an admin key: {m}")
             }
             Fault::Answered(c, m) => write!(f, "The server answered with an error ({c}): {m}"),
-            Fault::Confirm(_) => write!(f, "The server wants a confirmation first"),
+            Fault::Confirm(c) => write!(
+                f,
+                "The server wants a confirmation first: {}",
+                c["error"].as_str().unwrap_or("it gave no reason")
+            ),
         }
     }
 }
@@ -111,6 +119,28 @@ pub(crate) fn plain(e: &str) -> String {
         return e.into();
     };
     m.into()
+}
+
+/// An id as one part of a path. Ids come from the server, and one with a
+/// slash would reach another route.
+fn id_part(id: &str) -> Result<&str, Fault> {
+    let fine = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if id.is_empty() || !id.chars().all(fine) {
+        return Err(Fault::Answered(200, "it gave an id that isn't one".into()));
+    }
+    Ok(id)
+}
+
+/// What an admin key may do to a hosted team. Removing one isn't here: it
+/// takes a person with a fresh password.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TeamAct {
+    Backup,
+    Pause,
+    Resume,
+    Restart,
+    SetupLink,
 }
 
 #[derive(Clone)]
@@ -186,8 +216,11 @@ impl Api {
                 )),
             };
         }
-        if let Some(v) = v.as_ref().filter(|v| v["code"] == "confirm_needed") {
-            return Err(Fault::Confirm(v["warnings"].clone()));
+        if let Some(v) = v
+            .as_ref()
+            .filter(|v| v["code"] == "confirm_needed" || v["code"] == "in_other_spaces")
+        {
+            return Err(Fault::Confirm(v.clone()));
         }
         let m = v
             .as_ref()
@@ -247,12 +280,8 @@ impl Api {
     pub async fn settings(&self) -> Result<Value, Fault> {
         self.get("/v1/admin/settings").await
     }
-    /// Version, restart and updates, or null on a server without
-    /// `admin.upkeep`.
+    /// Version, restart and updates (`admin.upkeep`).
     pub async fn upkeep(&self) -> Result<Value, Fault> {
-        if self.well_known().await?["features"][UPKEEP].is_null() {
-            return Ok(Value::Null);
-        }
         self.get("/v1/admin/upkeep").await
     }
     /// Has the server ask GitHub for the latest release now.
@@ -270,6 +299,74 @@ impl Api {
         )
         .await
     }
+    async fn post(&self, path: &str, body: Option<Value>) -> Result<Value, Fault> {
+        self.call(reqwest::Method::POST, path, body).await
+    }
+
+    /// The teams this server hosts (`hosting`), itself first.
+    pub async fn teams(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/teams").await
+    }
+    /// Answers `{team, setup_link, app_link}`; the setup link is a secret
+    /// that makes the team's first admin.
+    pub async fn new_team(&self, name: &str, address: Option<&str>) -> Result<Value, Fault> {
+        let mut b = json!({ "name": name });
+        if let Some(a) = address {
+            b["address"] = json!(a);
+        }
+        self.post("/v1/admin/teams", Some(b)).await
+    }
+    pub async fn team_do(&self, team: &str, act: TeamAct) -> Result<Value, Fault> {
+        let act = match act {
+            TeamAct::Backup => "backup",
+            TeamAct::Pause => "pause",
+            TeamAct::Resume => "resume",
+            TeamAct::Restart => "restart",
+            TeamAct::SetupLink => "setup-link",
+        };
+        self.post(&format!("/v1/admin/teams/{}/{act}", id_part(team)?), None)
+            .await
+    }
+
+    /// The areas a member can be limited to, and ready-made choices
+    /// (`access.areas`).
+    pub async fn access(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/access").await
+    }
+    pub async fn members(&self, q: &str, after: Option<&str>) -> Result<Value, Fault> {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("limit", "50")
+            .append_pair("q", q)
+            .extend_pairs(after.map(|a| ("after", a)))
+            .finish();
+        self.get(&format!("/v1/admin/members?{query}")).await
+    }
+    /// Limits a member to `areas`. `Fault::Confirm` with the workspaces
+    /// they are still in, until `leave` takes them out of those. Giving
+    /// access back is a person's to do (`Fault::Forbidden`).
+    pub async fn set_access(
+        &self,
+        member: &str,
+        areas: &[String],
+        leave: bool,
+    ) -> Result<Value, Fault> {
+        let mut b = json!({ "areas": areas });
+        if leave {
+            b["leave"] = json!(true);
+        }
+        self.call(
+            reqwest::Method::PUT,
+            &format!("/v1/admin/members/{}/access", id_part(member)?),
+            Some(b),
+        )
+        .await
+    }
+    /// A one-time invite; whoever uses it starts limited to `areas`.
+    pub async fn invite(&self, areas: Option<&[String]>) -> Result<Value, Fault> {
+        self.post("/v1/admin/invites", areas.map(|a| json!({ "areas": a })))
+            .await
+    }
+
     pub async fn set_setting(&self, key: &str, value: Value) -> Result<Value, Fault> {
         let mut values = serde_json::Map::new();
         values.insert(key.into(), value);

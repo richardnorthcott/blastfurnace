@@ -82,45 +82,88 @@ impl Shared {
     }
 }
 
+/// What came besides the dashboard document; `None` where it wasn't asked
+/// or didn't answer.
+#[derive(Default)]
+struct More {
+    features: Option<Value>,
+    upkeep: Option<Value>,
+    teams: Option<Value>,
+}
+
+impl More {
+    /// What the server offers is asked as seldom as the history; its teams
+    /// each time.
+    async fn ask(a: &Api, seldom: bool, known: Value) -> Self {
+        let mut m = Self::default();
+        if seldom {
+            m.features = a.well_known().await.ok().map(|mut w| w["features"].take());
+        }
+        let has = m.features.as_ref().unwrap_or(&known);
+        let (upkeep, teams) = (
+            seldom && !has[api::UPKEEP].is_null(),
+            !has[api::HOSTING].is_null(),
+        );
+        if upkeep {
+            m.upkeep = a.upkeep().await.ok();
+        }
+        if teams {
+            m.teams = a.teams().await.ok();
+        }
+        m
+    }
+}
+
 /// Asks every server at once and returns what to notify.
 async fn round(sh: &Shared) -> Vec<Notice> {
     let now = now_ms();
-    let asks: Vec<(String, bool)> = {
+    let asks: Vec<(String, bool, Value)> = {
         let b = sh.book();
         b.servers
             .iter()
             .map(|s| {
-                let at = b.live.get(&s.id).map_or(0, |l| l.history_at);
-                (s.id.clone(), now - at > HISTORY_EVERY_MS)
+                let l = b.live.get(&s.id);
+                let seldom = now - l.map_or(0, |l| l.history_at) > HISTORY_EVERY_MS;
+                let known = l.map_or(Value::Null, |l| l.features.clone());
+                (s.id.clone(), seldom, known)
             })
             .collect()
     };
-    let answers = pyrometer_core::join_all(asks.into_iter().map(|(id, history)| async move {
-        let r = match sh.api(&id) {
-            Ok(a) => {
-                let t = Instant::now();
-                let r = a
-                    .dashboard(history)
-                    .await
-                    .map(|d| (d, t.elapsed().as_millis() as u64));
-                // As seldom as the history, and never in the way of it.
-                let upkeep = match (&r, history) {
-                    (Ok(_), true) => a.upkeep().await.ok(),
-                    _ => None,
-                };
-                (r, upkeep)
-            }
-            Err(e) => (Err(api::Fault::Refused(e)), None),
-        };
-        (id, r)
-    }))
-    .await;
+    let answers =
+        pyrometer_core::join_all(asks.into_iter().map(|(id, seldom, known)| async move {
+            let r = match sh.api(&id) {
+                Ok(a) => {
+                    let t = Instant::now();
+                    let r = a
+                        .dashboard(seldom)
+                        .await
+                        .map(|d| (d, t.elapsed().as_millis() as u64));
+                    let more = match r {
+                        Ok(_) => More::ask(&a, seldom, known).await,
+                        Err(_) => More::default(),
+                    };
+                    (r, more)
+                }
+                Err(e) => (Err(api::Fault::Refused(e)), More::default()),
+            };
+            (id, r)
+        }))
+        .await;
     let mut b = sh.book();
     let mut out = vec![];
-    for (id, (r, upkeep)) in answers {
+    for (id, (r, more)) in answers {
         out.extend(b.absorb(&id, now, r));
-        if let (Some(u), Some(l)) = (upkeep, b.live.get_mut(&id)) {
-            l.upkeep = Some(u).filter(|u| !u.is_null());
+        if let Some(l) = b.live.get_mut(&id) {
+            if let Some(f) = more.features {
+                // A server put back to an older version offers less.
+                l.upkeep = l.upkeep.take().filter(|_| !f[api::UPKEEP].is_null());
+                l.teams = l.teams.take().filter(|_| !f[api::HOSTING].is_null());
+                l.features = f;
+            }
+            l.upkeep = more.upkeep.or(l.upkeep.take());
+        }
+        if let Some(t) = more.teams {
+            out.extend(b.absorb_teams(&id, t));
         }
     }
     let down = b
@@ -346,18 +389,68 @@ async fn set_setting(sh: App<'_>, id: String, key: String, value: Value) -> Answ
     Ok(r)
 }
 
-/// `{restart_needed}` when done, or `{confirm: [{key, why}]}` when the
-/// server wants a yes first.
-#[tauri::command]
-async fn restore_setting(sh: App<'_>, id: String, key: String, confirm: bool) -> Answer {
-    match sh.api(&id)?.restore_setting(&key, confirm).await {
+/// An answer, or `{confirm: …}` with what the server says when it wants a
+/// yes first.
+fn or_confirm(sh: &Shared, r: Result<Value, api::Fault>) -> Answer {
+    match r {
         Ok(v) => {
             sh.wake.notify_one();
             Ok(v)
         }
-        Err(api::Fault::Confirm(w)) => Ok(json!({ "confirm": w })),
+        Err(api::Fault::Confirm(c)) => Ok(json!({ "confirm": c })),
         Err(e) => Err(words(e)),
     }
+}
+
+#[tauri::command]
+async fn restore_setting(sh: App<'_>, id: String, key: String, confirm: bool) -> Answer {
+    let r = sh.api(&id)?.restore_setting(&key, confirm).await;
+    or_confirm(&sh, r)
+}
+
+#[tauri::command]
+async fn new_team(sh: App<'_>, id: String, name: String, address: Option<String>) -> Answer {
+    let a = sh.api(&id)?;
+    let r = a.new_team(&name, address.as_deref()).await.map_err(words)?;
+    sh.wake.notify_one();
+    Ok(r)
+}
+
+#[tauri::command]
+async fn team_do(sh: App<'_>, id: String, team: String, act: api::TeamAct) -> Answer {
+    let r = sh.api(&id)?.team_do(&team, act).await.map_err(words)?;
+    sh.wake.notify_one();
+    Ok(r)
+}
+
+#[tauri::command]
+async fn access(sh: App<'_>, id: String) -> Answer {
+    sh.api(&id)?.access().await.map_err(words)
+}
+
+#[tauri::command]
+async fn members(sh: App<'_>, id: String, q: String, after: Option<String>) -> Answer {
+    sh.api(&id)?
+        .members(&q, after.as_deref())
+        .await
+        .map_err(words)
+}
+
+#[tauri::command]
+async fn set_access(
+    sh: App<'_>,
+    id: String,
+    member: String,
+    areas: Vec<String>,
+    leave: bool,
+) -> Answer {
+    let r = sh.api(&id)?.set_access(&member, &areas, leave).await;
+    or_confirm(&sh, r)
+}
+
+#[tauri::command]
+async fn invite(sh: App<'_>, id: String, areas: Option<Vec<String>>) -> Answer {
+    sh.api(&id)?.invite(areas.as_deref()).await.map_err(words)
 }
 
 #[tauri::command]
@@ -386,9 +479,11 @@ fn open_release(app: AppHandle, sh: App, id: String) -> Answer<()> {
     app.opener().open_url(u, None::<&str>).map_err(words)
 }
 
+/// `at`: a place on the page, such as `teams/<id>`.
 #[tauri::command]
-fn open_dashboard(app: AppHandle, sh: App, id: String) -> Answer<()> {
-    let u = address_of(&sh, &id)?.join("dashboard").map_err(words)?;
+fn open_dashboard(app: AppHandle, sh: App, id: String, at: Option<String>) -> Answer<()> {
+    let mut u = address_of(&sh, &id)?.join("dashboard").map_err(words)?;
+    u.set_fragment(at.as_deref());
     app.opener()
         .open_url(u.as_str(), None::<&str>)
         .map_err(words)
@@ -487,6 +582,12 @@ pub fn run() {
             set_setting,
             restore_setting,
             check_update,
+            new_team,
+            team_do,
+            access,
+            members,
+            set_access,
+            invite,
             open_release,
             open_dashboard,
         ])

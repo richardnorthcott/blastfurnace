@@ -120,7 +120,8 @@ summary { cursor: pointer; color: var(--accent); }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
 .scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; }
+table { border-collapse: collapse; width: 100%; overflow-wrap: break-word; }
+table button { white-space: nowrap; }
 th, td { text-align: left; padding: .5em 1em .5em 0; border-bottom: 1px solid var(--line); vertical-align: top; }
 tr:last-child > * { border-bottom: none; }
 tbody th { font-weight: 600; }
@@ -152,6 +153,10 @@ dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--s
 dialog::backdrop { background: #0008; }
 dialog form { display: grid; gap: 1em; }
 dialog label { display: grid; gap: .3em; }
+ul { padding-left: 1.4em; margin: 0; }
+.ticks { display: grid; gap: .6em; }
+dialog label.tick { display: flex; gap: .6em; align-items: flex-start; }
+.tick span span { display: block; }
 code { font: .92em ui-monospace, Menlo, Consolas, monospace; background: var(--page); border: 1px solid var(--line); border-radius: 5px; padding: .1em .35em; user-select: all; }
 pre { margin: 0; white-space: pre-wrap; }
 

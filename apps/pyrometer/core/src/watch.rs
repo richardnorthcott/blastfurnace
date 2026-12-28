@@ -56,6 +56,10 @@ pub struct Live {
     pub history_at: i64,
     /// Version, restart and updates (`admin.upkeep`), where offered.
     pub upkeep: Option<Value>,
+    /// What the server says it can do.
+    pub features: Value,
+    /// The teams it hosts (`hosting`).
+    pub teams: Option<Value>,
     pub ok_at: Option<i64>,
     pub ms: Option<u64>,
     pub fault: Option<Fault>,
@@ -84,6 +88,10 @@ fn rank(level: &str) -> u8 {
     }
 }
 
+fn origin(url: &str) -> String {
+    url::Url::parse(url).map_or(String::new(), |u| u.origin().ascii_serialization())
+}
+
 /// What makes two alerts the same one. Their words carry counts and times
 /// that change every minute, so only the parts that name a thing count.
 fn alert_key(a: &Value) -> String {
@@ -106,6 +114,7 @@ fn alert_key(a: &Value) -> String {
 
 const DOWN: &str = "pyrometer/down";
 const KEY: &str = "pyrometer/key";
+const TEAM: &str = "pyrometer/team/";
 
 impl Book {
     pub fn server(&self, id: &str) -> Option<&Server> {
@@ -163,7 +172,9 @@ impl Book {
                     say(format!("{} is back", s.name), "It answers again.".into());
                 }
                 s.told.remove(KEY);
-                let mut now_on = BTreeMap::new();
+                // Teams have an answer of their own.
+                let mut now_on = s.told.clone();
+                now_on.retain(|k, _| k.starts_with(TEAM));
                 for a in doc["alerts"].as_array().into_iter().flatten() {
                     let level = a["level"].as_str().unwrap_or("");
                     let r = rank(level);
@@ -232,6 +243,79 @@ impl Book {
         out
     }
 
+    /// Takes in the teams a server hosts. The main server's own health is
+    /// in its dashboard, and a team watched with a key of its own speaks
+    /// for itself.
+    pub fn absorb_teams(&mut self, id: &str, answer: Value) -> Vec<Notice> {
+        let watched: Vec<String> = self.servers.iter().map(|s| origin(&s.url)).collect();
+        let Some(s) = self.servers.iter_mut().find(|s| s.id == id) else {
+            return vec![];
+        };
+        let mut out = vec![];
+        let mut now_on = s.told.clone();
+        now_on.retain(|k, _| !k.starts_with(TEAM));
+        for t in answer["teams"].as_array().into_iter().flatten() {
+            let url = origin(t["url"].as_str().unwrap_or(""));
+            if t["main"] == true || watched.contains(&url) {
+                continue;
+            }
+            let backup = &t["backup"];
+            let name = t["name"].as_str().unwrap_or("A team");
+            let why = |v: &Value, or: &str| v.as_str().unwrap_or(or).to_string();
+            let trouble = [
+                (t["state"] == "failed").then(|| {
+                    (
+                        "failed",
+                        2,
+                        format!("{name} isn't running"),
+                        why(&t["reason"], "It couldn't start."),
+                    )
+                }),
+                (t["state"] == "running" && t["health"] == "critical").then(|| {
+                    (
+                        "health",
+                        2,
+                        format!("{name}: critical"),
+                        "Its own dashboard says why.".into(),
+                    )
+                }),
+                (t["state"] == "running" && t["health"] == "warn").then(|| {
+                    (
+                        "health",
+                        1,
+                        format!("{name}: needs attention"),
+                        "Its own dashboard says why.".into(),
+                    )
+                }),
+                (backup["ok"] == false && backup["running"] != true).then(|| {
+                    (
+                        "backup",
+                        1,
+                        format!("{name}: the backup failed"),
+                        why(&backup["error"], "The server gave no reason."),
+                    )
+                }),
+            ];
+            for (what, r, title, body) in trouble.into_iter().flatten() {
+                let k = format!("{TEAM}{}/{what}", t["id"].as_str().unwrap_or(""));
+                if r > s.told.get(&k).copied().unwrap_or(0) {
+                    out.push(Notice {
+                        server: id.to_string(),
+                        title: format!("{title} (on {})", s.name),
+                        body,
+                    });
+                }
+                now_on.insert(k, r);
+            }
+        }
+        s.told = now_on;
+        if s.muted {
+            out.clear();
+        }
+        self.live.entry(id.to_string()).or_default().teams = Some(answer);
+        out
+    }
+
     /// `ok`, `warn`, `critical`, `down`, `key`, or `unknown` before the
     /// first answer.
     pub fn state(&self, id: &str) -> &'static str {
@@ -265,7 +349,8 @@ impl Book {
                 json!({
                     "id": s.id, "name": s.name, "url": s.url, "muted": s.muted,
                     "state": self.state(&s.id),
-                    "doc": l.doc, "history": l.history, "upkeep": l.upkeep,
+                    "doc": l.doc, "history": l.history, "upkeep": l.upkeep, "teams": l.teams,
+                    "limits": !l.features[crate::api::AREAS].is_null(),
                     "ok_at": l.ok_at, "ms": l.ms,
                     "fault": l.fault.map(|f| f.to_string()),
                     "slots": s.slots, "slot_ms": SLOT_MS,
@@ -388,6 +473,47 @@ mod tests {
         assert_eq!(b.state("a"), "down");
         assert!(b.absorb("a", 4, gone()).is_empty());
         assert_eq!(b.absorb("a", 5, doc(json!([])))[0].title, "Forge is back");
+    }
+
+    #[test]
+    fn a_teams_trouble_is_told_once() {
+        let mut b = book();
+        b.servers.push(Server {
+            id: "own".into(),
+            url: "https://own.example/".into(),
+            ..Default::default()
+        });
+        let t = |id: &str, state: &str, health: &str, ok: bool| {
+            json!({"id": id, "name": id, "url": format!("https://{id}.example"), "main": id == "main",
+                "state": state, "reason": "Its database can't be opened.", "health": health, "backup": {"ok": ok}})
+        };
+        let hear = |b: &mut Book, l: Value| b.absorb_teams("a", json!({ "teams": l }));
+
+        // The main server and a team watched by itself aren't told twice.
+        let quiet = json!([
+            t("main", "running", "critical", true),
+            t("own", "failed", "ok", true)
+        ]);
+        assert!(hear(&mut b, quiet).is_empty());
+
+        let n = hear(&mut b, json!([t("red", "failed", "ok", false)]));
+        assert_eq!(n[0].title, "red isn't running (on Forge)");
+        assert_eq!(n[0].body, "Its database can't be opened.");
+        assert_eq!(n.len(), 2);
+        // The server's own alerts, between two answers, don't forget it.
+        b.absorb("a", 1, doc(json!([])));
+        assert!(hear(&mut b, json!([t("red", "failed", "ok", false)])).is_empty());
+        // Well again, a paused team is no trouble, and worse is news.
+        assert!(hear(&mut b, json!([t("red", "paused", "critical", true)])).is_empty());
+        assert_eq!(
+            hear(&mut b, json!([t("red", "running", "warn", true)])).len(),
+            1
+        );
+        assert_eq!(
+            hear(&mut b, json!([t("red", "running", "critical", true)])).len(),
+            1
+        );
+        assert_eq!(b.view()[0]["teams"]["teams"][0]["id"], "red");
     }
 
     #[test]
