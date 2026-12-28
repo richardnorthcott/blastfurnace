@@ -291,6 +291,7 @@ impl Client {
                 // Not a member any more.
                 Err(e) if e.to_string().starts_with("not found") => {
                     self.with_store(|s| s.forget_space(space))?;
+                    self.forget_kept_of(space)?;
                     let _ = self.e2ee_forget(space);
                     return Ok(());
                 }

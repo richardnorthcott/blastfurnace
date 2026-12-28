@@ -631,6 +631,7 @@ impl Client {
                     s.forget_space(&space)?;
                     s.meta_set(&format!("left:{space}"), "1")
                 })?;
+                self.forget_kept_of(&space)?;
                 let _ = self.e2ee_forget(&space);
             }
         }
@@ -796,7 +797,7 @@ impl Client {
                 None
             };
             Ok(reason.map(|r| {
-                json!({ "post": post, "space": a.space, "title": r, "subtitle": title, "body": text(&ev.event.op), "seq": a.seq })
+                json!({ "post": post, "space": a.space, "title": r, "subtitle": title, "body": text(&ev.event.op), "seq": a.seq, "event": ev.id })
             }))
         })
     }
@@ -897,6 +898,9 @@ impl Client {
         } else {
             wait
         };
+        // A device's first sync reads the whole log: its notifications are
+        // old news, not worth keeping.
+        let first = self.with_store(|s| s.meta_get("cursor"))?.is_none();
         let mut out = match self.sync_once(wait) {
             // The address it signed in at doesn't answer here (away from the
             // tailnet, say): go on by another the server has.
@@ -905,52 +909,113 @@ impl Client {
             }
             r => r,
         }?;
-        self.hand_on_notes(&sess.account, &mut out, deliver)?;
+        self.hand_on_notes(&sess.account, &mut out, deliver, first)?;
         Ok(out)
     }
 
-    /// What quiet syncs kept for this account: (notifications, events
-    /// applied), or None when there's nothing.
-    fn kept(&self, account: &str) -> Result<Option<(Vec<Value>, u64)>> {
+    /// What quiet syncs kept for this account, or None when there's nothing.
+    fn kept(&self, account: &str) -> Result<Option<KeptForApp>> {
         Ok(self
             .with_store(|s| s.meta_get(KEPT_NOTES))?
             .and_then(|v| serde_json::from_str::<Value>(&v).ok())
             .filter(|v| v["account"] == account)
-            .map(|v| {
-                (
-                    v["notes"].as_array().cloned().unwrap_or_default(),
-                    v["applied"].as_u64().unwrap_or(0),
-                )
+            .map(|v| KeptForApp {
+                notes: v["notes"].as_array().cloned().unwrap_or_default(),
+                applied: v["applied"].as_u64().unwrap_or(0),
+                tools_down: v["tools_down_changed"].as_bool().unwrap_or(false),
+                caps: v["capabilities_changed"].as_bool().unwrap_or(false),
             })
-            .filter(|(n, a)| !n.is_empty() || *a > 0))
+            .filter(|k| !k.notes.is_empty() || k.applied > 0 || k.tools_down || k.caps))
+    }
+
+    /// A kept note whose event was deleted since, or whose space this
+    /// device has forgotten (left, removed), isn't shown.
+    fn still_there(&self, note: &Value) -> bool {
+        let Some(id) = note["event"].as_str() else {
+            return true;
+        };
+        self.with_store(|s| {
+            Ok(s.conn()
+                .query_row(
+                    "SELECT 1 FROM events WHERE id = ?1 AND redacted = 0
+                       AND space IN (SELECT id FROM spaces)",
+                    [id],
+                    |_| Ok(()),
+                )
+                .is_ok())
+        })
+        .unwrap_or(false)
+    }
+
+    /// Drops the kept notes of a space this device forgets.
+    pub(crate) fn forget_kept_of(&self, space: &str) -> Result<()> {
+        self.with_store(|s| {
+            let Some(mut v) = s
+                .meta_get(KEPT_NOTES)?
+                .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+            else {
+                return Ok(());
+            };
+            if let Some(n) = v["notes"].as_array_mut() {
+                n.retain(|x| x["space"] != space);
+            }
+            s.meta_set(KEPT_NOTES, &v.to_string())
+        })
     }
 
     /// A sync whose caller doesn't show its result (a quiet one) keeps its
-    /// notifications and how many events it applied; the next sync that
-    /// does show it hands them over, oldest first, and counts those events
-    /// in its `applied`, so the app knows to refresh. Kept for the account
-    /// they were made for only, and the newest [`KEPT_NOTES_MAX`] at most.
-    fn hand_on_notes(&self, account: &str, out: &mut Value, deliver: bool) -> Result<()> {
-        let new = out["notifications"].as_array().cloned().unwrap_or_default();
+    /// notifications, how many events it applied and whether the emergency
+    /// stop or the capabilities changed; the next sync that does show it
+    /// hands them over (notes oldest first, still-current ones only) and
+    /// counts those events in its `applied`, so the app knows to refresh.
+    /// Kept for the account they were made for only, and the newest
+    /// [`KEPT_NOTES_MAX`] notes at most. A quiet `first` sync (a new
+    /// device's, which reads the whole log) keeps no notes.
+    fn hand_on_notes(
+        &self,
+        account: &str,
+        out: &mut Value,
+        deliver: bool,
+        first: bool,
+    ) -> Result<()> {
+        let new = if first && !deliver {
+            vec![]
+        } else {
+            out["notifications"].as_array().cloned().unwrap_or_default()
+        };
         let applied = out["applied"].as_u64().unwrap_or(0);
+        let down = out["tools_down_changed"].as_bool().unwrap_or(false);
+        let caps = out["capabilities_changed"].as_bool().unwrap_or(false);
         let kept = self.kept(account)?;
         if deliver {
-            if let Some((mut all, was)) = kept {
+            if let Some(k) = kept {
+                let mut all: Vec<Value> = k
+                    .notes
+                    .into_iter()
+                    .filter(|n| self.still_there(n))
+                    .collect();
                 all.extend(new);
                 out["notifications"] = Value::Array(all);
-                out["applied"] = json!(applied + was);
+                out["applied"] = json!(applied + k.applied);
+                out["tools_down_changed"] = json!(down || k.tools_down);
+                out["capabilities_changed"] = json!(caps || k.caps);
                 self.with_store(|s| s.meta_delete(KEPT_NOTES))?;
             }
             return Ok(());
         }
-        if new.is_empty() && applied == 0 {
+        if new.is_empty() && applied == 0 && !down && !caps {
             return Ok(());
         }
-        let (mut all, was) = kept.unwrap_or_default();
+        let k = kept.unwrap_or_default();
+        let mut all = k.notes;
         all.extend(new);
         let skip = all.len().saturating_sub(KEPT_NOTES_MAX);
         let all: Vec<Value> = all.into_iter().skip(skip).collect();
-        let v = json!({"account": account, "notes": all, "applied": was + applied}).to_string();
+        let v = json!({
+            "account": account, "notes": all, "applied": k.applied + applied,
+            "tools_down_changed": k.tools_down || down, "capabilities_changed": k.caps || caps,
+        })
+        .to_string();
         self.with_store(|s| s.meta_set(KEPT_NOTES, &v))?;
         Ok(())
     }
@@ -1087,7 +1152,16 @@ impl Client {
 }
 
 /// Where notifications wait that a sync brought but nobody was shown.
-const KEPT_NOTES: &str = "kept_notifications";
+pub(crate) const KEPT_NOTES: &str = "kept_notifications";
+
+/// What quiet syncs kept for the next sync an app sees.
+#[derive(Default)]
+struct KeptForApp {
+    notes: Vec<Value>,
+    applied: u64,
+    tools_down: bool,
+    caps: bool,
+}
 /// The most kept: a device away for long shows the newest.
 const KEPT_NOTES_MAX: usize = 200;
 

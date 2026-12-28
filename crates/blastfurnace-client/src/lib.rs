@@ -633,6 +633,8 @@ impl Client {
         self.with_store(|s| {
             s.meta_delete("session")?;
             s.meta_delete(blastfurnace_engine::TOOLS_DOWN_KEY)?;
+            // Notification text, from encrypted spaces too.
+            s.meta_delete(crate::net::KEPT_NOTES)?;
             if wipe {
                 s.meta_delete("device_key")?;
                 let mut tables = Store::space_tables();

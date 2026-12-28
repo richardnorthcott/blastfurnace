@@ -6886,3 +6886,136 @@ fn no_caller_throws_away_a_syncs_notifications() {
     }
     assert!(bad.is_empty(), "use sync_quiet here: {bad:?}");
 }
+
+/// A new device's first sync, made quietly by signing in, reads old
+/// mentions: they aren't handed over later as new, but the app is told
+/// something changed.
+#[test]
+fn signing_in_on_a_new_device_keeps_no_old_mentions() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Osaka app", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Release notes", "body": "Draft"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    ok(&ken, json!({"action": "sync"}));
+    for i in 0..5 {
+        ok(
+            &ken,
+            json!({"action": "comment", "post": post, "body": format!("@aiko point {i}")}),
+        );
+    }
+    ok(&ken, json!({"action": "sync"}));
+    // Aiko signs in on a second device, with an empty library.
+    let laptop = client(&dir, "aiko-laptop");
+    ok(
+        &laptop,
+        json!({"action": "sign_in", "server": url, "handle": "aiko", "password": "correct horse battery"}),
+    );
+    let s = ok(&laptop, json!({"action": "sync"}));
+    let old = s["notifications"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["title"].as_str().unwrap_or("").contains("mentioned you"))
+        .count();
+    assert_eq!(old, 0, "{s}");
+    assert!(s["applied"].as_u64().unwrap() > 0, "{s}");
+}
+
+/// A kept mention whose comment is deleted before the app syncs isn't
+/// shown, and signing out leaves no kept notification text behind.
+#[test]
+fn kept_mentions_go_with_their_comment_and_at_sign_out() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let aiko = client(&dir, "aiko");
+    let ken = client(&dir, "ken");
+    ok(
+        &aiko,
+        json!({"action": "register", "server": url, "handle": "aiko", "name": "Aiko", "password": "correct horse battery"}),
+    );
+    ok(
+        &ken,
+        json!({"action": "register", "server": url, "handle": "ken", "name": "Ken", "password": "another long password"}),
+    );
+    let space = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Osaka app", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &aiko,
+        json!({"action": "add_member", "space": space, "handle": "ken"}),
+    );
+    let post = ok(
+        &aiko,
+        json!({"action": "post", "space": space, "title": "Release notes", "body": "Draft"}),
+    )["post"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(&aiko, json!({"action": "sync"}));
+    ok(&ken, json!({"action": "sync"}));
+    let mentioned = |v: &serde_json::Value| {
+        v["notifications"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["title"].as_str().unwrap_or("").contains("mentioned you"))
+            .count()
+    };
+    let c = ok(
+        &ken,
+        json!({"action": "comment", "post": post, "body": "@aiko wrong post, sorry"}),
+    )["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    aiko.sync_if_idle().unwrap();
+    ok(&ken, json!({"action": "delete", "target": c}));
+    let s = ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(mentioned(&s), 0, "{s}");
+
+    ok(
+        &ken,
+        json!({"action": "comment", "post": post, "body": "@aiko this one is real"}),
+    );
+    aiko.sync_if_idle().unwrap();
+    let kept = aiko
+        .with_store(|s| s.meta_get(crate::net::KEPT_NOTES))
+        .unwrap();
+    assert!(kept.is_some_and(|v| v.contains("this one is real")));
+    ok(&aiko, json!({"action": "sign_out"}));
+    let kept = aiko
+        .with_store(|s| s.meta_get(crate::net::KEPT_NOTES))
+        .unwrap();
+    assert!(kept.is_none());
+}
