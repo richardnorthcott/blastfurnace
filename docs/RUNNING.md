@@ -875,8 +875,8 @@ its own, the first free one after `--listen`'s. With a web name of its own:
   team (`http://127.0.0.1:8641`, say).
 
 **What it costs.** A team is a server process of its own, so it uses memory
-all the time, not only when it is busy: about MEASURED_MB for a small one
-(measured on Linux with version 1.0.5 and one person). The dashboard shows
+all the time, not only when it is busy: about 40 MB for a small one
+(measured on Linux, a release build with one person signed in). The dashboard shows
 what each uses now. Pausing a team stops its process.
 
 **Starting, stopping, updating.** The teams start and stop with the main

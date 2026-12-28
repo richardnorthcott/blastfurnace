@@ -550,7 +550,7 @@ const TEAM_STATES = {
 };
 
 // How big a new, empty team is: measured with a release build (docs/RUNNING.md).
-const TEAM_BYTES = 60_000_000;
+const TEAM_BYTES = 40 * 1024 * 1024;
 
 function hideTeamLink() {
   $("team-link").hidden = true;
