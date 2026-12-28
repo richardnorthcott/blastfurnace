@@ -523,29 +523,6 @@ fn read_password() -> Result<String> {
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
-#[cfg(test)]
-mod listen_tests {
-    use super::{can_bind, https_usable};
-
-    #[test]
-    fn a_saved_https_address_without_a_certificate_is_skipped() {
-        assert!(https_usable("0.0.0.0:443", false)
-            .unwrap_err()
-            .contains("no certificate"));
-        assert!(https_usable("not an address", true).is_err());
-        assert_eq!(https_usable("127.0.0.1:8443", true).unwrap().port(), 8443);
-    }
-
-    #[test]
-    fn an_address_in_use_is_not_offered() {
-        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let a = held.local_addr().unwrap();
-        assert!(can_bind(a).is_err());
-        drop(held);
-        assert!(can_bind(a).is_ok());
-    }
-}
-
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let at = At {
@@ -1412,5 +1389,28 @@ fn more_files() {
             l.rlim_cur = l.rlim_max.min(8192);
             libc::setrlimit(libc::RLIMIT_NOFILE, &l);
         }
+    }
+}
+
+#[cfg(test)]
+mod listen_tests {
+    use super::{can_bind, https_usable};
+
+    #[test]
+    fn a_saved_https_address_without_a_certificate_is_skipped() {
+        assert!(https_usable("0.0.0.0:443", false)
+            .unwrap_err()
+            .contains("no certificate"));
+        assert!(https_usable("not an address", true).is_err());
+        assert_eq!(https_usable("127.0.0.1:8443", true).unwrap().port(), 8443);
+    }
+
+    #[test]
+    fn an_address_in_use_is_not_offered() {
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = held.local_addr().unwrap();
+        assert!(can_bind(a).is_err());
+        drop(held);
+        assert!(can_bind(a).is_ok());
     }
 }
