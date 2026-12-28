@@ -260,6 +260,20 @@ fn take(s: &Store, account: &str, device: &str) -> Result<Vec<Value>> {
     Ok(out)
 }
 
+/// The account was limited to areas (`access.areas`), and none of them has
+/// jobs: nothing that waited may start, also not by itself should the
+/// account get everything back. Then its owner looks at each.
+pub(crate) fn close(s: &Store, account: &str) -> Result<()> {
+    s.conn().execute(
+        "UPDATE srv_jobs SET state = 'review', why = 'machine_off', claimed_at = NULL, updated_at = ?2
+         WHERE account = ?1 AND state IN ('waiting', 'taken')",
+        params![account, now_ms()],
+    )?;
+    s.conn()
+        .execute("DELETE FROM srv_job_machines WHERE account = ?1", [account])?;
+    Ok(())
+}
+
 fn waiting_review(s: &Store, account: &str) -> Result<i64> {
     Ok(s.conn().query_row(
         "SELECT count(*) FROM srv_jobs WHERE account = ?1 AND state = 'review'",

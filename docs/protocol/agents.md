@@ -1686,6 +1686,12 @@ machine if they get that far. `review` and `note` work: the device that
 answers one signs it again. `jobs_here` answers `approved` on any device, so
 an app can say so before someone writes.
 
+**An account limited to areas** ([admin.md](admin.md#accounts-limited-to-areas-accessareas))
+has no jobs: every request below answers `outside_areas`, its machines get
+none, and its devices delete the ones they kept. What was waiting when the
+limit was set goes to `review`, so if the account gets everything back,
+nothing starts by itself.
+
 **While tools are down** ([admin.md](admin.md#tools-down-tools_down)) no job
 is handed out. Waiting ones start once the order is lifted; a `now` job goes
 to `review`.

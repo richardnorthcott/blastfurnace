@@ -89,6 +89,17 @@ fn load(c: &Client) -> Result<Config> {
     }
 }
 
+/// Deletes the jobs this device kept, written here or seen: an account
+/// limited to areas has none.
+pub(crate) fn forget(c: &Client) -> Result<()> {
+    c.with_store(|s| {
+        for k in [HELD, SEEN, SEEN_MACHINES] {
+            s.meta_delete(k)?;
+        }
+        Ok(())
+    })
+}
+
 /// Whether this machine starts its owner's jobs.
 pub fn is_on(c: &Client) -> bool {
     load(c).is_ok_and(|x| x.on)
@@ -733,7 +744,9 @@ pub fn serve(c: &Client) -> Result<()> {
                     return Err(e);
                 }
                 eprintln!("blastfurnace: jobs: {m}");
-                std::thread::sleep(Duration::from_secs(5));
+                // An account limited to areas may get everything back.
+                let limited = m.contains("outside_areas");
+                std::thread::sleep(Duration::from_secs(if limited { 60 } else { 5 }));
             }
         }
     }

@@ -1876,19 +1876,20 @@ These features are specified, for now, only in the protocol reference
 `forge.gitcafe`, `forge.merge`, `forge.priority`, `forge.queue`,
 `forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
 `forge.swarms`, `forge.tasks`, `forge.write`, `forms`, `hosting`,
-`integrations`, `integrations.events`, `keywords`, `library`, `logs`, `machines.jobs`,
-`machines.search`, `mcp`, `mcp.remote`, `meetings`, `memory`, `mute`,
-`needs`, `noise`, `pairing`, `pins`, `pins.mine`, `portfolios`,
-`quotas`, `reach`, `receipts`, `recurring`, `reminders`, `routing`,
-`run.chat`, `saved`, `scheduled`, `scim`, `search`, `signin.code`,
-`signin.email`, `signin.mfa`, `signin.passkey`, `signin.sso`,
-`signup.git`, `slack`, `smelter`, `sms.send`, `space_export`, `spend`,
-`sprints`, `sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
-`tasks.subtask_rules`, `tasks.triage`, `tasks.versions`, `tasks.views`,
-`teams`, `terminals`, `time`, `tongs`, `tongs.kintone`, `tools`,
-`tools_down`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.owner_check`, `workflows.simulate`,
-`workflows.standing` and `workload`.
+`integrations`, `integrations.events`, `keywords`, `library`, `logs`,
+`machines.jobs`, `machines.search`, `mcp`, `mcp.remote`, `meetings`,
+`memory`, `mute`, `needs`, `noise`, `pairing`, `pins`, `pins.mine`,
+`portfolios`, `quotas`, `reach`, `receipts`, `recurring`, `reminders`,
+`routing`, `run.chat`, `saved`, `scheduled`, `scim`, `search`,
+`signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
+`signin.sso`, `signup.git`, `slack`, `smelter`, `sms.send`,
+`space_export`, `spend`, `sprints`, `sprints.schedule`, `status`,
+`t3code`, `tasks.numbers`, `tasks.subtask_rules`, `tasks.triage`,
+`tasks.versions`, `tasks.views`, `teams`, `terminals`, `time`, `tongs`,
+`tongs.kintone`, `tools`, `tools_down`, `translate`, `unfurl`,
+`usergroups`, `workflows.bellows`, `workflows.forms`,
+`workflows.owner_check`, `workflows.simulate`, `workflows.standing` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

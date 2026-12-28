@@ -381,3 +381,76 @@ fn a_job_written_offline_goes_with_the_next_sync() {
     assert_eq!(d.job(j["id"].as_str().unwrap())["state"], "waiting");
     assert_eq!(d.take()["started"][0]["job"], j["id"]);
 }
+
+#[test]
+fn an_account_limited_to_areas_has_no_jobs() {
+    let d = desk();
+    // Whoever registers first is the admin, so the jobs are Ken's.
+    let (ken, laptop) = (client(&d.dir, "ken"), client(&d.dir, "kens"));
+    ok(
+        &ken,
+        json!({"action": "register", "server": d.url, "handle": "ken", "name": "Ken", "password": PW}),
+    );
+    ok(
+        &ken,
+        json!({"action": "create_space", "name": "Shed", "kind": "closed"}),
+    );
+    pair(&ken, &laptop, &d.url);
+    let machine = laptop.require_session().unwrap().device;
+    ok(
+        &laptop,
+        json!({"action": "offer_node", "name": "Ken's", "runners": ["acp:claude"]}),
+    );
+    ok(&laptop, json!({"action": "jobs_here", "on": true}));
+    ok(&laptop, json!({"action": "jobs_take", "wait": 0}));
+    ok(&ken, json!({"action": "sync"}));
+    let ask = json!({"action": "job_add", "text": "Read the plans", "when": "wake", "agent": "scout", "machine": machine});
+    let id = ok(&ken, ask.clone())["id"].clone();
+    ok(&ken, json!({"action": "jobs"}));
+    ok(&ken, json!({"action": "job_machines"}));
+    let who = ken.require_session().unwrap().account;
+    let limit = |areas: Value| {
+        ok(
+            &d.phone,
+            json!({"action": "access_set", "account": who, "areas": areas, "leave": true}),
+        )
+    };
+    // Someone else in charge of the shed, so that he can be taken out.
+    let shed = ok(&ken, json!({"action": "spaces"}))[0]["id"].clone();
+    ok(
+        &ken,
+        json!({"action": "add_member", "space": shed, "handle": "aiko", "role": "owner"}),
+    );
+    assert!(limit(json!(["calendar", "support", "community"]))["areas"].is_array());
+    for (c, a) in [
+        (&ken, json!({"action": "jobs"})),
+        (&ken, json!({"action": "job_machines"})),
+        (&ken, ask),
+        (
+            &ken,
+            json!({"action": "job_answer", "job": id, "do": "run"}),
+        ),
+        (&laptop, json!({"action": "jobs_take", "wait": 0})),
+    ] {
+        let e = err(c, a);
+        assert!(e.to_string().contains("outside_areas"), "{e}");
+    }
+    // His devices keep nothing of them.
+    ok(&ken, json!({"action": "sync"}));
+    for k in ["jobs_held", "jobs_seen", "job_machines_seen"] {
+        assert!(ken.with_store(|s| s.meta_get(k)).unwrap().is_none(), "{k}");
+    }
+    // With everything back, nothing starts until he has looked at it.
+    ok(
+        &d.phone,
+        json!({"action": "reauthenticate", "password": PW}),
+    );
+    limit(Value::Null);
+    ok(&laptop, json!({"action": "sync"}));
+    let t = ok(&laptop, json!({"action": "jobs_take", "wait": 0}));
+    assert_eq!(
+        (&t["started"], &t["review"]),
+        (&json!([]), &json!(1)),
+        "{t}"
+    );
+}

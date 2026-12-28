@@ -66,11 +66,11 @@ do what the connection may not do itself.
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
-| `commands` | Let this computer run programs for others | denied | 10 |
+| `commands` | Let this computer run programs for others | denied | 12 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 72 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 90 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 51 |
+| `person` | Answer in a person's place | denied | 57 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools

@@ -70,6 +70,9 @@ impl Client {
                 let _ = self.e2ee_forget(&space);
             }
         }
+        if !v["areas"].is_null() {
+            crate::jobs::forget(self)?;
+        }
         // Last: stopped before here, the next sync does it again.
         let kept = json!({"account": sess.account, "rev": rev, "areas": v["areas"]});
         self.with_store(|s| s.meta_set(KEY, &kept.to_string()))?;
