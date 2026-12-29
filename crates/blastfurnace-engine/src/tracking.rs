@@ -32,6 +32,7 @@ pub struct TimeEntry {
     pub person: Person,
     pub task: Option<String>,
     pub task_title: Option<String>,
+    /// Empty, as its title, for time on the space itself.
     pub post: String,
     pub post_title: String,
     pub space: String,
@@ -39,8 +40,16 @@ pub struct TimeEntry {
     pub started_at: i64,
     /// For a running timer, the minutes so far.
     pub minutes: i64,
+    /// The day it counts for (`YYYY-MM-DD`), when only that is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub day: Option<String>,
     pub note: String,
     pub running: bool,
+    /// Who logged it, when that is someone else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logged_by: Option<Person>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brought: Option<crate::Brought>,
 }
 
 /// Which entries: all of them in the spaces the viewer is in, narrowed by
@@ -52,6 +61,8 @@ pub struct TimeFilter {
     pub person: Option<String>,
     pub since: Option<i64>,
     pub until: Option<i64>,
+    pub task: Option<String>,
+    pub post: Option<String>,
 }
 
 /// One line of a time report.
@@ -168,50 +179,64 @@ pub fn day_key(ms: i64, offset_minutes: i64) -> String {
 /// A person's (planned, logged) minutes by task, and their logged total.
 type PersonSums = (BTreeMap<String, (i64, i64)>, i64);
 
-type Raw = (
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-    String,
-    String,
-    i64,
-    Option<i64>,
-    String,
-);
+/// A time entry as it is stored.
+struct Raw {
+    id: String,
+    person: String,
+    space: String,
+    task: Option<String>,
+    task_title: Option<String>,
+    /// Empty for time on the space itself.
+    post: String,
+    post_title: String,
+    space_name: String,
+    started_at: i64,
+    minutes: Option<i64>,
+    note: String,
+    sent_by: Option<String>,
+    day: Option<String>,
+    origin: Option<String>,
+}
 
 impl Store {
+    /// Guests see only their own time: hours aren't for clients.
     fn time_rows(&self, viewer: &str, f: &TimeFilter) -> Result<Vec<Raw>> {
         let mut q = self.conn.prepare(
-            "SELECT e.id, e.person, e.space, e.task, t.title, e.post, p.title, s.name,
-                    e.started_at, e.minutes, e.note
+            "SELECT e.id, e.person, e.space, e.task, t.title, e.post, coalesce(p.title, ''), s.name,
+                    e.started_at, e.minutes, e.note, e.sent_by, e.day, e.origin
              FROM time_entries e
              JOIN members m ON m.space = e.space AND m.account = ?1
              JOIN spaces s ON s.id = e.space
-             JOIN posts p ON p.id = e.post
+             LEFT JOIN posts p ON p.id = e.post
              LEFT JOIN tasks t ON t.id = e.task
              WHERE e.deleted = 0 AND (?2 IS NULL OR e.space = ?2) AND (?3 IS NULL OR e.person = ?3)
                AND (?4 IS NULL OR e.started_at >= ?4) AND (?5 IS NULL OR e.started_at < ?5)
+               AND (?6 IS NULL OR e.task = ?6) AND (?7 IS NULL OR e.post = ?7)
+               AND (m.role != 'guest' OR e.person = ?1) AND (p.id IS NOT NULL OR e.post = '')
              ORDER BY e.started_at DESC, e.id",
         )?;
         let rows = q
-            .query_map(params![viewer, f.space, f.person, f.since, f.until], |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                    r.get(9)?,
-                    r.get(10)?,
-                ))
-            })?
+            .query_map(
+                params![viewer, f.space, f.person, f.since, f.until, f.task, f.post],
+                |r| {
+                    Ok(Raw {
+                        id: r.get(0)?,
+                        person: r.get(1)?,
+                        space: r.get(2)?,
+                        task: r.get(3)?,
+                        task_title: r.get(4)?,
+                        post: r.get(5)?,
+                        post_title: r.get(6)?,
+                        space_name: r.get(7)?,
+                        started_at: r.get(8)?,
+                        minutes: r.get(9)?,
+                        note: r.get(10)?,
+                        sent_by: r.get(11)?,
+                        day: r.get(12)?,
+                        origin: r.get(13)?,
+                    })
+                },
+            )?
             .collect::<Result<_, _>>()?;
         Ok(rows)
     }
@@ -228,41 +253,34 @@ impl Store {
         self.check_space(viewer, f.space.as_deref())?;
         let mut people: HashMap<String, Person> = HashMap::new();
         let mut out = Vec::new();
-        for (
-            id,
-            person,
-            space,
-            task,
-            task_title,
-            post,
-            post_title,
-            space_name,
-            started_at,
-            minutes,
-            note,
-        ) in self.time_rows(viewer, f)?
-        {
-            let p = match people.get(&person) {
-                Some(p) => p.clone(),
-                None => {
-                    let p = self.person(&person)?;
-                    people.insert(person, p.clone());
-                    p
+        for e in self.time_rows(viewer, f)? {
+            let mut who = |id: &str| -> Result<Person> {
+                if let Some(p) = people.get(id) {
+                    return Ok(p.clone());
                 }
+                let p = self.person(id)?;
+                people.insert(id.to_string(), p.clone());
+                Ok(p)
             };
             out.push(TimeEntry {
-                id,
-                person: p,
-                task,
-                task_title,
-                post,
-                post_title,
-                space,
-                space_name,
-                started_at,
-                minutes: counted(minutes, started_at, now),
-                note,
-                running: minutes.is_none(),
+                person: who(&e.person)?,
+                logged_by: match e.sent_by {
+                    Some(b) if b != e.person => Some(who(&b)?),
+                    _ => None,
+                },
+                minutes: counted(e.minutes, e.started_at, now),
+                running: e.minutes.is_none(),
+                brought: crate::origin::brought(e.origin),
+                id: e.id,
+                task: e.task,
+                task_title: e.task_title,
+                post: e.post,
+                post_title: e.post_title,
+                space: e.space,
+                space_name: e.space_name,
+                started_at: e.started_at,
+                day: e.day,
+                note: e.note,
             });
         }
         Ok(out)
@@ -288,6 +306,22 @@ impl Store {
         Ok(rows.next().transpose()?)
     }
 
+    /// One entry, if the viewer can see it.
+    pub fn time_entry(&self, viewer: &str, entry: &str, now: i64) -> Result<Option<TimeEntry>> {
+        let Some((space, person)) = self.time_entry_owner(viewer, entry)? else {
+            return Ok(None);
+        };
+        let f = TimeFilter {
+            space: Some(space),
+            person: Some(person),
+            ..Default::default()
+        };
+        Ok(self
+            .time_entries(viewer, &f, now)?
+            .into_iter()
+            .find(|e| e.id == entry))
+    }
+
     /// An entry's space and author, if the viewer can see it.
     pub fn time_entry_owner(&self, viewer: &str, entry: &str) -> Result<Option<(String, String)>> {
         let mut q = self.conn.prepare(
@@ -308,6 +342,7 @@ impl Store {
         &self,
         viewer: &str,
         space: Option<&str>,
+        person: Option<&str>,
         by: &str,
         since: i64,
         until: i64,
@@ -320,50 +355,42 @@ impl Store {
         ensure!(since < until, "since must be before until");
         let f = TimeFilter {
             space: space.map(str::to_string),
-            person: None,
+            person: person.map(str::to_string),
             since: Some(since),
             until: Some(until),
+            ..Default::default()
         };
         self.check_space(viewer, space)?;
         let mut sums: BTreeMap<String, (String, i64)> = BTreeMap::new();
         let mut names: HashMap<String, String> = HashMap::new();
-        for (
-            _,
-            person,
-            space,
-            task,
-            task_title,
-            post,
-            post_title,
-            space_name,
-            started_at,
-            minutes,
-            _,
-        ) in self.time_rows(viewer, &f)?
-        {
+        for e in self.time_rows(viewer, &f)? {
             let (key, label) = match by {
                 "person" => {
-                    let name = match names.get(&person) {
+                    let name = match names.get(&e.person) {
                         Some(n) => n.clone(),
                         None => {
-                            let n = self.person(&person)?.name;
-                            names.insert(person.clone(), n.clone());
+                            let n = self.person(&e.person)?.name;
+                            names.insert(e.person.clone(), n.clone());
                             n
                         }
                     };
-                    (person, name)
+                    (e.person, name)
                 }
-                "task" => match task {
-                    Some(t) => (t, task_title.unwrap_or_default()),
-                    None => (post, post_title),
+                "task" => match e.task {
+                    Some(t) => (t, e.task_title.unwrap_or_default()),
+                    // Time on the space itself is a line of its own.
+                    None if e.post.is_empty() => (e.space, e.space_name),
+                    None => (e.post, e.post_title),
                 },
-                "space" => (space, space_name),
+                "space" => (e.space, e.space_name),
                 _ => {
-                    let d = day_key(started_at, offset_minutes);
+                    let d = e
+                        .day
+                        .unwrap_or_else(|| day_key(e.started_at, offset_minutes));
                     (d.clone(), d)
                 }
             };
-            sums.entry(key).or_insert((label, 0)).1 += counted(minutes, started_at, now);
+            sums.entry(key).or_insert((label, 0)).1 += counted(e.minutes, e.started_at, now);
         }
         let mut rows: Vec<ReportRow> = sums
             .into_iter()
@@ -446,17 +473,15 @@ impl Store {
         }
         let f = TimeFilter {
             space: space.map(str::to_string),
-            person: None,
             since: Some(since),
             until: Some(until),
+            ..Default::default()
         };
-        for (_, person, _, task, _, _, _, _, started_at, minutes, _) in
-            self.time_rows(viewer, &f)?
-        {
-            let m = counted(minutes, started_at, now);
-            let p = people.entry(person).or_default();
+        for e in self.time_rows(viewer, &f)? {
+            let m = counted(e.minutes, e.started_at, now);
+            let p = people.entry(e.person).or_default();
             p.1 += m;
-            if let Some(t) = task.filter(|t| by_id.contains_key(t.as_str())) {
+            if let Some(t) = e.task.filter(|t| by_id.contains_key(t.as_str())) {
                 p.0.entry(t).or_insert((0, 0)).1 += m;
             }
         }

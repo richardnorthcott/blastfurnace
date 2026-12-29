@@ -312,7 +312,21 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Time tracking and workload.** Start and stop a timer on a task or
   post, or log time after the fact (signed, so it works offline), and see
   what each person has on over the next days from task estimates.
-  `time_start`, `time_stop`, `time_log`, `time_report`, `workload`.
+  `time_start`, `time_stop`, `time_log`, `time_report`, `workload`. Time
+  can also be logged for a day, on the project as a whole and for a
+  colleague (`time_edit`).
+- **How a project is going.** A hill chart of what is still being worked
+  out and what is being done, a gauge from 0 to 100 with on track, at risk
+  or off track, both with notes, a history and a post to talk about each
+  update; and every project's on one list. `hill_move`, `hills`,
+  `gauge_move`, `gauges`.
+- **Task lists.** Lists with a name, a note, a colour and an order, and
+  groups inside them. `task_lists`, `task_list_save`, `task_place`.
+- **Client approvals.** A client without an account approves a post, or
+  says not yet and why, from a link in a mail; the answer lands on the post
+  and each round is kept. `client_approval_ask`, `client_approvals`.
+- **Boosts.** Up to 16 characters of thanks under a post or comment, that
+  notify nobody. `boost`, `boosts_received`.
 - **Your coding-agent conversations.** On your own computer, read and
   search your Claude Code and Codex conversations and link them to the
   code they worked on; nothing is sent to the server, and agents can't

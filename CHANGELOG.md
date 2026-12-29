@@ -8,6 +8,23 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Hill charts and gauges** (features `hills`, `gauges`): where each piece
+  of a project is, from working out what to do to doing it, and how the
+  whole is going. Updates carry a note, keep their history and can have a
+  post. Guests see the gauge and not the hill.
+- **Task lists** (`tasks.lists`): lists and groups with a name, a note, a
+  colour and an order.
+- **Client approvals** (`approvals.clients`): someone without an account
+  approves a post, or says not yet, from a link in a mail.
+- **Boosts** (`boosts`): up to 16 characters under a post or comment.
+- **Timesheets** (`time` 2): time for a day, on the space itself and for a
+  colleague; entries can be changed. Guests now see only their own time.
+- **Calendar events that repeat** (`calendar.events`), are for some people
+  and have a post, and can be changed, the whole or one time. Repeating
+  community events now show every time on the team calendar, not only the
+  first.
+- **Work brought from another tool** says whose it was and when (`from`),
+  on time, boosts, hill and gauge updates, signed by the integration.
 - **Hidden admins** (feature `accounts.hidden`): a server admin can hide
   their own account from the rest of the team. It leaves the lists of people
   and members, and its online status, and what it wrote is shown as written

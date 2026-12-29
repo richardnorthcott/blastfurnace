@@ -2942,9 +2942,9 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                     )?;
                 }
             }
-            // An invitation's link isn't kept once it has gone (or won't).
+            // An invitation's or a client's link isn't kept once it has gone (or won't).
             s.conn().execute(
-                "UPDATE srv_mail_outbox SET text = '' WHERE id = ?1 AND purpose = 'invite' AND status != 'queued'",
+                "UPDATE srv_mail_outbox SET text = '' WHERE id = ?1 AND purpose IN ('invite', 'client_approval') AND status != 'queued'",
                 [&d.id],
             )?;
             Ok(())

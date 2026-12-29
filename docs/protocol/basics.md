@@ -80,6 +80,11 @@ Part of the [protocol reference](README.md).
 | `anchoring_set` | section? (counter, forecourt), mode? (off, marked, all), note? (see [Anchoring](#anchoring)) |
 | `time_set` | entry, task?, post?, started_at, minutes?, note? (see [Time tracking](#time-tracking-and-workload-time-workload)) |
 | `time_delete` | entry |
+| `time_add` | entry, person?, task?, post?, started_at, minutes, day?, note?, from? (see [Time tracking](#time-tracking-and-workload-time-workload)) |
+| `task_list_set` / `task_place` | see [Task lists](progress.md#task-lists-taskslists) |
+| `hill_set` / `hill_move` | see [Hill charts](progress.md#hill-charts-hills) |
+| `gauge_set` / `gauge_move` / `gauge_remove` | see [Gauges](progress.md#gauges-gauges) |
+| `boost_add` / `boost_remove` | see [Boosts](progress.md#boosts-boosts) |
 
 ### Cards (feature `cards`)
 
@@ -207,8 +212,9 @@ rules. Ids start `te_`.
 ```
 
 - An entry is on a task (`post`, when given, must be the task's post) or
-  on a post. There are no entries outside a space: for time of your own,
-  use a post in a space only you are in.
+  on a post; with `time_add`, also on the space itself. There are no
+  entries outside a space: for time of your own, use a space only you are
+  in.
 - `minutes` is 1 to 1440 (a day); left out, the entry is a running timer.
   `note` is at most 1000 bytes and is sealed in encrypted spaces.
 - `started_at` must be within a year before the event's `ts` and not
@@ -219,7 +225,25 @@ rules. Ids start `te_`.
   running in any space they are still in: one timer per person.
 - `time_delete` is for the entry's author, or anyone with `manage.posts`
   in the space (admins and owners by default).
-- Whoever is in a space sees its entries; nobody else does.
+- Whoever is in a space sees its entries, except guests, who see their
+  own; nobody else does.
+
+**Timesheets (`time` 2).** `time_add` writes finished time, also on the
+space itself (neither `task` nor `post`), for a day without a time of day,
+and for a colleague:
+
+```json
+{"kind": "time_add", "entry": "te_…", "person": "a_…", "started_at": 1797206400000, "minutes": 90, "day": "2026-12-14", "note": "Workshop"}
+```
+
+- `person` is a member of the space who isn't a guest; left out, it is
+  the author's own. Both may change or delete it, and rows say who logged
+  it (`logged_by`).
+- `day` is a date with no time zone, and `started_at` its midnight in UTC.
+  Reports by day count it on that day whatever the reader's `utc_offset`.
+- `minutes` is 1 to 1440; time an integration brings with
+  [`from`](progress.md) may be up to 60,000, as other tools have no limit.
+- Sent again with the same `entry`, it replaces the entry.
 
 **Estimates.** `task_set` gains `estimate_minutes` (1 to 100000). Like
 `start`, left out it keeps the task's estimate, so older apps that re-save
@@ -238,10 +262,11 @@ anyone's, which goes in the audit log.
 | --- | --- |
 | `time_start {task or post, note?}` | `{entry, event, pending, stopped}`: stops the running timer first, if any (`stopped` is what `time_stop` answers) |
 | `time_stop` | `{entry, minutes, event, pending}`: minutes are rounded to the nearest, 1 to 1440 |
-| `time_log {task or post, minutes, at?, note?}` | `{entry, event, pending}`; `at` is when the time began, by default `minutes` ago |
+| `time_log {task or post or space, minutes, at?, day?, person?, note?}` | `{entry, event, pending}`; `at` is when the time began, by default `minutes` ago; a space, `day` and `person` need `time` 2 |
+| `time_edit {id, minutes?, at?, day?, person?, task or post or space?, note?}` | `{entry, event, pending}`; what is left out stays (`time` 2) |
 | `time_entries {space?, person?, since?, until?}` | `[{id, person, task, task_title, post, post_title, space, space_name, started_at, minutes, note, running}]`, newest first; `since` and `until` (not included) bound `started_at`; a running timer counts the minutes so far |
 | `time_delete {id}` | `{event, pending}` |
-| `time_report {space?, by, since, until, utc_offset?}` | `[{key, label, minutes}]`. `by`: `person` (key an account id, label the name), `task` (a task id and title; time on a post without a task is keyed by the post's id and title), `space`, or `day` (`YYYY-MM-DD`, `utc_offset` minutes east of UTC, in date order). The others come most minutes first |
+| `time_report {space?, person?, by, since, until, utc_offset?}` | `[{key, label, minutes}]`. `by`: `person` (key an account id, label the name), `task` (a task id and title; time on a post without a task is keyed by the post's id and title), `space`, or `day` (`YYYY-MM-DD`, `utc_offset` minutes east of UTC, in date order). The others come most minutes first |
 | `workload {space?, since, until}` | `[{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]` |
 | `workload_capacity_set {person?, minutes_per_week}` | `{person, minutes_per_week}` |
 

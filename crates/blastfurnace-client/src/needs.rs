@@ -60,6 +60,18 @@ pub(crate) fn check_action(c: &Client, action: &str) -> Result<()> {
     }
 }
 
+/// [`check`] for an action that only sometimes needs a feature's newer
+/// version.
+pub(crate) fn feature(c: &Client, name: &str, version: u32) -> Result<()> {
+    match features::NEEDS
+        .iter()
+        .find(|n| n.feature == name && n.version == version)
+    {
+        Some(n) => check(c, n),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn check(c: &Client, n: &Needs) -> Result<()> {
     let Some(sess) = c.session()? else {
         return Ok(());

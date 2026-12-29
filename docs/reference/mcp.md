@@ -51,16 +51,16 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 223 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 61 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 232 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 64 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 28 |
-| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 36 |
+| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 47 |
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 13 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
-| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 15 |
+| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 17 |
 | `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 121 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
@@ -158,12 +158,33 @@ don't edit by hand.
 | `task_find` | `{key, space?}` | the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found |  | read-only | yes | yes |
 | `task_depend` | `{task, waits_for, lag_days?, remove?}` | make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused | `tasks` |  | no | yes |
 | `gantt` | `{space}` | what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late, waiting, version and later (put off), and the space's goals and versions |  | read-only | yes | yes |
+| `task_lists` | `{space?, archived?}` | the task lists of a space (feature tasks.lists), in order, groups after the list they are in: [{id, space, name, note, color, parent, position, post, archived, tasks: {total, done}, hill, created_by, updated_at}]; tasks says which list each task is in (list, list_position) |  | read-only | yes | yes |
+| `task_list_save` | `{list?, space, name, note?, color?, parent?, before?, last?, archived?, discuss?}` | make a task list (space and name) or change one (list; left out keeps, null clears). parent makes it a group inside that list; before (a list) or last: true moves it; color is #rrggbb; discuss: true gives it a post to talk about it on -> {list, post} | `tasks` |  | yes | yes |
+| `task_list_remove` | `{list}` | take a task list away; its tasks stay, in no list | `tasks` |  | no | yes |
+| `task_place` | `{task, list, before?}` | put a task in a list, last or right before another task of it; list: null takes it out | `tasks` |  | no | yes |
+| `hill` | `{space}` | a space's hill chart (feature hills): {space, space_name, items: [{id, kind: list\|task\|version, ref, name, color, position, moved_at, tasks: {total, done}}], updated_at, stale, latest: update\|null, updates}; position is 0 (not begun) over 50 (the top: it is clear what to do) to 100 (done); stale after two weeks without a move; guests are refused |  | read-only | yes | yes |
+| `hills` |  | Every hill chart in your spaces, the freshest first; those not moved for three months are left out |  | read-only | no | yes |
+| `hill_history` | `{space, before?, limit?}` | a hill's moves, newest first: [{id, by, at, note, edited_at, post, comments, dots: [{item, name, position, was}]}]: each has the whole hill as it was then |  | read-only | yes | yes |
+| `hill_track` | `{space, list or task or version, off?}` | put a task list, a task or a version on the hill, or take it off (off: true); put back, it is where it was -> {item, on} | `tasks` |  | yes | yes |
+| `hill_move` | `{space, positions: {item: 0-100}, note?, tell?: [handles], discuss?, title?}` | move pieces of the hill and say why. tell mentions people on a post made for the update, and discuss: true makes that post without telling anyone -> {update, post} | `tasks` |  | yes | yes |
+| `hill_note` | `{update, note?, tell?, discuss?, title?}` | change the note of your own move, or give any move a post to talk about it on (discuss: true) -> {post} | `tasks` |  | no | yes |
+| `gauge` | `{space}` | how the project is going (feature gauges): {space, space_name, on, latest: {id, by, at, position: 0-100, status: on_track\|at_risk\|off_track, note, edited_at, post, comments}\|null, updates} |  | read-only | yes | yes |
+| `gauges` |  | Every gauge in your spaces that says something: off track first, then at risk, then on track |  | read-only | no | yes |
+| `gauge_history` | `{space, before?, limit?}` | a gauge's updates, newest first |  | read-only | yes | yes |
+| `gauge_set` | `{space, on}` | show a space's gauge or hide it (space admins); projects show theirs unless hidden | `tasks` |  | yes | yes |
+| `gauge_move` | `{space, position, status?, note?, tell?, discuss?, title?}` | say how far along the project is and how it is going; tell and discuss as hill_move -> {update, post} | `tasks` |  | yes | yes |
+| `gauge_note` | `{update, note?, tell?, discuss?, title?}` | change the note of your own gauge update (what it says of the project stays), or give any a post to talk about it on -> {post} | `tasks` |  | no | yes |
+| `gauge_remove` | `{update}` | take a gauge update back: your own, or anyone's with manage.posts | `tasks` |  | no | yes |
+| `boost` | `{target, text}` | say up to 16 characters about a post or comment (feature boosts); shown under it with your name, and nobody is notified -> {boost}. Posts and comments list theirs as boosts: [{id, by, at, text, mine}] |  |  | no | yes |
+| `boost_remove` | `{boost}` | take a boost back: your own, or anyone's with manage.posts |  |  | no | yes |
+| `boosts_received` | `{before?, limit?}` | the boosts others gave you, newest first: [{id, by, at, text, space, post, post_title, comment, about}] |  | read-only | no | yes |
 | `time_start` | `{task or post, note?}` | start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped) | `tasks` |  | no | yes |
 | `time_stop` |  | Stop your running timer; answers {entry, minutes} (rounded, 1 to 1440) | `tasks` |  | no | yes |
-| `time_log` | `{task or post, minutes, at?, note?}` | log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago | `tasks` |  | no | yes |
-| `time_entries` | `{space?, person?, since?, until?}` | time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, minutes, note, running}]; since and until (ms) bound started_at; a running timer counts the minutes so far |  | read-only | yes | yes |
+| `time_log` | `{task or post or space, minutes, at?, day?, person?, note?}` | log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago, or day (YYYY-MM-DD) when only that matters; on the space itself, for a day or for someone else (person; not a guest) needs feature time 2 | `tasks` |  | no | yes |
+| `time_edit` | `{id, minutes?, at?, day?, person?, task or post or space?, note?}` | change a stopped time entry (left out keeps): your own, one you logged, or anyone's with manage.posts | `tasks` |  | no | yes |
+| `time_entries` | `{space?, person?, task?, post?, since?, until?}` | time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, day?, minutes, note, running, logged_by?}]; post is empty for time on the space itself; guests see only their own; since and until (ms) bound started_at; a running timer counts the minutes so far |  | read-only | yes | yes |
 | `time_delete` | `{id}` | delete a time entry: your own, or anyone's with manage.posts in its space | `tasks` |  | no | yes |
-| `time_report` | `{space?, by: person\|task\|space\|day, since, until, utc_offset?}` | minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC |  | read-only | yes | yes |
+| `time_report` | `{space?, person?, by: person\|task\|space\|day, since, until, utc_offset?}` | minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post, and time on a space by the space; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC |  | read-only | yes | yes |
 | `workload` | `{space?, since, until}` | per person, [{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]: each open task's estimate is spread evenly from start to due (only a due date or only a start: all on that day; neither: left out) and the part in the range is planned; logged is time entries in the range; capacity is the weekly capacity scaled to the range, null if unset or offline |  | read-only | yes | yes |
 | `workload_capacity_set` | `{person?, minutes_per_week}` | how many minutes a week someone can work (0-10080, null clears); yourself, or anyone if you're a server admin | `tasks` |  | no | yes |
 | `goal` | `{space or goal, title?, description?, target?, owner?, status?: on_track\|at_risk\|off_track\|done, progress?, archived?}` | make a goal (space and title) or change one (goal; fields left out keep); target in ms; progress 0-100 sets it by hand, null works it out from linked tasks | `tasks` |  | no | yes |
@@ -212,8 +233,9 @@ don't edit by hand.
 | `library_delete` | `{path}` | Maesters only |  | destructive | no | yes |
 | `maesters` |  | Who looks after the Library |  | read-only | no | yes |
 | `calendar` | `{from?: 2026-12-14, days?: 14, space?}` | the team's events and the calendars it brought in |  | read-only | yes | yes |
-| `calendar_add` | `{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?}` |  |  |  | yes | yes |
-| `calendar_delete` | `{id}` |  |  | destructive | no | yes |
+| `calendar_add` | `{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?, repeat?, people?: [handles], post?, discuss?, tell?}` | (repeat, people, post and discuss: feature calendar.events) -> {id, post?}. repeat is {every: day\|week\|month\|year, interval?, days?: [mon..sun], month_day?, week?: 1-4 or -1 for the last, until?: 2027-03-31, count?}; discuss makes a post to talk about it, which mentions people unless tell is false |  |  | yes | yes |
+| `calendar_change` | `{id, only?, ...}` | change an event, giving all of it as for calendar_add; only: true with the id of one time of a repeating event makes that time an event of its own (whoever added it, or a checker) -> {id} |  |  | no | yes |
+| `calendar_delete` | `{id, only?}` | only: true with the id of one time of a repeating event leaves out that time |  | destructive | no | yes |
 | `calendars` |  | Calendars brought in from Google, Outlook, iCloud or a CalDAV server |  | read-only | no | yes |
 | `calendar_disconnect` | `{id}` |  | `manage_space` | destructive | no | yes |
 | `resources` | `{space?}` | (feature calendar.resources): rooms, vehicles and other things people book: [{id, kind: room\|vehicle\|other, name, space, location, capacity, feed, bookable, ics_url}] |  | read-only | yes | yes |
@@ -305,6 +327,9 @@ don't edit by hand.
 | `workflow_runs` | `{id}` | the last 50 runs and what each step did |  | read-only | no | yes |
 | `workflow_run` | `{id, post?, input?}` | run it now (space admins) | `agents` |  | yes | yes |
 | `workflow_simulate` | `{id?, space?, workflow?, event?, post?}` | try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins) |  | read-only | yes | yes |
+| `client_approvals` | `{space?, post?, state?: pending\|approved\|declined\|cancelled}` | approvals asked of clients (feature approvals.clients), newest first -> {approvals: [{id, space, post, title, state, round, client: {email, name}, cc, due_at, late, asked_by, asked_at, answered_at, seen_at, mailed_at, link_copied, changed (the post is no longer what the client was shown), notes: [{at, round, who: client\|team, name, what: asked\|again\|approved\|declined\|reply\|cancelled\|copied, text}], brought?: {from, url}}], can_mail}; not for guests or agents |  | read-only | yes | yes |
+| `client_approval_ask` | `{post, email, name?, cc?: [handles], due_at?, lang?: en\|ja, message?}` | ask someone outside the team, who needs no account, to approve a post: they are mailed a link to a page with the post as it is now, where they answer yes or not yet and write back; answers go on the post -> the approval, with mail: sent\|no_mail\|suppressed\|limited (no_mail: get the link with client_approval_do and send it yourself) | `outside` |  | yes | yes |
+| `client_approval_do` | `{id, do: again\|remind\|reply\|cancel\|link\|new_link\|set, text?, due_at?, cc?}` | again shows the client the post as it is now and asks anew; reply writes to them; link answers {link} to send another way (kept on record: whoever has it can answer); new_link ends the old one; set changes the day and who is told | `outside` |  | no | yes |
 | `daily_reports` | `{space?}` | a space's daily reports (feature daily_reports) -> {settings: {on, days, ask_at, due_at, time_zone, who, questions, automatic, language}, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting\|sent\|none, how?: person\|automatic\|basecamp, comment}]}, basecamp: {connections, question?: {connection, id, title, project, url, error?}, me: {connected, name?, error?}}}; only space admins see who hasn't sent. Without space: your own open ones -> [{space, space_name, day, post, due_at, ready, automatic}] |  | read-only | yes | yes |
 | `daily_reports_set` | `{space, on?, days?: [mon…sun], ask_at?, due_at?, time_zone?, who?: [handle] (empty: everyone but guests and agents), questions? (up to 5; empty: the standard three), automatic?: whether people may have theirs sent by itself, language?}` | space admins ask people each chosen day what they did; each left out keeps -> as daily_reports | `manage_space` |  | yes | yes |
 | `daily_reports_ask` | `{space}` | space admins ask for today's reports now, not at the set time -> as daily_reports | `manage_space` |  | yes | yes |

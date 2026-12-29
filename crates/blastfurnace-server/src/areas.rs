@@ -339,6 +339,9 @@ const OPEN: &[(&[&str], &[&str])] = &[
             "GET /v1/personal",
             "PUT /v1/personal/prefs",
             // What anyone reaches without an account.
+            "GET /v1/public/approval",
+            "POST /v1/public/approval",
+            "GET /v1/public/approval/file/{id}",
             "GET /v1/public/apps",
             "GET /v1/public/communities",
             "GET /v1/public/communities/{space}",
@@ -363,6 +366,7 @@ const OPEN: &[(&[&str], &[&str])] = &[
             "GET /v1/public/join/{code}",
             "GET /v1/public/join/{code}/stamp",
             "GET /v1/public/teams",
+            "GET /approve",
             "GET /desk/{slug}",
             "GET /desk/{slug}/sdk.js",
             "GET /desk/{slug}/widget.js",
@@ -388,6 +392,7 @@ const OPEN: &[(&[&str], &[&str])] = &[
             "GET /v1/calendar",
             "DELETE /v1/calendar/events",
             "POST /v1/calendar/events",
+            "PUT /v1/calendar/events",
             "DELETE /v1/calendar/feeds",
             "GET /v1/calendar/feeds",
             "POST /v1/calendar/feeds",
@@ -571,6 +576,8 @@ fn allowed_op(op: &Op) -> bool {
         | Op::CommentEdit { .. }
         | Op::Branch { .. }
         | Op::React { .. }
+        | Op::BoostAdd { .. }
+        | Op::BoostRemove { .. }
         | Op::Attach { .. }
         | Op::Delete { .. }
         | Op::ListSet { .. }
@@ -598,6 +605,14 @@ fn allowed_op(op: &Op) -> bool {
         | Op::GoalLink { .. }
         | Op::TimeSet { .. }
         | Op::TimeDelete { .. }
+        | Op::TimeAdd { .. }
+        | Op::TaskListSet { .. }
+        | Op::TaskPlace { .. }
+        | Op::HillSet { .. }
+        | Op::HillMove { .. }
+        | Op::GaugeSet { .. }
+        | Op::GaugeMove { .. }
+        | Op::GaugeRemove { .. }
         | Op::ViewSet { .. }
         | Op::ViewFollow { .. }
         | Op::SignoffSet { .. }
@@ -1076,6 +1091,8 @@ const CLOSED: &[&str] = &[
     "/v1/budget",
     "/v1/changes",
     "/v1/changes/",
+    "/v1/client-approvals",
+    "/v1/client-approvals/",
     "/v1/channels/",
     "/v1/commissions",
     "/v1/commissions/",

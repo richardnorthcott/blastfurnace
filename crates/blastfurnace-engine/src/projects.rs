@@ -621,7 +621,18 @@ impl Store {
             [task],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        let place: Option<(String, i64)> = self
+            .conn()
+            .query_row(
+                "SELECT list, position FROM task_places WHERE task = ?1",
+                [task],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (list, list_position) = place.map_or((None, 0), |(l, p)| (Some(l), p));
         Ok(TaskWorkRow {
+            list,
+            list_position,
             sprint,
             status_id,
             status_name,
@@ -807,6 +818,9 @@ pub struct TaskWorkRow {
     /// (`tasks.versions`).
     pub version: Option<String>,
     pub version_name: Option<String>,
+    /// The task list it is in, and its place there (`tasks.lists`).
+    pub list: Option<String>,
+    pub list_position: i64,
     /// Put off: it, or what it's part of, waits for a later version.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub later: bool,

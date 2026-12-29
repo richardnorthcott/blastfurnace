@@ -146,6 +146,9 @@ pub struct PostCard {
     pub unread_comments: i64,
     pub latest: Vec<CommentPreview>,
     pub reactions: Vec<ReactionSum>,
+    /// What people said of it in a few words (feature `boosts`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boosts: Vec<crate::Boost>,
     pub open_tasks: i64,
     pub active_runs: i64,
     pub branched_from: Option<String>,
@@ -190,6 +193,9 @@ pub struct CommentNode {
     pub copied_from: Option<String>,
     pub unread: bool,
     pub reactions: Vec<ReactionSum>,
+    /// What people said of it in a few words (feature `boosts`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boosts: Vec<crate::Boost>,
     pub blocks: Vec<Block>,
     /// Replies below the depth limit, opened as a focused view.
     pub hidden_replies: i64,
@@ -569,10 +575,12 @@ impl Store {
                 agent,
                 avatar: Avatar::of(avatar),
             },
+            // `name:` and a name is someone from another tool with no
+            // account here (see `progress.rs`).
             None => Person {
                 id: id.to_string(),
                 handle: id.to_string(),
-                name: id.to_string(),
+                name: id.strip_prefix("name:").unwrap_or(id).to_string(),
                 agent: false,
                 avatar: None,
             },
@@ -755,6 +763,7 @@ impl Store {
             unread_comments,
             latest,
             reactions: self.reactions(viewer, &raw.id)?,
+            boosts: self.boosts_on(viewer, &raw.id)?,
             heat: self.heat(&raw.id, blastfurnace_proto::now_ms())?,
             open_tasks,
             active_runs,
@@ -1158,6 +1167,7 @@ impl Store {
             comments.push(CommentNode {
                 via: comment_vias.get(&id).cloned(),
                 reactions: self.reactions(viewer, &id)?,
+                boosts: self.boosts_on(viewer, &id)?,
                 blocks: if deleted == 0 {
                     blocks_of(&body)
                 } else {

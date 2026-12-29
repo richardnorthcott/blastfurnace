@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
+<title>Approval</title>
+<style>
+:root{color-scheme:light dark;--bg:#1b1714;--card:#26201b;--ink:#efe6dc;--dim:#b5a698;--ember:#e8762c;--on:#1b1714;--line:#4a3f35;--ok:#7fc08a;--no:#f0a35e}
+@media (prefers-color-scheme:light){:root{--bg:#f6f1ea;--card:#fffaf4;--ink:#2a221c;--dim:#6a5d52;--ember:#b4500f;--on:#fff;--line:#d9cbbb;--ok:#2f7a3d;--no:#9a4a06}}
+*{box-sizing:border-box}body{margin:0;font:16px/1.6 -apple-system,system-ui,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:720px;margin:0 auto;padding:32px 20px 64px}h1{margin:4px 0 8px;font-size:28px;line-height:1.25;overflow-wrap:anywhere}
+.dim{color:var(--dim)}.small{font-size:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin:16px 0;overflow-wrap:anywhere}
+.card h2,.card h3{line-height:1.3;margin:18px 0 6px;font-size:19px}.card h2:first-child,.card p:first-child{margin-top:0}
+pre{overflow:auto;background:var(--bg);padding:10px;border-radius:8px;font-size:14px}
+figure{margin:14px 0}img{max-width:100%;border-radius:8px;display:block}figcaption{font-size:14px;color:var(--dim)}
+.file{display:flex;gap:12px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:10px 0}
+label{display:block;margin:0 0 6px;font-weight:600}textarea{width:100%;min-height:96px;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--dim);background:var(--bg);color:var(--ink);resize:vertical}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+button{font:inherit;font-weight:600;min-height:44px;padding:9px 18px;border-radius:9px;border:1px solid var(--dim);background:transparent;color:var(--ink);cursor:pointer}
+button.go{background:var(--ember);border-color:var(--ember);color:var(--on)}button[disabled]{opacity:.5;cursor:default}
+button:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--ember);outline-offset:2px}
+.state{font-weight:600}.approved{color:var(--ok)}.declined{color:var(--no)}
+.note{border-top:1px solid var(--line);padding:12px 0}.note p{margin:4px 0 0;white-space:pre-wrap}.err{color:var(--no)}a{color:var(--ember)}
+</style></head><body><main>
+<p class="dim small" id="server"></p><h1 id="title">…</h1><p class="dim" id="who"></p><p class="state" id="state" role="status"></p>
+<div id="all" hidden>
+<section class="card" id="body"></section>
+<section class="card" id="files" hidden></section>
+<section class="card" id="answer"><label for="text" id="textl"></label><textarea id="text" maxlength="5000"></textarea>
+<div class="row"><button class="go" id="yes"></button><button id="no"></button><button id="say"></button></div><p id="status" role="status" class="dim"></p></section>
+<section class="card" id="notes" hidden></section>
+</div></main><script>
+"use strict";
+const $=id=>document.getElementById(id),token=new URLSearchParams(location.hash.slice(1)).get("t")||"";
+const W={en:{by:(n)=>n+" asks for your approval.",due:d=>"Please answer by "+d+".",text:"Say something (you can leave this empty)",yes:"Yes, I approve this",no:"Not yet",say:"Only send my comment",
+approved:"You approved this.",declined:"You answered: not yet. You can still approve it.",files:"Files",get:"Download",talk:"What was said",thanks:"Thank you. The team has your answer.",sent:"Sent.",sending:"Sending…",
+gone:"This link isn't valid any more. Ask whoever sent it for a new one.",changed:"This was changed since you opened it. Here is the new version; please read it before you answer.",empty:"Write something first.",
+w:{asked:"asked for approval",again:"changed it and asked again",approved:"approved",declined:"not yet",reply:"wrote",cancelled:"withdrew it"}},
+ja:{by:(n)=>n+"さんが承認をお願いしています。",due:d=>"期限："+d,text:"コメント（空欄でもかまいません）",yes:"承認します",no:"まだ承認できません",say:"コメントだけ送る",
+approved:"承認済みです。",declined:"「まだ承認できません」と回答しました。あとから承認することもできます。",files:"ファイル",get:"ダウンロード",talk:"これまでのやりとり",thanks:"ありがとうございます。回答をチームに伝えました。",sent:"送信しました。",sending:"送信中…",
+gone:"このリンクは無効になりました。送ってくれた方に新しいリンクをお願いしてください。",changed:"開いたあとに内容が変更されました。新しい内容を確認してから回答してください。",empty:"コメントを入力してください。",
+w:{asked:"承認をお願いしました",again:"変更して、もう一度お願いしました",approved:"承認しました",declined:"まだ承認していません",reply:"コメントしました",cancelled:"取り下げました"}}};
+let w=(navigator.language||"").startsWith("ja")?W.ja:W.en,v=null;
+function el(t,a,...k){const e=document.createElement(t);for(const[n,x]of Object.entries(a||{})){if(n==="text")e.textContent=x;else e.setAttribute(n,x)}for(const x of k)if(x!=null)e.append(x);return e}
+async function call(path,o={}){const r=await fetch(path,{...o,headers:{"content-type":"application/json","x-approval-token":token}});
+ if(!r.ok){const d=await r.json().catch(()=>({}));const e=new Error(d.error||r.statusText);e.status=r.status;throw e}return r}
+// Everything goes in as text; only these few marks become elements.
+function inline(p,t){const re=/(\*\*([^*]+)\*\*)|(`([^`]+)`)|(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\))|(https?:\/\/[^\s<>()]+)/g;let i=0,m;
+ while((m=re.exec(t))){p.append(t.slice(i,m.index));if(m[1])p.append(el("strong",{text:m[2]}));else if(m[3])p.append(el("code",{text:m[4]}));
+  else p.append(el("a",{href:m[7]||m[8],rel:"noreferrer noopener",target:"_blank",text:m[6]||m[8]}));i=re.lastIndex}p.append(t.slice(i));return p}
+function words(box,t){box.textContent="";let list=null,code=null,para=null;
+ for(const l of t.split(/\r?\n/)){
+  if(/^```/.test(l)){if(code){code=null}else{code=el("pre");box.append(code)}list=para=null;continue}
+  if(code){code.append(l+"\n");continue}
+  const h=l.match(/^(#{1,6})\s+(.*)/),b=l.match(/^\s*(?:([-*+])|\d+[.)])\s+(.*)/);
+  if(!l.trim()){list=para=null}
+  else if(h){box.append(inline(el(h[1].length<2?"h2":"h3"),h[2]));list=para=null}
+  else if(b){const k=b[1]?"UL":"OL";if(!list||list.tagName!==k){list=el(k);box.append(list)}list.append(inline(el("li"),b[2]));para=null}
+  else{if(para)para.append(el("br"));else{para=el("p");box.append(para);list=null}inline(para,l)}}}
+const day=t=>new Date(t).toLocaleDateString(v.lang,{year:"numeric",month:"long",day:"numeric",timeZone:"UTC"}),when=t=>new Date(t).toLocaleString(v.lang,{dateStyle:"medium",timeStyle:"short"});
+async function files(){const box=$("files");box.textContent="";box.hidden=!v.files.length;if(box.hidden)return;box.append(el("h2",{text:w.files}));
+ for(const f of v.files){const get=async()=>(await call("/v1/public/approval/file/"+encodeURIComponent(f.id))).blob();
+  const b=el("button",{text:w.get,"aria-label":w.get+": "+f.name}),err=el("span",{class:"err small"});
+  b.onclick=async()=>{b.disabled=true;err.textContent="";try{const u=URL.createObjectURL(await get());const a=el("a",{href:u,download:f.name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),6e4)}catch(e){err.textContent=e.message}b.disabled=false};
+  if(/^image\/(png|jpeg|gif|webp)$/.test(f.mime)&&f.size<25e6){const i=el("img",{alt:f.name}),g=el("figure",{},i);box.append(g);get().then(x=>{i.src=URL.createObjectURL(x)}).catch(()=>g.remove())}
+  box.append(el("div",{class:"file"},el("span",{text:f.name}),err,b))}}
+function show(){w=W[v.lang]||W.en;document.documentElement.lang=v.lang;document.title=v.title;$("server").textContent=v.server;$("title").textContent=v.title;
+ $("who").textContent=w.by(v.asked_by)+(v.due_at&&v.state==="pending"?" "+w.due(day(v.due_at)):"");
+ $("state").textContent=v.state==="pending"?"":w[v.state]+" "+(v.answered_at?when(v.answered_at):"");$("state").className="state "+v.state;
+ words($("body"),v.body||v.title);$("textl").textContent=w.text;$("yes").textContent=w.yes;$("no").textContent=w.no;$("say").textContent=w.say;
+ $("yes").hidden=v.state==="approved";$("no").hidden=v.state!=="pending";
+ const n=$("notes");n.textContent="";n.hidden=!v.notes.length;n.append(el("h2",{text:w.talk}));
+ for(const x of v.notes){const d=el("div",{class:"note"},el("strong",{text:x.name}),el("span",{class:"dim small",text:" "+w.w[x.what]+" · "+when(x.at)}));if(x.text)d.append(el("p",{text:x.text}));n.append(d)}
+ $("all").hidden=false}
+const gone=()=>{$("title").textContent=w.gone;$("all").hidden=true;$("who").textContent=$("state").textContent=""};
+async function send(a){const st=$("status"),t=$("text").value.trim(),bs=["yes","no","say"].map($);if(!a&&!t){st.textContent=w.empty;$("text").focus();return}
+ bs.forEach(b=>b.disabled=true);st.className="dim";st.textContent=w.sending;
+ try{v=await(await call("/v1/public/approval",{method:"POST",body:JSON.stringify({answer:a,text:t,round:v.round})})).json();$("text").value="";show();st.textContent=a?w.thanks:w.sent}
+ catch(e){if(e.status===404)gone();else if(e.message.startsWith("conflict")){const r=v.round;await load();st.className="err";st.textContent=v&&v.round!==r?w.changed:e.message.replace(/^\w+: /,"")}else{st.className="err";st.textContent=e.message}}
+ bs.forEach(b=>b.disabled=false)}
+async function load(){try{v=await(await call("/v1/public/approval")).json();show();files()}catch(e){if(e.status===404)gone();else $("title").textContent=e.message}}
+$("yes").onclick=()=>send("approve");$("no").onclick=()=>send("not_yet");$("say").onclick=()=>send("");load();
+</script></body></html>

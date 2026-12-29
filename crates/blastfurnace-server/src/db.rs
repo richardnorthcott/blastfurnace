@@ -141,6 +141,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::hidden::SCHEMA)?;
     s.conn().execute_batch(crate::routing::SCHEMA)?;
     s.conn().execute_batch(crate::forms::SCHEMA)?;
+    s.conn().execute_batch(crate::client_approvals::SCHEMA)?;
     crate::files::migrate(s)?;
     s.conn().execute_batch(crate::tools::SCHEMA)?;
     s.conn().execute_batch(crate::skills::SCHEMA)?;
@@ -234,6 +235,13 @@ pub fn migrate(s: &Store) -> Result<()> {
         // A person's own calendar link (calendar.personal): only they see it.
         ("srv_cal_feeds", "private", "INTEGER NOT NULL DEFAULT 0"),
         ("srv_cal_feeds", "person", "TEXT"),
+        // Events that repeat, and who and what post they go with
+        // (calendar.events): the rule, the days left out, account ids.
+        ("srv_cal_events", "repeat", "TEXT NOT NULL DEFAULT ''"),
+        ("srv_cal_events", "skips", "TEXT NOT NULL DEFAULT '[]'"),
+        ("srv_cal_events", "people", "TEXT NOT NULL DEFAULT '[]'"),
+        ("srv_cal_events", "post", "TEXT"),
+        ("srv_cal_events", "origin", "TEXT"),
         // What agents may change through an MCP server, whose sign-in it
         // uses, and which of its tools only read.
         ("srv_mcp", "changes", "TEXT NOT NULL DEFAULT 'allow'"),

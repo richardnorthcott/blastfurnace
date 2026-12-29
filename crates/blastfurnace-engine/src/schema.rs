@@ -907,6 +907,106 @@ CREATE INDEX project_versions_space ON project_versions(space);
 ALTER TABLE tasks ADD COLUMN version TEXT;
 CREATE INDEX tasks_version ON tasks(version);
 "#,
+    // 32: documents and their versions (feature `docs`), on their own
+    // branch. Whichever is merged second fills this in, or closes the gap.
+    "",
+    // 33: task lists (`tasks.lists`), hill charts (`hills`), gauges
+    // (`gauges`), boosts (`boosts`), and time logged for others or on the
+    // space itself (`time` 2; `post` is then ''). `by` is whose it is, `sent_by` who
+    // signed it, `origin` where an integration brought it from.
+    r#"
+CREATE TABLE task_lists(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    name TEXT NOT NULL,
+    note TEXT NOT NULL,
+    color TEXT NOT NULL,
+    parent TEXT,
+    position INTEGER NOT NULL,
+    post TEXT,
+    archived INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX task_lists_space ON task_lists(space, position);
+CREATE INDEX task_lists_parent ON task_lists(parent);
+CREATE TABLE task_places(
+    task TEXT PRIMARY KEY,
+    list TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+CREATE INDEX task_places_list ON task_places(list, position);
+CREATE TABLE hill_items(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ref TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    was INTEGER NOT NULL DEFAULT 0,
+    moved_at INTEGER,
+    moved_seq INTEGER,
+    removed INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX hill_items_space ON hill_items(space);
+CREATE TABLE hill_updates(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    dots TEXT NOT NULL,
+    note TEXT NOT NULL,
+    post TEXT,
+    edited_at INTEGER,
+    origin TEXT,
+    sent_by TEXT NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX hill_updates_space ON hill_updates(space, at);
+CREATE TABLE gauges(
+    space TEXT PRIMARY KEY,
+    shown INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE TABLE gauge_updates(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    note TEXT NOT NULL,
+    post TEXT,
+    edited_at INTEGER,
+    removed INTEGER NOT NULL DEFAULT 0,
+    origin TEXT,
+    sent_by TEXT NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX gauge_updates_space ON gauge_updates(space, at);
+CREATE TABLE boosts(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    target TEXT NOT NULL,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    removed INTEGER NOT NULL DEFAULT 0,
+    origin TEXT,
+    sent_by TEXT NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX boosts_target ON boosts(target);
+CREATE INDEX boosts_space ON boosts(space);
+CREATE INDEX events_boost_target ON events(json_extract(json, '$.event.op.target'))
+    WHERE kind = 'boost_add';
+ALTER TABLE time_entries ADD COLUMN sent_by TEXT;
+ALTER TABLE time_entries ADD COLUMN day TEXT;
+ALTER TABLE time_entries ADD COLUMN origin TEXT;
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

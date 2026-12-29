@@ -1350,6 +1350,20 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
                 "forbidden: another company's runs are theirs to change"
             );
         }
+        Op::BoostRemove { boost: id } | Op::GaugeRemove { update: id } if mine.is_some() => {
+            let by: Option<String> = s
+                .conn()
+                .query_row(
+                    "SELECT by FROM boosts WHERE id = ?1 UNION ALL SELECT by FROM gauge_updates WHERE id = ?1",
+                    [id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            ensure!(
+                by.is_none_or(|b| home_of(s, &b).is_ok_and(|h| h == mine)),
+                "forbidden: moderating another company's words is the host's"
+            );
+        }
         Op::Delete { target } | Op::PostEdit { post: target, .. } if mine.is_some() => {
             if let Some(o) = author_of(s, target)? {
                 ensure!(
@@ -1382,6 +1396,13 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
         | Op::PollVote { .. }
         | Op::TimeSet { .. }
         | Op::TimeDelete { .. }
+        | Op::TimeAdd { .. }
+        | Op::TaskListSet { .. }
+        | Op::TaskPlace { .. }
+        | Op::HillSet { .. }
+        | Op::HillMove { .. }
+        | Op::GaugeMove { .. }
+        | Op::BoostAdd { .. }
         | Op::TaskLink { .. }
         | Op::ViewSet { .. }
         | Op::ViewFollow { .. }
@@ -1476,6 +1497,12 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::CommissionReview { .. }
         | Op::SprintSet { .. }
         | Op::VersionSet { .. }
+        | Op::TaskListSet { .. }
+        | Op::HillSet { .. }
+        | Op::HillMove { .. }
+        | Op::GaugeSet { .. }
+        | Op::GaugeMove { .. }
+        | Op::GaugeRemove { .. }
         | Op::SprintScheduleSet { .. }
         | Op::TaskRulesSet { .. }
         | Op::TriageSet { .. }
@@ -1523,7 +1550,22 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::RunSet { post, .. } => post_visible(s, post, from, 0)?,
         Op::Branch { from_post, .. } => post_visible(s, from_post, from, 0)?,
         Op::CommentEdit { comment, .. } => on(comment)?,
-        Op::React { target, .. } | Op::Delete { target } | Op::Attach { target, .. } => on(target)?,
+        Op::React { target, .. }
+        | Op::Delete { target }
+        | Op::Attach { target, .. }
+        | Op::BoostAdd { target, .. } => on(target)?,
+        Op::BoostRemove { boost } => {
+            let target: Option<String> = s
+                .conn()
+                .query_row("SELECT target FROM boosts WHERE id = ?1", [boost], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            match target {
+                Some(t) => on(&t)?,
+                None => false,
+            }
+        }
         // A version is the space's, like the goal; a task or post isn't.
         Op::GoalLink { target, .. } => {
             let version = s
@@ -1553,7 +1595,8 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         Op::MlsCommit { .. } => true,
         Op::SpaceHighSecurity {} | Op::MemberVerify { .. } => true,
         // Time goes with the post it is on (deleted entries keep their row).
-        Op::TimeSet { task, post, .. } => {
+        // What is on no post is the host's own.
+        Op::TimeSet { task, post, .. } | Op::TimeAdd { task, post, .. } => {
             let post = match (post, task) {
                 (Some(p), _) => Some(p.clone()),
                 (None, Some(t)) => s
@@ -1567,7 +1610,7 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
                 None => false,
             }
         }
-        Op::TaskTriage { task, .. } => {
+        Op::TaskTriage { task, .. } | Op::TaskPlace { task, .. } => {
             let post: Option<String> = s
                 .conn()
                 .query_row("SELECT post FROM tasks WHERE id = ?1", [task], |r| r.get(0))

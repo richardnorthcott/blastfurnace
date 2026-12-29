@@ -165,12 +165,33 @@ pub const ACTIONS: &[Action] = &[
     ("task_find", "{key, space?}: the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found", &[Cap::ReadMessages]),
     ("task_depend", "{task, waits_for, lag_days?, remove?}: make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused", &[Cap::ModifyTasks]),
     ("gantt", "{space}: what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late, waiting, version and later (put off), and the space's goals and versions", &[Cap::ReadMessages]),
+    ("task_lists", "{space?, archived?}: the task lists of a space (feature tasks.lists), in order, groups after the list they are in: [{id, space, name, note, color, parent, position, post, archived, tasks: {total, done}, hill, created_by, updated_at}]; tasks says which list each task is in (list, list_position)", &[Cap::ReadMessages]),
+    ("task_list_save", "{list?, space, name, note?, color?, parent?, before?, last?, archived?, discuss?}: make a task list (space and name) or change one (list; left out keeps, null clears). parent makes it a group inside that list; before (a list) or last: true moves it; color is #rrggbb; discuss: true gives it a post to talk about it on -> {list, post}", &[Cap::ModifyTasks]),
+    ("task_list_remove", "{list}: take a task list away; its tasks stay, in no list", &[Cap::ModifyTasks]),
+    ("task_place", "{task, list, before?}: put a task in a list, last or right before another task of it; list: null takes it out", &[Cap::ModifyTasks]),
+    ("hill", "{space}: a space's hill chart (feature hills): {space, space_name, items: [{id, kind: list|task|version, ref, name, color, position, moved_at, tasks: {total, done}}], updated_at, stale, latest: update|null, updates}; position is 0 (not begun) over 50 (the top: it is clear what to do) to 100 (done); stale after two weeks without a move; guests are refused", &[Cap::ReadMessages]),
+    ("hills", "Every hill chart in your spaces, the freshest first; those not moved for three months are left out", &[Cap::ReadMessages]),
+    ("hill_history", "{space, before?, limit?}: a hill's moves, newest first: [{id, by, at, note, edited_at, post, comments, dots: [{item, name, position, was}]}]: each has the whole hill as it was then", &[Cap::ReadMessages]),
+    ("hill_track", "{space, list or task or version, off?}: put a task list, a task or a version on the hill, or take it off (off: true); put back, it is where it was -> {item, on}", &[Cap::ModifyTasks]),
+    ("hill_move", "{space, positions: {item: 0-100}, note?, tell?: [handles], discuss?, title?}: move pieces of the hill and say why. tell mentions people on a post made for the update, and discuss: true makes that post without telling anyone -> {update, post}", &[Cap::ModifyTasks]),
+    ("hill_note", "{update, note?, tell?, discuss?, title?}: change the note of your own move, or give any move a post to talk about it on (discuss: true) -> {post}", &[Cap::ModifyTasks]),
+    ("gauge", "{space}: how the project is going (feature gauges): {space, space_name, on, latest: {id, by, at, position: 0-100, status: on_track|at_risk|off_track, note, edited_at, post, comments}|null, updates}", &[Cap::ReadMessages]),
+    ("gauges", "Every gauge in your spaces that says something: off track first, then at risk, then on track", &[Cap::ReadMessages]),
+    ("gauge_history", "{space, before?, limit?}: a gauge's updates, newest first", &[Cap::ReadMessages]),
+    ("gauge_set", "{space, on}: show a space's gauge or hide it (space admins); projects show theirs unless hidden", &[Cap::ModifyTasks]),
+    ("gauge_move", "{space, position, status?, note?, tell?, discuss?, title?}: say how far along the project is and how it is going; tell and discuss as hill_move -> {update, post}", &[Cap::ModifyTasks]),
+    ("gauge_note", "{update, note?, tell?, discuss?, title?}: change the note of your own gauge update (what it says of the project stays), or give any a post to talk about it on -> {post}", &[Cap::ModifyTasks]),
+    ("gauge_remove", "{update}: take a gauge update back: your own, or anyone's with manage.posts", &[Cap::ModifyTasks]),
+    ("boost", "{target, text}: say up to 16 characters about a post or comment (feature boosts); shown under it with your name, and nobody is notified -> {boost}. Posts and comments list theirs as boosts: [{id, by, at, text, mine}]", &[Cap::PublishMessages]),
+    ("boost_remove", "{boost}: take a boost back: your own, or anyone's with manage.posts", &[Cap::PublishMessages]),
+    ("boosts_received", "{before?, limit?}: the boosts others gave you, newest first: [{id, by, at, text, space, post, post_title, comment, about}]", &[Cap::ReadMessages]),
     ("time_start", "{task or post, note?}: start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped)", &[Cap::ModifyTasks]),
     ("time_stop", "Stop your running timer; answers {entry, minutes} (rounded, 1 to 1440)", &[Cap::ModifyTasks]),
-    ("time_log", "{task or post, minutes, at?, note?}: log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago", &[Cap::ModifyTasks]),
-    ("time_entries", "{space?, person?, since?, until?}: time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, minutes, note, running}]; since and until (ms) bound started_at; a running timer counts the minutes so far", &[Cap::ReadMessages]),
+    ("time_log", "{task or post or space, minutes, at?, day?, person?, note?}: log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago, or day (YYYY-MM-DD) when only that matters; on the space itself, for a day or for someone else (person; not a guest) needs feature time 2", &[Cap::ModifyTasks]),
+    ("time_edit", "{id, minutes?, at?, day?, person?, task or post or space?, note?}: change a stopped time entry (left out keeps): your own, one you logged, or anyone's with manage.posts", &[Cap::ModifyTasks]),
+    ("time_entries", "{space?, person?, task?, post?, since?, until?}: time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, day?, minutes, note, running, logged_by?}]; post is empty for time on the space itself; guests see only their own; since and until (ms) bound started_at; a running timer counts the minutes so far", &[Cap::ReadMessages]),
     ("time_delete", "{id}: delete a time entry: your own, or anyone's with manage.posts in its space", &[Cap::ModifyTasks]),
-    ("time_report", "{space?, by: person|task|space|day, since, until, utc_offset?}: minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC", &[Cap::ReadMessages]),
+    ("time_report", "{space?, person?, by: person|task|space|day, since, until, utc_offset?}: minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post, and time on a space by the space; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC", &[Cap::ReadMessages]),
     ("workload", "{space?, since, until}: per person, [{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]: each open task's estimate is spread evenly from start to due (only a due date or only a start: all on that day; neither: left out) and the part in the range is planned; logged is time entries in the range; capacity is the weekly capacity scaled to the range, null if unset or offline", &[Cap::ReadMessages]),
     ("workload_capacity_set", "{person?, minutes_per_week}: how many minutes a week someone can work (0-10080, null clears); yourself, or anyone if you're a server admin", &[Cap::ModifyTasks]),
     ("goal", "{space or goal, title?, description?, target?, owner?, status?: on_track|at_risk|off_track|done, progress?, archived?}: make a goal (space and title) or change one (goal; fields left out keep); target in ms; progress 0-100 sets it by hand, null works it out from linked tasks", &[Cap::ModifyTasks]),
@@ -234,8 +255,9 @@ pub const ACTIONS: &[Action] = &[
     ("maesters", "Who looks after the Library", &[Cap::ReadMessages]),
     ("set_maester", "{handle, on}: server admins only", &[Cap::ManageAdministrators]),
     ("calendar", "{from?: 2026-12-14, days?: 14, space?}: the team's events and the calendars it brought in", &[Cap::ReadMessages]),
-    ("calendar_add", "{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering|guildhall|council|huddle|event|deadline, space?, location?, notes?}", &[Cap::PublishMessages]),
-    ("calendar_delete", "{id}", &[Cap::PublishMessages]),
+    ("calendar_add", "{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering|guildhall|council|huddle|event|deadline, space?, location?, notes?, repeat?, people?: [handles], post?, discuss?, tell?} (repeat, people, post and discuss: feature calendar.events) -> {id, post?}. repeat is {every: day|week|month|year, interval?, days?: [mon..sun], month_day?, week?: 1-4 or -1 for the last, until?: 2027-03-31, count?}; discuss makes a post to talk about it, which mentions people unless tell is false", &[Cap::PublishMessages]),
+    ("calendar_change", "{id, only?, ...}: change an event, giving all of it as for calendar_add; only: true with the id of one time of a repeating event makes that time an event of its own (whoever added it, or a checker) -> {id}", &[Cap::PublishMessages]),
+    ("calendar_delete", "{id, only?}: only: true with the id of one time of a repeating event leaves out that time", &[Cap::PublishMessages]),
     ("calendars", "Calendars brought in from Google, Outlook, iCloud or a CalDAV server", &[Cap::ReadMessages]),
     ("calendar_connect", "{name, kind: ics|caldav, url, username?, password?, space?, private?, subject?: {kind: person|room|vehicle|other, name, account?}} (feature calendar.subjects): private: true is a calendar link only you see, such as a teammate's or an outside person's published iCal (webcal://, https://) link; anyone may add one, with no space. subject says whose or what calendar it is; account links a person's to a teammate. Otherwise: Master Smiths", &[Cap::ManageCredentials]),
     ("calendar_disconnect", "{id}", &[Cap::ManageSpace]),
@@ -350,6 +372,9 @@ pub const ACTIONS: &[Action] = &[
     ("workflow_runs", "{id}: the last 50 runs and what each step did", &[Cap::ReadMessages]),
     ("workflow_run", "{id, post?, input?}: run it now (space admins)", &[Cap::StartAgents]),
     ("workflow_simulate", "{id?, space?, workflow?, event?, post?}: try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins)", &[Cap::ReadMessages]),
+    ("client_approvals", "{space?, post?, state?: pending|approved|declined|cancelled}: approvals asked of clients (feature approvals.clients), newest first -> {approvals: [{id, space, post, title, state, round, client: {email, name}, cc, due_at, late, asked_by, asked_at, answered_at, seen_at, mailed_at, link_copied, changed (the post is no longer what the client was shown), notes: [{at, round, who: client|team, name, what: asked|again|approved|declined|reply|cancelled|copied, text}], brought?: {from, url}}], can_mail}; not for guests or agents", &[Cap::ReadMessages]),
+    ("client_approval_ask", "{post, email, name?, cc?: [handles], due_at?, lang?: en|ja, message?}: ask someone outside the team, who needs no account, to approve a post: they are mailed a link to a page with the post as it is now, where they answer yes or not yet and write back; answers go on the post -> the approval, with mail: sent|no_mail|suppressed|limited (no_mail: get the link with client_approval_do and send it yourself)", &[Cap::ActOutside]),
+    ("client_approval_do", "{id, do: again|remind|reply|cancel|link|new_link|set, text?, due_at?, cc?}: again shows the client the post as it is now and asks anew; reply writes to them; link answers {link} to send another way (kept on record: whoever has it can answer); new_link ends the old one; set changes the day and who is told", &[Cap::ActOutside]),
     ("daily_reports", "{space?}: a space's daily reports (feature daily_reports) -> {settings: {on, days, ask_at, due_at, time_zone, who, questions, automatic, language}, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting|sent|none, how?: person|automatic|basecamp, comment}]}, basecamp: {connections, question?: {connection, id, title, project, url, error?}, me: {connected, name?, error?}}}; only space admins see who hasn't sent. Without space: your own open ones -> [{space, space_name, day, post, due_at, ready, automatic}]", &[Cap::ReadMessages]),
     ("daily_reports_set", "{space, on?, days?: [mon…sun], ask_at?, due_at?, time_zone?, who?: [handle] (empty: everyone but guests and agents), questions? (up to 5; empty: the standard three), automatic?: whether people may have theirs sent by itself, language?}: space admins ask people each chosen day what they did; each left out keeps -> as daily_reports", &[Cap::ManageSpace]),
     ("daily_reports_me", "{space, automatic?, include?: [space], away_until?: YYYY-MM-DD or \"\"}: your own choices: have your report sent by itself when it's due (off unless you turn it on), other spaces of yours it may draw on, and the last day you're away -> as daily_reports", &[Cap::OwnSettings, Cap::PersonsDecision]),
@@ -2191,7 +2216,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let space = s(r, "space")?;
             c.with_store(|st| Ok(serde_json::to_value(st.gantt(&sess.account, space, now_ms())?)?))
         }
-        "time_start" | "time_stop" | "time_log" | "time_entries" | "time_delete" | "time_report"
+        "time_start" | "time_stop" | "time_log" | "time_edit" | "time_entries" | "time_delete" | "time_report"
         | "workload" | "workload_capacity_set" => crate::timework::act(c, action, r),
         "goal" => {
             let sess = c.require_session()?;
@@ -2443,6 +2468,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "signoffs" | "signoff_request" | "signoff_change" | "signoff_answer" | "signoff_policies" | "signoff_policy" => crate::signoffs::action(c, action, r),
         "card_action" => dispatch_inner(c, &crate::cards::press(c, r)?),
         "automod" | "automod_held" | "automod_review" | "ban" | "can" | "emoji" | "emoji_add" | "emoji_remove" | "event" | "event_create" | "event_rsvp" | "events" | "kick" | "mod_log" | "permissions" | "poll" | "poll_close" | "poll_create" | "poll_vote" | "role_assign" | "role_set" | "roles" | "server_emoji_add" | "set_automod" | "slow_mode" | "timeout" | "unban" | "untimeout" | "warn" => crate::moderation::run(c, action, r),
+        "task_lists" | "task_list_save" | "task_list_remove" | "task_place" | "hill" | "hills" | "hill_history" | "hill_track" | "hill_move" | "hill_note" | "gauge" | "gauges" | "gauge_history" | "gauge_set" | "gauge_move" | "gauge_note" | "gauge_remove" | "boost" | "boost_remove" | "boosts_received" => crate::progress::act(c, action, r),
         "react" => {
             let target = s(r, "target")?;
             let space = c.space_of_target(target)?;
@@ -3145,6 +3171,44 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             }
             c.post(&sess, "/v1/daily-reports/basecamp/sign_in", &json!({"space": space, "code": os(r, "code")}))
         }
+        "client_approvals" => {
+            let sess = c.require_session()?;
+            let q: Vec<String> = ["space", "post", "state"]
+                .iter()
+                .filter_map(|k| os(r, k).map(|v| format!("{k}={}", pct(&v))))
+                .collect();
+            c.get(
+                &sess,
+                &format!("/v1/client-approvals?{}", q.join("&")),
+                Duration::from_secs(20),
+            )
+        }
+        "client_approval_ask" | "client_approval_do" => {
+            let sess = c.require_session()?;
+            let mut b = r.clone();
+            if let Some(cc) = r["cc"].as_array() {
+                b["cc"] = cc
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|p| c.account_id(p))
+                    .collect::<Result<Vec<_>>>()?
+                    .into();
+            }
+            let path = match action {
+                "client_approval_ask" => {
+                    s(r, "post")?;
+                    s(r, "email")?;
+                    "/v1/client-approvals".to_string()
+                }
+                _ => {
+                    s(r, "do")?;
+                    format!("/v1/client-approvals/{}", pct(s(r, "id")?))
+                }
+            };
+            let v = c.post(&sess, &path, &b)?;
+            let _ = c.sync_if_idle();
+            Ok(v)
+        }
         "daily_reports_ask" => {
             let sess = c.require_session()?;
             c.post(&sess, "/v1/daily-reports/ask", &json!({"space": s(r, "space")?}))
@@ -3570,7 +3634,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             }
             Ok(v)
         }
-        "calendar" | "calendar_add" | "calendar_delete" | "calendars" | "calendar_connect" | "calendar_disconnect" | "calendar_link" => {
+        "calendar" | "calendar_add" | "calendar_change" | "calendar_delete" | "calendars" | "calendar_connect" | "calendar_disconnect" | "calendar_link" => {
             let sess = c.require_session()?;
             let t = std::time::Duration::from_secs(30);
             match action {
@@ -3584,17 +3648,39 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                     }
                     c.get(&sess, &format!("/v1/calendar?{}", q.join("&")), t)
                 }
-                "calendar_add" => {
+                "calendar_add" | "calendar_change" => {
+                    let new = ["repeat", "people", "post", "discuss"];
+                    if new.iter().any(|k| r.get(*k).is_some_and(|v| !v.is_null() && *v != false)) {
+                        crate::needs::feature(c, "calendar.events", 1)?;
+                    }
                     let mut body = r.clone();
                     if let Some(o) = body.as_object_mut() {
-                        o.remove("action");
+                        for k in ["action", "id", "only", "discuss", "tell"] {
+                            o.remove(k);
+                        }
                         if let Some(Value::String(x)) = o.get("all_day").cloned() {
                             o.insert("all_day".into(), json!(x == "true"));
                         }
                     }
-                    c.post(&sess, "/v1/calendar/events", &body)
+                    let only = if r["only"] == true { "&only=true" } else { "" };
+                    if action == "calendar_change" {
+                        let at = format!("/v1/calendar/events?id={}{only}", pct(s(r, "id")?));
+                        return c.put(&sess, &at, &body);
+                    }
+                    let mut out = c.post(&sess, "/v1/calendar/events", &body)?;
+                    if r["discuss"] == true && os(r, "post").is_none() {
+                        let post = crate::progress::event_thread(c, s(r, "space")?, r)?;
+                        body["post"] = json!(post);
+                        let id = out["id"].as_str().unwrap_or_default().to_string();
+                        c.put(&sess, &format!("/v1/calendar/events?id={}", pct(&id)), &body)?;
+                        out["post"] = json!(post);
+                    }
+                    Ok(out)
                 }
-                "calendar_delete" => c.delete(&sess, &format!("/v1/calendar/events?id={}", pct(s(r, "id")?))),
+                "calendar_delete" => {
+                    let only = if r["only"] == true { "&only=true" } else { "" };
+                    c.delete(&sess, &format!("/v1/calendar/events?id={}{only}", pct(s(r, "id")?)))
+                }
                 "calendars" => c.get(&sess, "/v1/calendar/feeds", t),
                 "calendar_connect" => {
                     let mut body = r.clone();

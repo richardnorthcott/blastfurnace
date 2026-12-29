@@ -81,7 +81,7 @@ impl Srv {
         c
     }
 
-    fn invite(&self, admin: &Client, handle: &str) -> Client {
+    pub(crate) fn invite(&self, admin: &Client, handle: &str) -> Client {
         let code = ok(admin, json!({"action": "invite"}))["code"].clone();
         let c = self.client(handle);
         ok(
@@ -91,7 +91,7 @@ impl Srv {
         c
     }
 
-    fn sql(&self, q: &str) -> String {
+    pub(crate) fn sql(&self, q: &str) -> String {
         self.srv
             .with_store(|s| {
                 Ok(s.conn()
@@ -102,7 +102,7 @@ impl Srv {
     }
 
     /// Runs a statement, such as one that makes something old.
-    fn exec(&self, q: &str) {
+    pub(crate) fn exec(&self, q: &str) {
         self.srv
             .with_store(|s| Ok(s.conn().execute_batch(q)?))
             .unwrap();
@@ -122,13 +122,13 @@ impl Srv {
 
 /// The relay: keeps what it is sent; while `hold` is set it doesn't answer.
 #[derive(Clone)]
-struct Relay {
+pub(crate) struct Relay {
     url: String,
     sent: Arc<Mutex<Vec<Value>>>,
     hold: Arc<AtomicBool>,
 }
 
-fn relay() -> Relay {
+pub(crate) fn relay() -> Relay {
     let sent: Arc<Mutex<Vec<Value>>> = Arc::default();
     let hold = Arc::new(AtomicBool::new(false));
     let (s2, h2) = (sent.clone(), hold.clone());
@@ -149,7 +149,7 @@ fn relay() -> Relay {
 }
 
 impl Relay {
-    fn connect(&self, admin: &Client) -> String {
+    pub(crate) fn connect(&self, admin: &Client) -> String {
         ok(
             admin,
             json!({"action": "set_channel_adapter", "kind": "email", "send_url": format!("{}/send", self.url), "from": "furnace@mail.example.com"}),
@@ -160,7 +160,7 @@ impl Relay {
     }
 
     /// The `n`th mail (from 1) to an address.
-    fn mail(&self, to: &str, n: usize) -> Value {
+    pub(crate) fn mail(&self, to: &str, n: usize) -> Value {
         for _ in 0..200 {
             let all = self.to(to);
             if all.len() >= n {
@@ -171,7 +171,7 @@ impl Relay {
         panic!("no mail {n} to {to}");
     }
 
-    fn to(&self, to: &str) -> Vec<Value> {
+    pub(crate) fn to(&self, to: &str) -> Vec<Value> {
         let all = self.sent.lock().unwrap();
         all.iter().filter(|m| m["to"] == to).cloned().collect()
     }

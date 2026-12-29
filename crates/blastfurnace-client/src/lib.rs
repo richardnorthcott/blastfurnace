@@ -47,6 +47,7 @@ mod needs;
 mod net;
 mod newer;
 mod onboarding;
+mod progress;
 mod projects;
 mod reach;
 mod readsync;
@@ -111,6 +112,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("anchoring.receipts", 1),
     ("anchoring.switches", 1),
     ("anchoring.verification", 1),
+    ("approvals.clients", 1),
     ("apps", 1),
     ("apps.commands", 1),
     ("apps.mentions", 1),
@@ -122,10 +124,12 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("bellows", 1),
     ("bellows.digest", 1),
     ("bellows.when_build", 1),
+    ("boosts", 1),
     ("branching", 1),
     ("budgets", 1),
     ("calendar", 1),
     ("calendar.bookings", 1),
+    ("calendar.events", 1),
     ("calendar.free", 1),
     ("calendar.resources", 1),
     ("calendar.subjects", 1),
@@ -185,7 +189,9 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("forge.tasks", 1),
     ("forge.write", 1),
     ("forms", 1),
+    ("gauges", 1),
     ("goals", 1),
+    ("hills", 1),
     ("hosting", 1),
     ("hub", 2),
     ("integrations", 1),
@@ -255,6 +261,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
+    ("tasks.lists", 1),
     ("tasks.numbers", 1),
     ("tasks.subtask_rules", 1),
     ("tasks.triage", 1),
@@ -262,7 +269,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("tasks.views", 1),
     ("teams", 1),
     ("terminals", 1),
-    ("time", 1),
+    ("time", 2),
     ("tongs", 1),
     ("tongs.kintone", 1),
     ("tools", 1),
@@ -802,9 +809,13 @@ mod tests_bfproof;
 #[cfg(test)]
 mod tests_bookings;
 #[cfg(test)]
+mod tests_calendar_events;
+#[cfg(test)]
 mod tests_calendar_personal;
 #[cfg(test)]
 mod tests_checks;
+#[cfg(test)]
+mod tests_client_approvals;
 #[cfg(test)]
 mod tests_commissions;
 #[cfg(test)]
@@ -857,6 +868,8 @@ mod tests_parity;
 mod tests_parity2;
 #[cfg(test)]
 mod tests_prheat;
+#[cfg(test)]
+mod tests_progress;
 #[cfg(test)]
 mod tests_projects;
 #[cfg(test)]

@@ -40,6 +40,38 @@ fn text(r: &Value, k: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+fn minutes_of(r: &Value) -> Result<Option<u32>> {
+    match r.get("minutes") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .filter(|m| (1..=MAX_TIME_MINUTES as u64).contains(m))
+            .map(|m| Some(m as u32))
+            .with_context(|| format!("invalid: minutes is 1 to {MAX_TIME_MINUTES}")),
+    }
+}
+
+/// When time began: as given, else around noon UTC of its day, else so that
+/// it ends now.
+fn began(at: Option<i64>, day: Option<&str>, minutes: u32) -> Result<i64> {
+    let now = now_ms();
+    match (at, day) {
+        (Some(t), _) => Ok(t),
+        (None, Some(d)) => {
+            let noon = blastfurnace_proto::progress::day_ms(d)
+                .context("invalid: day is YYYY-MM-DD")?
+                + 43_200_000;
+            // Today's noon may still be to come.
+            Ok(if noon - now < 86_400_000 {
+                noon.min(now)
+            } else {
+                noon
+            })
+        }
+        (None, None) => Ok(now - minutes as i64 * 60_000),
+    }
+}
+
 /// The space, task and post a time entry goes on.
 fn target(c: &Client, r: &Value) -> Result<(String, Option<String>, Option<String>)> {
     if let Some(task) = text(r, "task") {
@@ -119,25 +151,104 @@ pub(crate) fn act(c: &Client, action: &str, r: &Value) -> Result<Value> {
         }
         "time_stop" => stop(c, me)?.ok_or_else(|| anyhow!("not found: no timer is running")),
         "time_log" => {
-            let (space, task, post) = target(c, r)?;
-            let minutes = r["minutes"]
-                .as_u64()
-                .filter(|m| (1..=MAX_TIME_MINUTES as u64).contains(m))
-                .with_context(|| format!("invalid: minutes is 1 to {MAX_TIME_MINUTES}"))?
-                as u32;
-            let now = now_ms();
-            let started_at = ms(r, "at")?.unwrap_or(now - minutes as i64 * 60_000);
+            let minutes = minutes_of(r)?.context("invalid: give minutes")?;
+            let day = text(r, "day");
+            let person = text(r, "person")
+                .map(|p| c.account_id(&p))
+                .transpose()?
+                .filter(|p| p != me);
+            let whole = text(r, "task").is_none() && text(r, "post").is_none();
+            let (space, task, post) = if whole {
+                let space = text(r, "space").context("invalid: give a task, a post or a space")?;
+                (space, None, None)
+            } else {
+                target(c, r)?
+            };
+            let started_at = began(ms(r, "at")?, day.as_deref(), minutes)?;
+            let note = text(r, "note").unwrap_or_default();
             let entry = new_id("te");
-            let op = Op::TimeSet {
-                entry: entry.clone(),
-                task,
-                post,
-                started_at,
-                minutes: Some(minutes),
-                note: text(r, "note").unwrap_or_default(),
+            // What every server can take goes as it always did.
+            let op = if whole || day.is_some() || person.is_some() {
+                crate::needs::feature(c, "time", 2)?;
+                Op::TimeAdd {
+                    entry: entry.clone(),
+                    person,
+                    task,
+                    post,
+                    started_at,
+                    minutes,
+                    day,
+                    note,
+                    from: None,
+                }
+            } else {
+                Op::TimeSet {
+                    entry: entry.clone(),
+                    task,
+                    post,
+                    started_at,
+                    minutes: Some(minutes),
+                    note,
+                }
             };
             let mut out = c.submit_now(&space, op)?;
             out["entry"] = json!(entry);
+            Ok(out)
+        }
+        "time_edit" => {
+            let id = text(r, "id")
+                .or_else(|| text(r, "entry"))
+                .context("invalid: give id")?;
+            let e = c
+                .with_store(|st| st.time_entry(me, &id, now_ms()))?
+                .ok_or_else(|| anyhow!("not found: no such time entry"))?;
+            if e.running {
+                bail!("invalid: stop the timer first");
+            }
+            let minutes = minutes_of(r)?.unwrap_or(e.minutes as u32);
+            let day = match r.get("day") {
+                None if ms(r, "at")?.is_some() => None,
+                None => e.day.clone(),
+                Some(_) => text(r, "day"),
+            };
+            let started_at = match (ms(r, "at")?, &day) {
+                (None, d) if *d == e.day => e.started_at,
+                (at, d) => began(at, d.as_deref(), minutes)?,
+            };
+            let (task, post) = if ["task", "post", "space"].iter().any(|k| r.get(k).is_some()) {
+                if text(r, "task").is_none() && text(r, "post").is_none() {
+                    (None, None)
+                } else {
+                    let (space, task, post) = target(c, r)?;
+                    if space != e.space {
+                        bail!("invalid: time stays in its space; log it anew in the other one");
+                    }
+                    (task, post)
+                }
+            } else if e.task.is_some() {
+                (e.task.clone(), None)
+            } else {
+                (None, Some(e.post.clone()).filter(|p| !p.is_empty()))
+            };
+            let op = Op::TimeAdd {
+                entry: id.clone(),
+                person: Some(match text(r, "person") {
+                    Some(p) => c.account_id(&p)?,
+                    None => e.person.id.clone(),
+                }),
+                task,
+                post,
+                started_at,
+                minutes,
+                day,
+                note: match r.get("note") {
+                    None => e.note.clone(),
+                    Some(_) => text(r, "note").unwrap_or_default(),
+                },
+                from: None,
+            };
+            let mut out = c.submit_now(&e.space, op)?;
+            out["entry"] = json!(id);
             Ok(out)
         }
         "time_entries" => {
@@ -146,6 +257,8 @@ pub(crate) fn act(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 person: text(r, "person").map(|p| c.account_id(&p)).transpose()?,
                 since: ms(r, "since")?,
                 until: ms(r, "until")?,
+                task: text(r, "task"),
+                post: text(r, "post"),
             };
             c.with_store(|st| Ok(serde_json::to_value(st.time_entries(me, &f, now_ms())?)?))
         }
@@ -166,10 +279,12 @@ pub(crate) fn act(c: &Client, action: &str, r: &Value) -> Result<Value> {
                 bail!("invalid: utc_offset is -840 to 840 minutes");
             }
             let space = text(r, "space");
+            let person = text(r, "person").map(|p| c.account_id(&p)).transpose()?;
             c.with_store(|st| {
                 Ok(serde_json::to_value(st.time_report(
                     me,
                     space.as_deref(),
+                    person.as_deref(),
                     &by,
                     since,
                     until,

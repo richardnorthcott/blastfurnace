@@ -1491,7 +1491,7 @@ fn entries_redacted_before_the_upgrade_find_their_delete() {
     // As a store from before schema 6 left them: no delete named, a card kept.
     host.conn
         .execute_batch(
-            "DROP TABLE project_versions; DROP INDEX tasks_version; ALTER TABLE tasks DROP COLUMN version; DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE task_lists; DROP TABLE task_places; DROP TABLE hill_items; DROP TABLE hill_updates; DROP TABLE gauges; DROP TABLE gauge_updates; DROP TABLE boosts; DROP INDEX events_boost_target; DROP TABLE project_versions; DROP INDEX tasks_version; ALTER TABLE tasks DROP COLUMN version; DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              ALTER TABLE tasks DROP COLUMN repeat; ALTER TABLE tasks DROP COLUMN repeat_of;
@@ -1558,7 +1558,7 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // and nothing after them.
     host.conn
         .execute_batch(
-            "DROP TABLE project_versions; DROP INDEX tasks_version; ALTER TABLE tasks DROP COLUMN version; DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE task_lists; DROP TABLE task_places; DROP TABLE hill_items; DROP TABLE hill_updates; DROP TABLE gauges; DROP TABLE gauge_updates; DROP TABLE boosts; DROP INDEX events_boost_target; DROP TABLE project_versions; DROP INDEX tasks_version; ALTER TABLE tasks DROP COLUMN version; DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
@@ -1584,14 +1584,14 @@ fn a_store_from_the_old_migration_numbering_continues_from_nine() {
     // Continued from 9 and ran what came after it (10 time, 11 pictures,
     // 12 to 15 sprints, fields, epics, repeats, 16 run checks, 17 commissions,
     // 18 kept entries, 19 sandboxes and policies, 20 search rows, 21 log
-    // indexes, 22 working copies, 23 task numbers, 24 task views, 25 triage, 26 schedules, 27 node terminals, 28 high-security spaces, 29 sign-offs, 30 proof switches, 31 versions).
-    assert_eq!(latest, "31");
+    // indexes, 22 working copies, 23 task numbers, 24 task views, 25 triage, 26 schedules, 27 node terminals, 28 high-security spaces, 29 sign-offs, 30 proof switches, 31 versions, 32 documents, 33 progress).
+    assert_eq!(latest, "33");
     assert_eq!(schema(&host), latest);
     // Once marked, a 12 is a real 12: it goes on from there (to 9 it
     // would fail, adding columns it has).
     host.conn
         .execute_batch(
-            "DROP TABLE project_versions; DROP INDEX tasks_version; ALTER TABLE tasks DROP COLUMN version; DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
+            "DROP TABLE task_lists; DROP TABLE task_places; DROP TABLE hill_items; DROP TABLE hill_updates; DROP TABLE gauges; DROP TABLE gauge_updates; DROP TABLE boosts; DROP INDEX events_boost_target; ALTER TABLE time_entries DROP COLUMN sent_by; ALTER TABLE time_entries DROP COLUMN day; ALTER TABLE time_entries DROP COLUMN origin; DROP TABLE project_versions; DROP INDEX tasks_version; ALTER TABLE tasks DROP COLUMN version; DROP TABLE anchoring_switches; DROP TABLE signoffs; DROP TABLE signoff_rounds; DROP TABLE signoff_answers; DROP TABLE signoff_policies; DROP TABLE member_keys; DROP TABLE device_trust; ALTER TABLE spaces DROP COLUMN high_security; ALTER TABLE nodes DROP COLUMN terminals; DROP TABLE sprint_schedules; DROP TABLE task_rules; DROP TABLE triage_settings; ALTER TABLE tasks DROP COLUMN triage; ALTER TABLE tasks DROP COLUMN triage_until;
              DROP TABLE task_view_follows; DROP TABLE task_views; DROP TABLE task_links; DROP INDEX tasks_number;
              ALTER TABLE tasks DROP COLUMN number; ALTER TABLE spaces DROP COLUMN task_prefix; ALTER TABLE spaces DROP COLUMN task_next;
              UPDATE meta SET v = '12' WHERE k = 'schema';
@@ -2171,4 +2171,395 @@ fn proofs_switches_are_the_admins_and_keep_their_history() {
     assert!(e.to_string().contains("e2ee"), "{e}");
     s.host_apply(&aiko.ev("s_sealed", set(None, Some(ProofMode::Off), "")))
         .unwrap();
+}
+
+/// Task lists, the hill, the gauge, boosts and time for others: what each
+/// may do, and that every replica ends up the same.
+#[test]
+fn progress_follows_the_rules_on_every_replica() {
+    use blastfurnace_proto::origin::Origin;
+    use blastfurnace_proto::progress::Health;
+    let mut s = Store::memory().unwrap();
+    let [aiko, ken, guest, bot] = ["aiko", "ken", "guest", "bot"].map(|h| User::new(&s, h));
+    space(&mut s, &aiko, "s_a");
+    space(&mut s, &aiko, "s_b");
+    add(&mut s, &aiko, "s_a", &ken);
+    for (u, role) in [(&guest, Role::Guest), (&bot, Role::Agent)] {
+        s.host_apply(&aiko.ev(
+            "s_a",
+            Op::MemberSet {
+                account: u.id.clone(),
+                role,
+            },
+        ))
+        .unwrap();
+    }
+    s.host_apply(&aiko.ev("s_a", post("p_1", "Site"))).unwrap();
+    s.host_apply(&ken.ev("s_a", comment("c_1", "p_1", None, "done!")))
+        .unwrap();
+    let no = |s: &mut Store, e: Signed, why: &str| {
+        let e = s.host_apply(&e).unwrap_err().to_string();
+        assert!(e.contains(why), "{e} / {why}");
+    };
+    let list = |id: &str, parent: Option<&str>, position| Op::TaskListSet {
+        list: id.into(),
+        name: format!("List {id}"),
+        note: String::new(),
+        color: "#aabbcc".into(),
+        parent: parent.map(Into::into),
+        position,
+        post: None,
+        archived: false,
+        removed: false,
+    };
+    // Lists: in order, one level of groups, not for guests.
+    s.host_apply(&ken.ev("s_a", list("tl_2", None, 20)))
+        .unwrap();
+    s.host_apply(&ken.ev("s_a", list("tl_1", None, 10)))
+        .unwrap();
+    s.host_apply(&ken.ev("s_a", list("tl_g", Some("tl_1"), 5)))
+        .unwrap();
+    no(
+        &mut s,
+        ken.ev("s_a", list("tl_x", Some("tl_g"), 5)),
+        "groups of its own",
+    );
+    no(&mut s, guest.ev("s_a", list("tl_x", None, 5)), "forbidden");
+    no(
+        &mut s,
+        aiko.ev("s_b", list("tl_1", None, 5)),
+        "another space",
+    );
+    let rows = s.task_lists(&aiko.id, Some("s_a"), false).unwrap();
+    let ids: Vec<&str> = rows.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["tl_1", "tl_g", "tl_2"]);
+
+    // The hill.
+    let track = |item: &str, list: &str, removed| Op::HillSet {
+        item: item.into(),
+        task: None,
+        list: Some(list.into()),
+        version: None,
+        removed,
+    };
+    let mv = |id: &str, at: &[(&str, u8)], note: &str, post: Option<&str>, from| Op::HillMove {
+        update: id.into(),
+        positions: at.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        note: note.into(),
+        post: post.map(Into::into),
+        from,
+    };
+    s.host_apply(&ken.ev("s_a", track("hi_1", "tl_1", false)))
+        .unwrap();
+    s.host_apply(&ken.ev("s_a", track("hi_2", "tl_2", false)))
+        .unwrap();
+    no(
+        &mut s,
+        ken.ev("s_a", track("hi_3", "tl_1", false)),
+        "on the hill already",
+    );
+    no(
+        &mut s,
+        ken.ev("s_a", mv("hu_0", &[("hi_9", 5)], "", None, None)),
+        "isn't on this hill",
+    );
+    no(
+        &mut s,
+        ken.ev("s_a", mv("hu_0", &[], "", None, None)),
+        "what moved",
+    );
+    s.host_apply(&ken.ev("s_a", mv("hu_1", &[("hi_1", 40)], "Going well", None, None)))
+        .unwrap();
+    s.host_apply(&aiko.ev(
+        "s_a",
+        mv("hu_2", &[("hi_1", 70), ("hi_2", 10)], "", None, None),
+    ))
+    .unwrap();
+    let h = s.hill(&ken.id, "s_a", now_ms()).unwrap();
+    assert_eq!(
+        h.items.iter().map(|i| i.position).collect::<Vec<_>>(),
+        [70, 10]
+    );
+    let d = &h.latest.as_ref().unwrap().dots;
+    assert_eq!((d[0].was, d[0].position, d[1].was), (40, 70, 0));
+    assert!(
+        !h.stale
+            && s.hill(&ken.id, "s_a", now_ms() + HILL_STALE_MS + 1)
+                .unwrap()
+                .stale
+    );
+    // A note is its author's to change; anyone may start the talk.
+    no(
+        &mut s,
+        aiko.ev("s_a", mv("hu_1", &[], "No", None, None)),
+        "forbidden",
+    );
+    s.host_apply(&aiko.ev("s_a", mv("hu_1", &[], "Going well", Some("p_1"), None)))
+        .unwrap();
+    s.host_apply(&ken.ev(
+        "s_a",
+        mv("hu_1", &[("hi_1", 3)], "Going very well", None, None),
+    ))
+    .unwrap();
+    let old = s
+        .hill_history(&ken.id, "s_a", None, 10)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(
+        (old.note.as_str(), old.post.as_deref(), old.comments),
+        ("Going very well", Some("p_1"), 1)
+    );
+    assert_eq!(
+        s.hill(&ken.id, "s_a", now_ms()).unwrap().items[0].position,
+        70
+    );
+    // Brought from elsewhere: only by an integration, in its own time, and
+    // it doesn't undo what was moved here since.
+    let origin = |name: &str, at| {
+        Some(Origin {
+            person: None,
+            name: name.into(),
+            at,
+            url: Some("https://example.com/1".into()),
+        })
+    };
+    let then = 1_600_000_000_000;
+    no(
+        &mut s,
+        ken.ev(
+            "s_a",
+            mv("hu_3", &[("hi_1", 1)], "", None, origin("Yui", then)),
+        ),
+        "only an integration",
+    );
+    s.host_apply(&bot.ev(
+        "s_a",
+        mv("hu_3", &[("hi_1", 1)], "Old", None, origin("Yui", then)),
+    ))
+    .unwrap();
+    assert_eq!(
+        s.hill(&ken.id, "s_a", now_ms()).unwrap().items[0].position,
+        70
+    );
+    let old = s
+        .hill_history(&ken.id, "s_a", None, 10)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(
+        (old.by.name.as_str(), old.at, old.by.id.as_str()),
+        ("Yui", then, "name:Yui")
+    );
+    assert_eq!(old.brought.unwrap().by, bot.id);
+    // Guests don't see hills.
+    assert!(s.hill(&guest.id, "s_a", now_ms()).is_err());
+    assert!(s.hills(&guest.id, now_ms()).unwrap().is_empty());
+    assert_eq!(s.hills(&ken.id, now_ms()).unwrap().len(), 1);
+    assert!(s
+        .hills(&ken.id, now_ms() + HILL_OLD_MS + 1)
+        .unwrap()
+        .is_empty());
+
+    // The gauge: guests see it, admins hide it.
+    let gauge = |id: &str, position, status| Op::GaugeMove {
+        update: id.into(),
+        position,
+        status,
+        note: "n".into(),
+        post: None,
+        from: None,
+    };
+    s.host_apply(&ken.ev("s_a", gauge("gu_1", 30, Health::OnTrack)))
+        .unwrap();
+    s.host_apply(&ken.ev("s_a", gauge("gu_2", 35, Health::OffTrack)))
+        .unwrap();
+    s.host_apply(&aiko.ev("s_b", gauge("gu_3", 5, Health::AtRisk)))
+        .unwrap();
+    no(
+        &mut s,
+        guest.ev("s_a", gauge("gu_4", 35, Health::AtRisk)),
+        "forbidden",
+    );
+    no(
+        &mut s,
+        ken.ev("s_a", Op::GaugeSet { on: false }),
+        "only space admins",
+    );
+    let g: Vec<String> = s
+        .gauges(&aiko.id)
+        .unwrap()
+        .into_iter()
+        .map(|g| g.space)
+        .collect();
+    assert_eq!(g, ["s_a", "s_b"]);
+    assert_eq!(
+        s.gauge(&guest.id, "s_a").unwrap().latest.unwrap().position,
+        35
+    );
+    no(
+        &mut s,
+        guest.ev(
+            "s_a",
+            Op::GaugeRemove {
+                update: "gu_2".into(),
+            },
+        ),
+        "forbidden",
+    );
+    s.host_apply(&aiko.ev(
+        "s_a",
+        Op::GaugeRemove {
+            update: "gu_2".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        s.gauge(&ken.id, "s_a").unwrap().latest.unwrap().position,
+        30
+    );
+    s.host_apply(&aiko.ev("s_a", Op::GaugeSet { on: false }))
+        .unwrap();
+    assert!(!s.gauge(&ken.id, "s_a").unwrap().on);
+
+    // Boosts: two with the same words stay two.
+    let boost = |id: &str, target: &str, from| Op::BoostAdd {
+        boost: id.into(),
+        target: target.into(),
+        text: "Way to go".into(),
+        from,
+    };
+    s.host_apply(&aiko.ev("s_a", boost("bo_1", "c_1", None)))
+        .unwrap();
+    s.host_apply(&bot.ev("s_a", boost("bo_2", "c_1", origin("Yui", then))))
+        .unwrap();
+    s.host_apply(&bot.ev("s_a", boost("bo_3", "c_1", origin("Hana", then))))
+        .unwrap();
+    s.host_apply(&guest.ev("s_a", boost("bo_4", "p_1", None)))
+        .unwrap();
+    no(
+        &mut s,
+        aiko.ev("s_b", boost("bo_5", "c_1", None)),
+        "nothing to boost",
+    );
+    let got = s.boosts_received(&ken.id, None, 10).unwrap();
+    assert_eq!(got.len(), 3);
+    assert_eq!(
+        (got[0].boost.by.id.as_str(), got[0].about.as_str()),
+        (aiko.id.as_str(), "done!")
+    );
+    no(
+        &mut s,
+        guest.ev(
+            "s_a",
+            Op::BoostRemove {
+                boost: "bo_1".into(),
+            },
+        ),
+        "forbidden",
+    );
+    s.host_apply(&aiko.ev(
+        "s_a",
+        Op::BoostRemove {
+            boost: "bo_1".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(s.boosts_received(&ken.id, None, 10).unwrap().len(), 2);
+
+    // Time: for a colleague, on the space, from elsewhere.
+    let time = |id: &str, person: Option<&User>, post: Option<&str>, minutes, from| Op::TimeAdd {
+        entry: id.into(),
+        person: person.map(|p| p.id.clone()),
+        task: None,
+        post: post.map(Into::into),
+        started_at: now_ms() - 60_000,
+        minutes,
+        day: Some("2026-12-01".into()),
+        note: "n".into(),
+        from,
+    };
+    s.host_apply(&aiko.ev("s_a", time("te_1", Some(&ken), None, 60, None)))
+        .unwrap();
+    s.host_apply(&ken.ev("s_a", time("te_1", Some(&ken), Some("p_1"), 90, None)))
+        .unwrap();
+    s.host_apply(&bot.ev("s_a", time("te_2", None, None, 9000, origin("Yui", then))))
+        .unwrap();
+    no(
+        &mut s,
+        aiko.ev("s_a", time("te_3", Some(&guest), None, 60, None)),
+        "not guests",
+    );
+    no(
+        &mut s,
+        guest.ev("s_a", time("te_3", None, None, 60, None)),
+        "forbidden",
+    );
+    no(
+        &mut s,
+        aiko.ev("s_a", time("te_3", None, None, 9000, None)),
+        "minutes is 1 to 1440",
+    );
+    let f = TimeFilter::default();
+    let rows = s.time_entries(&aiko.id, &f, now_ms()).unwrap();
+    assert_eq!(rows.len(), 2);
+    let one = rows.iter().find(|e| e.id == "te_1").unwrap();
+    assert_eq!(
+        (one.minutes, one.post.as_str(), &one.person.id),
+        (90, "p_1", &ken.id)
+    );
+    assert_eq!(one.logged_by.as_ref().unwrap().id, aiko.id);
+    assert_eq!(
+        rows.iter().find(|e| e.id == "te_2").unwrap().person.name,
+        "Yui"
+    );
+    assert!(s.time_entries(&guest.id, &f, now_ms()).unwrap().is_empty());
+    let days = s
+        .time_report(&aiko.id, None, None, "day", 0, now_ms() + 1, 0, now_ms())
+        .unwrap();
+    assert_eq!(
+        (days[0].key.as_str(), days[0].minutes),
+        ("2026-12-01", 9090)
+    );
+
+    // Lists go; what was in them stays.
+    let mut gone = list("tl_1", None, 0);
+    if let Op::TaskListSet { removed, .. } = &mut gone {
+        *removed = true;
+    }
+    s.host_apply(&ken.ev("s_a", gone)).unwrap();
+    assert_eq!(s.hill(&ken.id, "s_a", now_ms()).unwrap().items.len(), 1);
+
+    // A deleted comment takes its boosts' words along, in the log too.
+    s.host_apply(&ken.ev(
+        "s_a",
+        Op::Delete {
+            target: "c_1".into(),
+        },
+    ))
+    .unwrap();
+    let log = s.events_for(&aiko.id, 0, 1000).unwrap();
+    let words = |l: &[LogEntry]| {
+        serde_json::to_string(l)
+            .unwrap()
+            .matches("Way to go")
+            .count()
+    };
+    assert_eq!(words(&log), 1, "only the post's boost is left");
+    let mut replica = replica_of(&s);
+    for e in &log {
+        replica.replica_apply(e).unwrap();
+    }
+    let show = |s: &Store| {
+        serde_json::json!([
+            s.task_lists(&aiko.id, None, true).unwrap(),
+            s.hill_history(&aiko.id, "s_a", None, 50).unwrap(),
+            s.hill(&aiko.id, "s_a", 0).unwrap(),
+            s.gauges(&aiko.id).unwrap(),
+            s.gauge_history(&aiko.id, "s_a", None, 50).unwrap(),
+            s.time_entries(&aiko.id, &TimeFilter::default(), 0).unwrap(),
+            s.boosts_received(&aiko.id, None, 50).unwrap(),
+        ])
+    };
+    assert_eq!(show(&s), show(&replica));
 }

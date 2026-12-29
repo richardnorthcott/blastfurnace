@@ -526,9 +526,14 @@ impl Store {
                 );
                 vec![comment.clone(), post.clone()]
             }
-            Op::Attach { target, file, .. } => {
+            Op::Attach { target, .. } | Op::BoostAdd { target, .. } => {
+                let words = match &s.event.op {
+                    Op::Attach { file, .. } => &file.name,
+                    Op::BoostAdd { text, .. } => text,
+                    _ => unreachable!(),
+                };
                 ensure!(
-                    file.name == REDACTED,
+                    words == REDACTED,
                     "unverified: redacted entry {} still has words",
                     s.id
                 );
@@ -880,6 +885,16 @@ fn apply(
         )?
     } else {
         (false, 0)
+    };
+    let author_of_progress = || crate::progress::Author {
+        me,
+        host,
+        strict: host || enabled,
+        write: can_write,
+        agent: my_role == Some(Role::Agent),
+        posts: may("manage.posts"),
+        space: may("manage.space"),
+        e2ee,
     };
     // End-to-end encrypted spaces (spec §17): words travel sealed, in the
     // group's current epoch, from a device in the group.
@@ -3140,6 +3155,97 @@ fn apply(
             };
             out.post = crate::signoffs::apply(c, seq, space, &s.id, ts, &author, &ev.op)?;
         }
+        Op::TaskListSet { .. }
+        | Op::TaskPlace { .. }
+        | Op::HillSet { .. }
+        | Op::HillMove { .. }
+        | Op::GaugeSet { .. }
+        | Op::GaugeMove { .. }
+        | Op::GaugeRemove { .. }
+        | Op::BoostAdd { .. }
+        | Op::BoostRemove { .. } => {
+            need(member, "you're not a member of this space")?;
+            if matches!(ev.op, Op::BoostAdd { .. }) {
+                chk(may("react"), "you can't boost in this space")?;
+                muted("react")?;
+            }
+            crate::progress::apply(c, seq, space, ts, &author_of_progress(), &ev.op)?;
+        }
+        Op::TimeAdd {
+            entry,
+            person,
+            task,
+            post,
+            started_at,
+            minutes,
+            day,
+            note,
+            from,
+        } => {
+            chk(can_write, "guests can't log time in this space")?;
+            author_of_progress().origin(from.as_ref())?;
+            if from.is_none() {
+                all(
+                    *started_at <= ts + MAX_FUTURE_MS && *started_at >= ts - 366 * 86_400_000,
+                    "started_at must be within the last year and not in the future",
+                )?;
+            }
+            let whose = match (person, from) {
+                (Some(p), _) => p.clone(),
+                (None, from) => crate::origin::whose(me, from.as_ref()),
+            };
+            if whose != me && from.is_none() {
+                need(
+                    role_of(c, space, &whose)?.is_some_and(|r| r >= Role::Agent),
+                    "time is logged for members of the space, not guests",
+                )?;
+            }
+            // '' is the space itself.
+            let post = match (task, post) {
+                (None, None) => String::new(),
+                _ => time_post(c, space, task.as_deref(), post.as_deref())?,
+            };
+            let old: Option<(String, String, Option<String>, Option<i64>, bool)> = c
+                .query_row(
+                    "SELECT space, person, sent_by, minutes, deleted FROM time_entries WHERE id = ?1",
+                    [entry],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional()?;
+            if let Some((es, was, sent_by, stopped, deleted)) = &old {
+                ensure!(es == space, "the time entry belongs to another space");
+                ensure!(!deleted, "no such time entry: it was deleted");
+                ensure!(stopped.is_some(), "invalid: stop the timer first");
+                all(
+                    was == me || sent_by.as_deref() == Some(me) || may("manage.posts"),
+                    "only whose time it is, who logged it or a moderator can change it",
+                )?;
+            }
+            c.execute(
+                "INSERT INTO time_entries(id, space, person, task, post, started_at, minutes, note, updated_at, seq,
+                                          sent_by, day, origin)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                 ON CONFLICT(id) DO UPDATE SET person = excluded.person, task = excluded.task, post = excluded.post,
+                   started_at = excluded.started_at, minutes = excluded.minutes, note = excluded.note,
+                   day = excluded.day, updated_at = excluded.updated_at, seq = excluded.seq",
+                params![
+                    entry,
+                    space,
+                    whose,
+                    task,
+                    post,
+                    started_at,
+                    minutes,
+                    note,
+                    ts,
+                    seq,
+                    me,
+                    day,
+                    crate::origin::origin_json(me, from.as_ref())
+                ],
+            )?;
+            out.post = Some(post).filter(|p| !p.is_empty());
+        }
         Op::TimeSet {
             entry,
             task,
@@ -3155,28 +3261,7 @@ fn apply(
                 *started_at <= ts + MAX_FUTURE_MS && *started_at >= ts - 366 * 86_400_000,
                 "started_at must be within the last year and not in the future",
             )?;
-            let post = match task {
-                Some(t) => {
-                    let (tspace, tpost): (String, String) = c
-                        .query_row("SELECT space, post FROM tasks WHERE id = ?1", [t], |r| {
-                            Ok((r.get(0)?, r.get(1)?))
-                        })
-                        .optional()?
-                        .ok_or_else(|| anyhow!("no such task"))?;
-                    ensure!(tspace == space, "no such task");
-                    ensure!(
-                        post.as_ref().is_none_or(|p| *p == tpost),
-                        "the task is on another post"
-                    );
-                    tpost
-                }
-                None => {
-                    let p = post.clone().unwrap_or_default();
-                    let pr = post_row(c, &p)?.ok_or_else(|| anyhow!("no such post"))?;
-                    ensure!(pr.space == space && !pr.deleted, "no such post");
-                    p
-                }
-            };
+            let post = time_post(c, space, task.as_deref(), post.as_deref())?;
             let old: Option<(String, String, Option<i64>, bool)> = c
                 .query_row(
                     "SELECT space, person, minutes, deleted FROM time_entries WHERE id = ?1",
@@ -3218,17 +3303,17 @@ fn apply(
             out.post = Some(post);
         }
         Op::TimeDelete { entry } => {
-            let (es, person): (String, String) = c
+            let (es, person, sent_by): (String, String, Option<String>) = c
                 .query_row(
-                    "SELECT space, person FROM time_entries WHERE id = ?1 AND deleted = 0",
+                    "SELECT space, person, sent_by FROM time_entries WHERE id = ?1 AND deleted = 0",
                     [entry],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?
                 .ok_or_else(|| anyhow!("no such time entry"))?;
             ensure!(es == space, "no such time entry");
             all(
-                person == me || may("manage.posts"),
+                person == me || sent_by.as_deref() == Some(me) || may("manage.posts"),
                 "only its author or someone with manage.posts can delete a time entry",
             )?;
             c.execute(
@@ -3768,5 +3853,40 @@ fn erase(c: &Connection, space: &str, id: &str, by: &str) -> Result<()> {
     c.execute("DELETE FROM mentions WHERE source = ?1", [id])?;
     c.execute("DELETE FROM versions WHERE target = ?1", [id])?;
     c.execute("DELETE FROM reactions WHERE target = ?1", [id])?;
+    // A boost's words stay in the log only with what they were about.
+    c.execute(
+        "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
+             json = json_remove(json_replace(json, '$.event.op.text', ?3), '$.event.e2ee')
+         WHERE kind = 'boost_add' AND json_extract(json, '$.event.op.target') = ?1 AND space = ?4",
+        params![id, by, REDACTED, space],
+    )?;
+    c.execute("DELETE FROM boosts WHERE target = ?1", [id])?;
     Ok(())
+}
+
+/// The post time goes on: the task's, or the one named.
+fn time_post(
+    c: &Connection,
+    space: &str,
+    task: Option<&str>,
+    post: Option<&str>,
+) -> Result<String> {
+    if let Some(t) = task {
+        let (tspace, tpost): (String, String) = c
+            .query_row("SELECT space, post FROM tasks WHERE id = ?1", [t], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?
+            .ok_or_else(|| anyhow!("no such task"))?;
+        ensure!(tspace == space, "no such task");
+        ensure!(
+            post.is_none_or(|p| p == tpost),
+            "the task is on another post"
+        );
+        return Ok(tpost);
+    }
+    let p = post.unwrap_or_default();
+    let pr = post_row(c, p)?.ok_or_else(|| anyhow!("no such post"))?;
+    ensure!(pr.space == space && !pr.deleted, "no such post");
+    Ok(p.to_string())
 }
