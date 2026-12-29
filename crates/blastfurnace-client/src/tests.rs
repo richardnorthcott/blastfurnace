@@ -570,11 +570,24 @@ fn bellows_digest_arrives_as_a_message_from_furnace() {
         json!({"action": "post", "space": space, "title": "Glaze test plan"}),
     );
     let post = p["post"].as_str().unwrap().to_string();
-    // @furnace isn't in this space, so the reminder waits for the digest.
+    // Quiet hours, so this one waits for the digest; one set for a certain
+    // time comes at that time all the same.
+    let now_min = (blastfurnace_proto::now_ms() / 60_000) % 1440;
+    let hm = |m: i64| {
+        format!(
+            "{:02}:{:02}",
+            m.rem_euclid(1440) / 60,
+            m.rem_euclid(1440) % 60
+        )
+    };
+    ok(
+        &aiko,
+        json!({"action": "bellows_me", "quiet_start": hm(now_min - 60), "quiet_end": hm(now_min + 60), "tz_offset": 0}),
+    );
     let at = blastfurnace_proto::now_ms() + 1_000;
     ok(
         &aiko,
-        json!({"action": "remind", "post": post, "text": "check the glaze results", "at": at}),
+        json!({"action": "remind", "post": post, "kind": "until_resolved", "every_minutes": 60, "text": "check the glaze results", "at": at}),
     );
     // Digest hour 0: the digest is due as soon as anything is waiting.
     ok(&aiko, json!({"action": "bellows_me", "digest_hour": 0}));
@@ -5222,8 +5235,9 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
         json!({"action": "set_delivery_prefs", "quiet_start": hm(now_min - 60), "quiet_end": hm(now_min + 60), "tz_offset": 0}),
     );
     let before = sent.lock().unwrap().len();
+    // The reminder she set comes on its post at its time, but not by Telegram.
     let t = fire_reminder(&aiko, &post, "unload the kiln");
-    assert_eq!(t["in_digest"], 1, "{t}");
+    assert_eq!(t["in_thread"], 1, "{t}");
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(
         !sent.lock().unwrap()[before..]

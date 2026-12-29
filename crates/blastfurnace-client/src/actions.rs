@@ -286,7 +286,8 @@ pub const ACTIONS: &[Action] = &[
     ("bellows", "{space?}: the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders", &[Cap::ReadMessages]),
     ("bellows_set", "{space or post, level: off|gentle|steady|full}: how hard Blastfurnace drives a project or a charge (Artisans and space admins; a post's author for their post)", &[Cap::ManageSpace]),
     ("bellows_me", "{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}: your own Bellows, which caps how hard you're nudged", &[Cap::OwnSettings]),
-    ("remind", "{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at|repeat|no_reply|until_resolved|when_build, every_minutes?, ref?}: a reminder; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha", &[Cap::OwnSettings]),
+    ("remind", "{text, at? (time) or in_minutes?, repeat?: a calendar rule as in schedule_repeat, post?, comment?, for?: handle, kind?: at|repeat|no_reply|until_resolved|when_build, every_minutes?, ref?}: a reminder, which the server sends at its time: on the post, or as a direct message from @furnace without one; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha", &[Cap::OwnSettings]),
+    ("remind_change", "{id, text?, at? | in_minutes? | repeat?}: change the words or the time of a reminder you set (feature reminders 2)", &[Cap::OwnSettings]),
     ("remind_cancel", "{id}", &[Cap::OwnSettings]),
     ("nudge", "{id, snooze_hours?, not_me?, done?}: answer a nudge", &[Cap::OwnSettings]),
     ("bellows_tick", "Run the Bellows now (server admins)", &[Cap::ManageAdministrators]),
@@ -427,9 +428,18 @@ pub const ACTIONS: &[Action] = &[
     ("usergroup_delete", "{handle}: delete a user group you made (server admins: any)", &[Cap::OwnSettings]),
     ("keywords", "Your notification keywords (feature keywords)", &[Cap::ReadMessages]),
     ("set_keywords", "{keywords: [words or phrases]}: new posts and comments with any of them show in Needs you", &[Cap::OwnSettings]),
-    ("schedule", "{space, title, body?, type? | post, body, parent?; at (ms or RFC 3339) | in_minutes}: sign a post or comment now to go out later; the server sends it then. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled)", &[Cap::PublishMessages]),
-    ("scheduled", "Your scheduled messages: waiting, and sent or failed in the last week, and those held on this device for encrypted spaces: [{id, kind, space, post?, title?, body, at, state: pending|held|sent|failed, error, on_device?}]", &[Cap::ReadMessages]),
-    ("schedule_cancel", "{id}: cancel a scheduled message that hasn't gone out", &[Cap::PublishMessages]),
+    ("schedule", "{space, title, body?, type? | post, body, parent?; at (ms or RFC 3339) | in_minutes, even_if_unreachable?}: sign a post or comment now to go out later, at most ten years; the server sends it then. For more than 90 days ahead say even_if_unreachable: true, or false to send it only if you used the app in the 90 days before. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled)", &[Cap::PublishMessages]),
+    ("schedule_repeat", "{space, title, body?, type? | post, body, parent?; repeat: {every: day|week|month|year, time: HH:MM, time_zone? (IANA, this device's unless set), interval?: 1-99, days?: [mon…sun] (week), month_day?: 1-31 | week?: 1-4 or -1 for the last, with one of days (month), from? (YYYY-MM-DD, today unless set), until? (YYYY-MM-DD) | count?}, fill?: {language: de|en|en-GB|es|fr|ja|ko|zh, due_day?: 1-31}}: a post or comment the server sends again and again at that local time, with every app closed; your devices sign it up to two years ahead. With fill, {{month}}, {{month.next}}, {{month.last}}, {{year}}, {{weekday}}, {{day}}, {{date}}, {{occurrence}} and, with a due_day, {{due.month}}, {{due.day}}, {{due.date}} in title and body are written for the day each is planned. It pauses when nobody hears from you for 90 days (still_here), and runs ten years at most without a change (feature scheduled.repeat; not in encrypted spaces)", &[Cap::PublishMessages]),
+    ("scheduled", "Your scheduled messages: waiting, and sent or failed in the last week, those held on this device for encrypted spaces, and repeating ones (ids sr_…): [{id, kind, space, post?, title?, body, at, state: pending|held|sent|failed|repeating|paused|stopped|ended, paused_by?: author|admin|quiet, error, even_if_unreachable?, fill?, runs_until?, on_device?, sent_at?, repeat?, next?: [{at, skipped}], signed_until?, last_at?}]", &[Cap::ReadMessages]),
+    ("schedule_change", "{id, title?, body?, at? | in_minutes? | repeat?, fill?, even_if_unreachable?}: change a scheduled or repeating message; one that failed, stopped or paused waits again, and a repeating one is renewed, also with nothing but its id (feature scheduled 3)", &[Cap::PublishMessages]),
+    ("schedule_skip", "{id, at (ms), skip?}: leave out one time of a repeating message, or with skip: false send it after all (feature scheduled.repeat)", &[Cap::PublishMessages]),
+    ("schedule_preview", "{title?, body?, repeat, fill?, times?: 3}: how a repeating message would read the next times, before making it; sends and keeps nothing -> {repeat, next: [{at, title?, body?}], words: {month: January, …}}", &[Cap::ReadMessages]),
+    ("schedule_pause", "{id, paused?: true}: pause a repeating message, or with paused: false let it go on from its next time; what was skipped isn't sent. Its author, and admins of the space (who can only undo an admin's pause) (feature scheduled.repeat)", &[Cap::PublishMessages]),
+    ("schedule_space", "{space}: what repeats in a space, for its admins: as scheduled, with account; words_hidden while one hasn't gone out yet (feature scheduled.repeat)", &[Cap::ManageSpace]),
+    ("schedule_take_over", "{id, space, title?, body?, repeat?, fill?}: an admin of the space goes on with someone else's repeating message in their own name; theirs ends and they are told (feature scheduled.repeat)", &[Cap::ManageSpace, Cap::PublishMessages]),
+    ("schedule_pause_person", "{handle}: a server admin pauses everything that repeats of one person -> {account, paused: how many} (feature scheduled.repeat)", &[Cap::ManageAdministrators]),
+    ("still_here", "Tells the server that you are using the app, so that your repeating messages go on. An app calls it when a person opens or uses it, never in the background and never for an agent -> {good_until} (feature scheduled.repeat)", &[Cap::OwnSettings]),
+    ("schedule_cancel", "{id}: cancel a scheduled message that hasn't gone out, or end a repeating one", &[Cap::PublishMessages]),
     ("mute", "{target: space or post, until? (ms) | in_minutes?, mentions?: true}: mute a space or post for yourself, the same on every device: it raises nothing in Needs you or off the app, except direct mentions of you unless mentions: false (feature mute)", &[Cap::OwnSettings]),
     ("unmute", "{target}: end a mute", &[Cap::OwnSettings]),
     ("noise_get", "Reduce noise: your setting, the same on every device -> {level: all|less|essential, until?, previous?, agents?, bots?, reactions?, threads_i_follow_only?, rules: {source id: mute|digest|results_only}, effective: {level, agents, bots, reactions, threads_i_follow_only}, expired, bot_accounts} (feature noise)", &[Cap::ReadMessages]),
@@ -986,7 +996,7 @@ fn enum_from<T: serde::de::DeserializeOwned>(v: &Value, k: &str) -> Result<Optio
 }
 
 /// A card from a request's `card` field, checked before it's signed.
-fn card_of(r: &Value) -> Result<Option<blastfurnace_proto::Card>> {
+pub(crate) fn card_of(r: &Value) -> Result<Option<blastfurnace_proto::Card>> {
     match r.get("card") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => {
@@ -2800,16 +2810,22 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         }
         "remind" => {
             let sess = c.require_session()?;
-            let kind = os(r, "kind").unwrap_or_else(|| "at".into());
-            let at = match (r.get("at").and_then(Value::as_i64), os(r, "at"), r.get("in_minutes").and_then(Value::as_i64)) {
-                _ if kind == "when_build" => 0,
-                (Some(ms), _, _) => ms,
-                (None, Some(t), _) => blastfurnace_proto::time::parse_rfc3339(&t).ok_or_else(|| anyhow!("invalid: at is a time like 2026-12-19T17:00:00+09:00"))?,
-                (None, None, Some(m)) => blastfurnace_proto::now_ms() + m * 60_000,
-                _ => bail!("invalid: give at (a time) or in_minutes"),
-            };
+            let repeat = crate::scheduled::repeat_of(r)?;
+            if repeat.is_some() {
+                // An older server would not know the rule.
+                crate::needs::check_action(c, "remind_change")?;
+            }
+            let kind = os(r, "kind").unwrap_or_else(|| if repeat.is_some() { "repeat" } else { "at" }.into());
+            // The server reckons a rule's first time.
+            let at = if kind == "when_build" || repeat.is_some() { 0 } else { crate::scheduled::when_of(r)? };
             c.post(&sess, "/v1/bellows/reminders", &json!({"post": os(r, "post"), "comment": os(r, "comment"), "for": os(r, "for"),
-                "kind": kind, "at": at, "ref": os(r, "ref"), "every_minutes": r.get("every_minutes").and_then(Value::as_i64), "text": s(r, "text")?}))
+                "kind": kind, "at": at, "repeat": repeat, "ref": os(r, "ref"), "every_minutes": r.get("every_minutes").and_then(Value::as_i64), "text": s(r, "text")?}))
+        }
+        "remind_change" => {
+            let sess = c.require_session()?;
+            let repeat = crate::scheduled::repeat_of(r)?;
+            let at = crate::scheduled::timed(r).then(|| crate::scheduled::when_of(r)).transpose()?;
+            c.put(&sess, &format!("/v1/bellows/reminders/{}", s(r, "id")?), &json!({"text": os(r, "text"), "at": at, "repeat": repeat}))
         }
         "remind_cancel" => {
             let sess = c.require_session()?;
@@ -5046,7 +5062,9 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             Ok(out)
         }
         a @ ("pin" | "pins" | "save" | "saved" | "set_status" | "presence" | "usergroups" | "usergroup"
-        | "usergroup_delete" | "keywords" | "set_keywords" | "schedule" | "scheduled" | "schedule_cancel"
+        | "usergroup_delete" | "keywords" | "set_keywords" | "schedule" | "schedule_repeat" | "scheduled"
+        | "schedule_change" | "schedule_skip" | "schedule_cancel" | "schedule_preview" | "schedule_pause"
+        | "schedule_space" | "schedule_take_over" | "schedule_pause_person" | "still_here"
         | "unfurl" | "dm" | "forward" | "templates" | "space_template" | "create_from_template") => {
             crate::chat::action(c, a, r)
         }

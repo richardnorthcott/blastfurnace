@@ -312,7 +312,7 @@ fn set_held(c: &Client, v: &[Value]) -> Result<()> {
 }
 
 pub(crate) fn hold(c: &Client, space: &str, op: Op, at: i64) -> Result<Value> {
-    let max_ahead = 366 * 24 * 3_600_000;
+    let max_ahead = blastfurnace_proto::series::MAX_RUN;
     let now = now_ms();
     anyhow::ensure!(
         at > now + 10_000,
@@ -320,7 +320,7 @@ pub(crate) fn hold(c: &Client, space: &str, op: Op, at: i64) -> Result<Value> {
     );
     anyhow::ensure!(
         at <= now + max_ahead,
-        "invalid: schedule at most a year ahead"
+        "invalid: schedule at most ten years ahead"
     );
     op.validate()?;
     let mut list = held(c)?;
@@ -385,6 +385,37 @@ pub(crate) fn cancel_held(c: &Client, id: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Changes a held message; `None` when the id isn't one. One that failed
+/// waits again.
+pub(crate) fn change_held(
+    c: &Client,
+    id: &str,
+    at: Option<i64>,
+    words: impl FnOnce(blastfurnace_proto::series::Message) -> blastfurnace_proto::series::Message,
+) -> Result<Option<Value>> {
+    let Some(old) = held(c)?
+        .into_iter()
+        .find(|h| h["id"] == id && h["state"] != "sent")
+    else {
+        return Ok(None);
+    };
+    let op: Op = serde_json::from_value(old["op"].clone())?;
+    let mid = match &op {
+        Op::PostCreate { post, .. } => post.clone(),
+        Op::CommentCreate { comment, .. } => comment.clone(),
+        _ => anyhow::bail!("invalid: that message can't be changed"),
+    };
+    let op = words(crate::scheduled::message_in(op)?).op(mid);
+    let at = at
+        .or(old["at"].as_i64())
+        .ok_or_else(|| anyhow::anyhow!("invalid: give at (a time) or in_minutes"))?;
+    let v = hold(c, old["space"].as_str().unwrap_or(""), op, at)?;
+    let mut list = held(c)?;
+    list.retain(|h| h["id"] != id);
+    set_held(c, &list)?;
+    Ok(Some(v))
+}
+
 /// Queues held messages whose time has come; a sync sends them, sealed.
 pub(crate) fn release_held(c: &Client) -> Result<usize> {
     let mut list = held(c)?;
@@ -406,8 +437,10 @@ pub(crate) fn release_held(c: &Client) -> Result<usize> {
                 n += 1;
             }
             Err(e) => {
+                // Its words stay, to change it and try again.
                 h["state"] = json!("failed");
                 h["error"] = json!(e.to_string());
+                continue;
             }
         }
         h.as_object_mut().map(|o| o.remove("op"));

@@ -1090,6 +1090,10 @@ impl Client {
         if let Err(e) = crate::everyday::release_held(self) {
             eprintln!("held messages: {e:#}");
         }
+        // More of your repeating messages, signed ahead.
+        if let Err(e) = crate::scheduled::top_up(self, &sess) {
+            eprintln!("repeating messages: {e:#}");
+        }
         // Jobs to yourself written offline (feature `machines.jobs`).
         if let Err(e) = crate::jobs::send_held(self, &sess) {
             eprintln!("held jobs: {e:#}");

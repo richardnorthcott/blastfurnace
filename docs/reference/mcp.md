@@ -51,24 +51,24 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 223 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 61 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 224 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 66 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
-| `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 28 |
+| `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 30 |
 | `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 36 |
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 13 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 15 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 121 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 123 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 12 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 73 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 90 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 91 |
 | `account` | Sign in or out, change devices and invite people | denied | 43 |
 | `person` | Answer in a person's place | denied | 65 |
 <!-- generated:mcp-capabilities end -->
@@ -252,7 +252,8 @@ don't edit by hand.
 | `bellows` | `{space?}` | the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders |  | read-only | yes | yes |
 | `bellows_set` | `{space or post, level: off\|gentle\|steady\|full}` | how hard Blastfurnace drives a project or a charge (Artisans and space admins; a post's author for their post) | `manage_space` |  | no | yes |
 | `bellows_me` | `{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}` | your own Bellows, which caps how hard you're nudged |  |  | no | yes |
-| `remind` | `{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at\|repeat\|no_reply\|until_resolved\|when_build, every_minutes?, ref?}` | a reminder; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha |  |  | yes | yes |
+| `remind` | `{text, at? (time) or in_minutes?, repeat?: a calendar rule as in schedule_repeat, post?, comment?, for?: handle, kind?: at\|repeat\|no_reply\|until_resolved\|when_build, every_minutes?, ref?}` | a reminder, which the server sends at its time: on the post, or as a direct message from @furnace without one; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha |  |  | yes | yes |
+| `remind_change` | `{id, text?, at? \| in_minutes? \| repeat?}` | change the words or the time of a reminder you set (feature reminders 2) |  |  | no | yes |
 | `remind_cancel` | `{id}` |  |  |  | no | yes |
 | `nudge` | `{id, snooze_hours?, not_me?, done?}` | answer a nudge |  |  | no | yes |
 | `channel_identities` |  | Your linked messaging accounts, and the channels you can link: {identities: [{id, kind, external, name, linked_at, last_inbound}], available: [{kind, name}]} |  | read-only | no | yes |
@@ -367,9 +368,17 @@ don't edit by hand.
 | `usergroup_delete` | `{handle}` | delete a user group you made (server admins: any) |  |  | no | yes |
 | `keywords` |  | Your notification keywords (feature keywords) |  | read-only | no | yes |
 | `set_keywords` | `{keywords: [words or phrases]}` | new posts and comments with any of them show in Needs you |  |  | no | yes |
-| `schedule` | `{space, title, body?, type? \| post, body, parent?; at (ms or RFC 3339) \| in_minutes}` | sign a post or comment now to go out later; the server sends it then. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled) |  |  | yes | yes |
-| `scheduled` |  | Your scheduled messages: waiting, and sent or failed in the last week, and those held on this device for encrypted spaces: [{id, kind, space, post?, title?, body, at, state: pending\|held\|sent\|failed, error, on_device?}] |  | read-only | yes | yes |
-| `schedule_cancel` | `{id}` | cancel a scheduled message that hasn't gone out |  |  | no | yes |
+| `schedule` | `{space, title, body?, type? \| post, body, parent?; at (ms or RFC 3339) \| in_minutes, even_if_unreachable?}` | sign a post or comment now to go out later, at most ten years; the server sends it then. For more than 90 days ahead say even_if_unreachable: true, or false to send it only if you used the app in the 90 days before. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled) |  |  | yes | yes |
+| `schedule_repeat` | `{space, title, body?, type? \| post, body, parent?; repeat: {every: day\|week\|month\|year, time: HH:MM, time_zone? (IANA, this device's unless set), interval?: 1-99, days?: [mon…sun] (week), month_day?: 1-31 \| week?: 1-4 or -1 for the last, with one of days (month), from? (YYYY-MM-DD, today unless set), until? (YYYY-MM-DD) \| count?}, fill?: {language: de\|en\|en-GB\|es\|fr\|ja\|ko\|zh, due_day?: 1-31}}` | a post or comment the server sends again and again at that local time, with every app closed; your devices sign it up to two years ahead. With fill, {{month}}, {{month.next}}, {{month.last}}, {{year}}, {{weekday}}, {{day}}, {{date}}, {{occurrence}} and, with a due_day, {{due.month}}, {{due.day}}, {{due.date}} in title and body are written for the day each is planned. It pauses when nobody hears from you for 90 days (still_here), and runs ten years at most without a change (feature scheduled.repeat; not in encrypted spaces) |  |  | yes | yes |
+| `scheduled` |  | Your scheduled messages: waiting, and sent or failed in the last week, those held on this device for encrypted spaces, and repeating ones (ids sr_…): [{id, kind, space, post?, title?, body, at, state: pending\|held\|sent\|failed\|repeating\|paused\|stopped\|ended, paused_by?: author\|admin\|quiet, error, even_if_unreachable?, fill?, runs_until?, on_device?, sent_at?, repeat?, next?: [{at, skipped}], signed_until?, last_at?}] |  | read-only | yes | yes |
+| `schedule_change` | `{id, title?, body?, at? \| in_minutes? \| repeat?, fill?, even_if_unreachable?}` | change a scheduled or repeating message; one that failed, stopped or paused waits again, and a repeating one is renewed, also with nothing but its id (feature scheduled 3) |  |  | no | yes |
+| `schedule_skip` | `{id, at (ms), skip?}` | leave out one time of a repeating message, or with skip: false send it after all (feature scheduled.repeat) |  |  | no | yes |
+| `schedule_preview` | `{title?, body?, repeat, fill?, times?: 3}` | how a repeating message would read the next times, before making it; sends and keeps nothing -> {repeat, next: [{at, title?, body?}], words: {month: January, …}} |  | read-only | no | yes |
+| `schedule_pause` | `{id, paused?: true}` | pause a repeating message, or with paused: false let it go on from its next time; what was skipped isn't sent. Its author, and admins of the space (who can only undo an admin's pause) (feature scheduled.repeat) |  |  | no | yes |
+| `schedule_space` | `{space}` | what repeats in a space, for its admins: as scheduled, with account; words_hidden while one hasn't gone out yet (feature scheduled.repeat) | `manage_space` |  | yes | yes |
+| `schedule_take_over` | `{id, space, title?, body?, repeat?, fill?}` | an admin of the space goes on with someone else's repeating message in their own name; theirs ends and they are told (feature scheduled.repeat) | `manage_space` |  | yes | yes |
+| `still_here` |  | Tells the server that you are using the app, so that your repeating messages go on. An app calls it when a person opens or uses it, never in the background and never for an agent -> {good_until} (feature scheduled.repeat) |  |  | no | yes |
+| `schedule_cancel` | `{id}` | cancel a scheduled message that hasn't gone out, or end a repeating one |  |  | no | yes |
 | `mute` | `{target: space or post, until? (ms) \| in_minutes?, mentions?: true}` | mute a space or post for yourself, the same on every device: it raises nothing in Needs you or off the app, except direct mentions of you unless mentions: false (feature mute) |  |  | no | yes |
 | `unmute` | `{target}` | end a mute |  |  | no | yes |
 | `noise_get` |  | Reduce noise: your setting, the same on every device -> {level: all\|less\|essential, until?, previous?, agents?, bots?, reactions?, threads_i_follow_only?, rules: {source id: mute\|digest\|results_only}, effective: {level, agents, bots, reactions, threads_i_follow_only}, expired, bot_accounts} (feature noise) |  | read-only | no | yes |
@@ -664,25 +673,25 @@ A `tools/call` for one answers "no tool called …".
 `reach_use`, `reauthenticate`, `register`, `remove_forge`,
 `revoke_admin_key`, `revoke_device`, `rotate_admin_key`,
 `run_permission`, `sandbox_connect`, `sandbox_disconnect`,
-`sandbox_update`, `scim_token_create`, `scim_token_remove`,
-`scim_tokens`, `secret_answer`, `secret_decline`, `secret_request`,
-`secret_requests`, `secret_status`, `self_serve_policy`, `server_ai`,
-`server_ai_models`, `server_emoji_add`, `server_restart`,
-`server_update_check`, `server_upkeep`, `set_admin_anchor`,
-`set_admin_settings`, `set_channel_adapter`, `set_firewall`,
-`set_maester`, `set_server_ai`, `settings_restore`, `sign_in`,
-`sign_out`, `signoff_answer`, `signoff_change`, `signup_settings`,
-`skill_pull`, `skills_sync`, `slack_confirm`, `slack_connect`,
-`slack_disconnect`, `slack_link_me`, `slack_people`,
-`space_hook_create`, `space_security`, `spend_price`, `sso_finish`,
-`sso_providers`, `sso_settings`, `sso_start`, `standing_set`,
-`standing_track`, `t3_sign_in`, `teams_confirm`, `teams_connect`,
-`teams_disconnect`, `teams_link_me`, `teams_manifest`, `teams_people`,
-`terminal_allow`, `terminal_close`, `terminal_devices`, `terminal_open`,
-`terminal_read`, `terminal_resize`, `terminal_revoke`, `terminal_write`,
-`terminals`, `tool_projects`, `tool_update`, `tools_down_lift`,
-`tools_down_notice`, `tools_down_order`, `unlock`, `verify_clear`,
-`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
-`weld_decline`, `weld_gateway`, `weld_requests`, `workflow_answer` and
-`worktree_remove`.
+`sandbox_update`, `schedule_pause_person`, `scim_token_create`,
+`scim_token_remove`, `scim_tokens`, `secret_answer`, `secret_decline`,
+`secret_request`, `secret_requests`, `secret_status`,
+`self_serve_policy`, `server_ai`, `server_ai_models`,
+`server_emoji_add`, `server_restart`, `server_update_check`,
+`server_upkeep`, `set_admin_anchor`, `set_admin_settings`,
+`set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
+`settings_restore`, `sign_in`, `sign_out`, `signoff_answer`,
+`signoff_change`, `signup_settings`, `skill_pull`, `skills_sync`,
+`slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
+`slack_people`, `space_hook_create`, `space_security`, `spend_price`,
+`sso_finish`, `sso_providers`, `sso_settings`, `sso_start`,
+`standing_set`, `standing_track`, `t3_sign_in`, `teams_confirm`,
+`teams_connect`, `teams_disconnect`, `teams_link_me`, `teams_manifest`,
+`teams_people`, `terminal_allow`, `terminal_close`, `terminal_devices`,
+`terminal_open`, `terminal_read`, `terminal_resize`, `terminal_revoke`,
+`terminal_write`, `terminals`, `tool_projects`, `tool_update`,
+`tools_down_lift`, `tools_down_notice`, `tools_down_order`, `unlock`,
+`verify_clear`, `verify_confirm`, `verify_scan`, `voice_settings`,
+`weld_accept`, `weld_decline`, `weld_gateway`, `weld_requests`,
+`workflow_answer` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

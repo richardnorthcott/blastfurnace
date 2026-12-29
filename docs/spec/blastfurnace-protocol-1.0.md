@@ -268,6 +268,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
 | `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
 | `blastfurnace-space-export-v1` | the canonical bytes of a space export's manifest, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
+| `blastfurnace-message-series-v1` | the canonical bytes of a repeating message with `sig` empty, by its author's device | [protocol/chat.md](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) |
 | `blastfurnace-machine-offer-v1` | the canonical bytes of a machine's search offer with `sig` empty, by that device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-machine-ask-v1` | the canonical bytes of a question to another of your machines with `sig` empty, by the asking device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-machine-job-v1` | the canonical bytes of a job you wrote to yourself with `sig` empty, by the device that wrote it | [protocol/agents.md](../protocol/agents.md#jobs-to-yourself-machinesjobs) |
@@ -1792,8 +1793,8 @@ docs/protocol/, for features this version doesn't specify) describes works.
 <!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
 `federation`, `files.attachments`, `forge.merge`, `hub`, `invites`,
-`mail`, `saved`, `scheduled`, `search`, `smelter`, `view`, `voice` and
-`workflows` (version 2).
+`mail`, `reminders`, `saved`, `search`, `smelter`, `view`, `voice` and
+`workflows` (version 2) and `scheduled` (version 3).
 <!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
@@ -1882,16 +1883,17 @@ These features are specified, for now, only in the protocol reference
 `machines.jobs`, `machines.search`, `mcp`, `mcp.changes`, `mcp.remote`,
 `meetings`, `memory`, `mute`, `needs`, `noise`, `pairing`, `pins`,
 `pins.mine`, `portfolios`, `quotas`, `reach`, `receipts`, `recurring`,
-`reminders`, `routing`, `run.chat`, `saved`, `scheduled`, `scim`,
-`search`, `signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
-`signin.sso`, `signup.git`, `slack`, `smelter`, `sms.send`,
-`space_export`, `space_hooks.frontierstack`, `spend`, `sprints`,
-`sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
-`tasks.subtask_rules`, `tasks.triage`, `tasks.versions`, `tasks.views`,
-`teams`, `terminals`, `time`, `tongs`, `tongs.kintone`, `tools`,
-`tools_down`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,
-`workflows.forms`, `workflows.owner_check`, `workflows.simulate`,
-`workflows.standing` and `workload`.
+`reminders`, `routing`, `run.chat`, `saved`, `scheduled`,
+`scheduled.repeat`, `scim`, `search`, `signin.code`, `signin.email`,
+`signin.mfa`, `signin.passkey`, `signin.sso`, `signup.git`, `slack`,
+`smelter`, `sms.send`, `space_export`, `space_hooks.frontierstack`,
+`spend`, `sprints`, `sprints.schedule`, `status`, `t3code`,
+`tasks.numbers`, `tasks.subtask_rules`, `tasks.triage`,
+`tasks.versions`, `tasks.views`, `teams`, `terminals`, `time`, `tongs`,
+`tongs.kintone`, `tools`, `tools_down`, `translate`, `unfurl`,
+`usergroups`, `workflows.bellows`, `workflows.forms`,
+`workflows.owner_check`, `workflows.simulate`, `workflows.standing` and
+`workload`.
 <!-- generated:features-informative end -->
 
 None of these changes the event format, except `time` (the `time_set`

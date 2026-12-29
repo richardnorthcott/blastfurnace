@@ -822,6 +822,9 @@
           "ref": {
             "type": "string"
           },
+          "repeat": {
+            "description": "A calendar rule, in place of `every_minutes`."
+          },
           "text": {
             "type": "string"
           }
@@ -829,6 +832,20 @@
         "required": [
           "text"
         ],
+        "type": "object"
+      },
+      "bellows.RemChangeB": {
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "repeat": {
+            "description": "Rust type `Repeat`, not described here"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "bellows.SlagB": {
@@ -4759,8 +4776,37 @@
         ],
         "type": "object"
       },
+      "scheduled.EventsReq": {
+        "properties": {
+          "events": {
+            "items": {
+              "description": "Rust type `Signed`, not described here"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "type": "object"
+      },
+      "scheduled.PauseReq": {
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paused"
+        ],
+        "type": "object"
+      },
       "scheduled.ScheduleReq": {
         "properties": {
+          "even_if_unreachable": {
+            "description": "The answer to \"Send this even if I can't be reached?\".",
+            "type": "boolean"
+          },
           "event": {
             "description": "Rust type `Signed`, not described here"
           }
@@ -4768,6 +4814,38 @@
         "required": [
           "event"
         ],
+        "type": "object"
+      },
+      "scheduled.SeriesReq": {
+        "properties": {
+          "events": {
+            "items": {
+              "description": "Rust type `Signed`, not described here"
+            },
+            "type": "array"
+          },
+          "replaces": {
+            "description": "The series of someone else that this one takes over.",
+            "type": "string"
+          },
+          "series": {
+            "description": "Rust type `Series`, not described here"
+          }
+        },
+        "required": [
+          "series"
+        ],
+        "type": "object"
+      },
+      "scheduled.SkipQ": {
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "skip": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "secrets.AnswerB": {
@@ -6675,7 +6753,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 779 operations on 620 paths. Of 364 request bodies, 227 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 152 query extractors, 137 are typed. Answers are built with `json!`, so 485 of 698 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 791 operations on 629 paths. Of 369 request bodies, 232 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 153 query extractors, 138 are typed. Answers are built with `json!`, so 488 of 710 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -11380,6 +11458,54 @@
         "x-blastfurnace-handler": "upkeep::restart_route"
       }
     },
+    "/v1/admin/scheduled/{account}/pause": {
+      "post": {
+        "operationId": "post_v1_admin_scheduled_account_pause",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "paused": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "scheduled::pause_person_route"
+      }
+    },
     "/v1/admin/scim/tokens": {
       "get": {
         "externalDocs": {
@@ -13997,6 +14123,93 @@
         "x-blastfurnace-handler": "apps::r_read_post"
       }
     },
+    "/v1/app/scheduled": {
+      "get": {
+        "externalDocs": {
+          "description": "Apps",
+          "url": "../protocol/communities.md#apps"
+        },
+        "operationId": "get_v1_app_scheduled",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "What waits to go out for an app, as `scheduled` lists it.",
+        "tags": [
+          "apps"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "apps::r_app_scheduled"
+      }
+    },
+    "/v1/app/scheduled/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Apps",
+          "url": "../protocol/communities.md#apps"
+        },
+        "operationId": "delete_v1_app_scheduled_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "apps::r_app_unschedule"
+      }
+    },
     "/v1/app/spaces/{space}/posts": {
       "post": {
         "externalDocs": {
@@ -15528,6 +15741,7 @@
                     "last_activity": {},
                     "level": {},
                     "me": {},
+                    "mine": {},
                     "name": {},
                     "not_me": {},
                     "nudges": {},
@@ -15536,6 +15750,7 @@
                     "project": {},
                     "reminder": {},
                     "reminders": {},
+                    "repeat": {},
                     "snoozed_until": {},
                     "space": {},
                     "spaces": {},
@@ -15833,6 +16048,67 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "bellows::del_reminder"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_bellows_reminders_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bellows.RemChangeB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::put_reminder"
       }
     },
     "/v1/bellows/tick": {
@@ -36370,6 +36646,324 @@
         "x-blastfurnace-handler": "scheduled::post_route"
       }
     },
+    "/v1/scheduled/series": {
+      "get": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "get_v1_scheduled_series",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_list_route"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "post_v1_scheduled_series",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.SeriesReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_set_route"
+      }
+    },
+    "/v1/scheduled/series/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "delete_v1_scheduled_series_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    },
+                    "id": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_cancel_route"
+      }
+    },
+    "/v1/scheduled/series/{id}/events": {
+      "post": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "post_v1_scheduled_series_id_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.EventsReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_more_route"
+      }
+    },
+    "/v1/scheduled/series/{id}/paused": {
+      "put": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "put_v1_scheduled_series_id_paused",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.PauseReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_pause_route"
+      }
+    },
+    "/v1/scheduled/spaces/{space}": {
+      "get": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "get_v1_scheduled_spaces_space",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::space_series_route"
+      }
+    },
     "/v1/scheduled/{id}": {
       "delete": {
         "externalDocs": {
@@ -36422,6 +37016,62 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "scheduled::cancel_route"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "put_v1_scheduled_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.ScheduleReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::change_route"
       }
     },
     "/v1/search": {
@@ -41454,6 +42104,44 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "chat::status_put"
+      }
+    },
+    "/v1/still-here": {
+      "post": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "post_v1_still_here",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "still_here"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "still_here::here_route"
       }
     },
     "/v1/t3": {
@@ -47195,6 +47883,9 @@
     },
     {
       "name": "standing"
+    },
+    {
+      "name": "still_here"
     },
     {
       "name": "t3code"

@@ -8,6 +8,25 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Repeating messages** (feature `scheduled.repeat`): a post or comment
+  the server sends again and again at a local time, with every app closed:
+  by day, week, month or year, with intervals, weekdays, "the first
+  Monday", and an end. The author's devices sign each one ahead; the server
+  still never writes for anyone. Fill-in words such as `{{month}}` are
+  written for the day of each, in eight languages. Times can be skipped and
+  a series paused. Without a sign of life from its author for 90 days it
+  asks, tells the admins and pauses. Space admins can pause and take over;
+  server admins can pause everything of one person. Actions
+  `schedule_repeat`, `schedule_preview`, `schedule_skip`, `schedule_pause`,
+  `schedule_space`, `schedule_take_over`, `schedule_pause_person` and
+  `still_here`. Apps can schedule and repeat posts too.
+- **Changing scheduled messages** (`scheduled` 3): `schedule_change` gives a
+  waiting or failed message other words or another time in one step.
+  Messages can wait ten years; for more than 90 days ahead the author says
+  whether it goes out even if they can't be reached. @furnace tells the
+  author about one that failed or went out late.
+- **Reminders by the calendar** (`reminders` 2): `remind` takes the same
+  `repeat` rule, and `remind_change` changes one.
 - **Hidden admins** (feature `accounts.hidden`): a server admin can hide
   their own account from the rest of the team. It leaves the lists of people
   and members, and its online status, and what it wrote is shown as written

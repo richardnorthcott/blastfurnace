@@ -123,6 +123,9 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::chat::SCHEMA)?;
     s.conn().execute_batch(&crate::everyday::schema())?;
     s.conn().execute_batch(crate::scheduled::SCHEMA)?;
+    crate::scheduled::upgrade(s)?;
+    s.conn().execute_batch(crate::still_here::SCHEMA)?;
+    crate::still_here::upgrade(s)?;
     s.conn().execute_batch(crate::unfurl::SCHEMA)?;
     s.conn().execute_batch(crate::dht::SCHEMA)?;
     s.conn().execute_batch(crate::desk::SCHEMA)?;
@@ -147,6 +150,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::sandboxes::SCHEMA)?;
     s.conn().execute_batch(crate::isolation::SCHEMA)?;
     s.conn().execute_batch(crate::bellows::SCHEMA)?;
+    crate::bellows::upgrade(s)?;
     s.conn().execute_batch(crate::forge_write::SCHEMA)?;
     s.conn().execute_batch(crate::forge_prs::SCHEMA)?;
     s.conn().execute_batch(crate::forge_tasks::SCHEMA)?;

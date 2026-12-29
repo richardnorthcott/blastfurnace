@@ -110,6 +110,7 @@ pub mod spend;
 pub mod sprint_auto;
 pub mod sso;
 pub mod standing;
+pub mod still_here;
 pub(crate) mod t3_groups;
 pub mod t3code;
 pub mod tailscale;
@@ -574,6 +575,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(chat::routes())
         .merge(everyday::routes())
         .merge(scheduled::routes())
+        .merge(still_here::routes())
         .merge(unfurl::routes())
         .merge(changes::routes())
         .merge(mcp::routes())
@@ -821,7 +823,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("readstate", 1),
     ("receipts", 1),
     ("recurring", 1),
-    ("reminders", 1),
+    ("reminders", 2),
     ("rest.writes", 1),
     ("roles", 1),
     ("routing", 1),
@@ -831,7 +833,8 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("runs", 1),
     ("sandboxes", 1),
     ("saved", 2),
-    ("scheduled", 2),
+    ("scheduled", 3),
+    ("scheduled.repeat", 1),
     ("scim", 1),
     ("search", 2),
     ("signin.code", 1),
@@ -1557,6 +1560,7 @@ async fn post_events(
                     match s.host_apply(ev) {
                         Ok(applied) => {
                             // A lender stopping a borrowed run tells the borrower.
+                            still_here::wrote(&s2, s, &a.account, &ev.event.space)?;
                             if let Err(e) = ai_lend::after_event(&s2, s, ev) {
                                 crate::report!("ai.lend: {e:#}");
                             }

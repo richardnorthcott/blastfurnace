@@ -236,6 +236,21 @@ pub fn local_offset_secs() -> i32 {
         .seconds()
 }
 
+/// This machine's time zone as an IANA name, if it has one.
+pub fn local_zone() -> Option<String> {
+    let zone = jiff::tz::TimeZone::system();
+    zone.iana_name()
+        .filter(|n| *n != "Etc/Unknown")
+        .map(str::to_string)
+}
+
+/// `YYYY-MM-DD` in an IANA time zone for a time in ms.
+pub fn day_in(ms: i64, zone: &str) -> Option<String> {
+    let zone = jiff::tz::TimeZone::get(zone).ok()?;
+    let t = Timestamp::from_millisecond(ms).ok()?;
+    Some(zone.to_datetime(t).date().to_string())
+}
+
 /// RFC 3339 with whole seconds for now: `2026-12-14T09:00:00Z`.
 pub fn now_rfc3339_secs() -> String {
     rfc3339_secs(crate::now_ms()).unwrap_or_default()

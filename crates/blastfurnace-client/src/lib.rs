@@ -51,6 +51,7 @@ mod projects;
 mod reach;
 mod readsync;
 pub mod sandbox;
+mod scheduled;
 pub mod search;
 pub mod secrets;
 mod signoffs;
@@ -220,7 +221,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("readstate", 1),
     ("receipts", 1),
     ("recurring", 1),
-    ("reminders", 1),
+    ("reminders", 2),
     ("rest.writes", 1),
     ("roles", 1),
     ("routing", 1),
@@ -230,7 +231,8 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("runs", 1),
     ("sandboxes", 1),
     ("saved", 2),
-    ("scheduled", 2),
+    ("scheduled", 3),
+    ("scheduled.repeat", 1),
     ("scim", 1),
     ("search", 2),
     ("signin.code", 1),
@@ -493,6 +495,13 @@ impl Client {
         Ok(id)
     }
 
+    /// Checks an op before it is signed, and takes known secrets out.
+    pub(crate) fn clean(&self, space: &str, op: &mut Op) -> Result<()> {
+        secrets::scrub_op(self, op)?;
+        self.firewall(space, op)?;
+        op.validate()
+    }
+
     /// Sign an op as this device, dated `ts`, without queueing it: a
     /// scheduled message the server keeps until then (feature `scheduled`).
     pub(crate) fn sign_at(&self, space: &str, mut op: Op, ts: i64) -> Result<Signed> {
@@ -501,9 +510,7 @@ impl Client {
             !self.seal_needed(space)?,
             "invalid: an end-to-end encrypted space can't schedule; its server can't hold your words"
         );
-        secrets::scrub_op(self, &mut op)?;
-        self.firewall(space, &mut op)?;
-        op.validate()?;
+        self.clean(space, &mut op)?;
         let key = self.device_key()?;
         let mut ev = Event::new(space, &sess.account, &sess.device, op);
         ev.ts = ts;
@@ -867,6 +874,8 @@ mod tests_roles;
 mod tests_routing;
 #[cfg(test)]
 mod tests_sandboxes;
+#[cfg(test)]
+mod tests_scheduled;
 #[cfg(test)]
 mod tests_scion;
 #[cfg(test)]

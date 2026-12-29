@@ -233,16 +233,129 @@ out, and gives it to the server:
 
 | Route | |
 |---|---|
-| `POST /v1/scheduled {event: signed event}` | the event must be the caller's own device's, at least ten seconds and at most a year ahead, in a space the caller is in that isn't end-to-end encrypted or hosted by another server; a comment's post must be in that space. Checked now: the signature and the secret firewall → `{id, kind, space, post?, comment?, title?, body, at, state: "pending"}` (at most 200 waiting per person) |
-| `GET /v1/scheduled` | yours: waiting, and sent or failed in the last week, `{…, state: pending\|sent\|failed, error, seq}` |
+| `POST /v1/scheduled {event: signed event, even_if_unreachable?}` | the event must be the caller's own device's, at least ten seconds and at most ten years ahead (a year, up to `scheduled` 2), in a space the caller is in that isn't end-to-end encrypted or hosted by another server; a comment's post must be in that space. Checked now: the signature and the secret firewall → `{id, kind, space, post?, comment?, title?, body, at, state: "pending"}` (at most 200 waiting per person) |
+| `GET /v1/scheduled` | yours: waiting, and sent or failed in the last week, `{…, state: pending\|sent\|failed, error, seq, sent_at, even_if_unreachable, event?}` (`event`, as signed, on those not sent) |
+| `PUT /v1/scheduled/{id} {event, even_if_unreachable?}` | puts a newly signed event in the place of one that waits or failed, in one step (`scheduled` 3) |
 | `DELETE /v1/scheduled/{id}` | cancel one still waiting |
 
 At its time (checked every two seconds) the server applies the event
 exactly as if the device had sent it then: the firewall, the e2ee guard
 and every rule of the engine, with the author's role at that moment. A
 refused event is `failed` with the reason. The server never writes for the
-author; it only holds what they signed. To change one, cancel it and
-schedule again.
+author; it only holds what they signed. To change one, the device signs
+another and puts it in its place (`PUT`); before `scheduled` 3, cancel it
+and schedule again. If the server was off at the time, it goes out when
+the server is back, and @furnace tells the author when that was more than
+ten minutes late. @furnace also tells them when one fails, and at once
+when the device that signed is signed out, since its signature no longer
+counts. A closed account sends nothing.
+
+`even_if_unreachable` is the author's answer to "Send this even if I can't
+be reached?". Apps ask it, with no answer chosen beforehand, for anything
+more than 90 days ahead. `true`: it goes out. `false`: only if its author
+gave a sign of life in the 90 days before (below).
+
+**Repeating messages** (`scheduled.repeat`). The server never writes for
+anyone, so a repeating message is two things: a *series*, which says what
+to write and when, and the events signed for it ahead of time. Both are
+signed by a device of the author.
+
+```json
+{"v": 1, "id": "sr_…", "account": "a_…", "device": "d_…", "space": "s_…",
+ "message": {"kind": "post", "title": "Rent for {{due.month}}", "body": "", "post_type": "discussion"},
+ "repeat": {"every": "month", "month_day": 20, "time": "09:00", "time_zone": "Asia/Tokyo", "from": "2027-01-01"},
+ "fill": {"language": "en", "due_day": 27}, "at": 1798550000000, "sig": "…"}
+```
+
+`message` is a post (`title`, `body`, `post_type`, `card?`) or a comment
+(`post`, `parent?`, `body`). `sig` is over the canonical bytes with `sig`
+empty, in the context `blastfurnace-message-series-v1`.
+
+`repeat` is a calendar rule in wall-clock time, so 9:00 stays 9:00 when the
+clocks change:
+
+| Field | |
+|---|---|
+| `every` | `day`, `week`, `month` or `year` |
+| `interval` | every how many of them, 1 to 99 (1) |
+| `days` | for `week`: some of `mon` … `sun` (`from`'s day). For `month` with `week`: the one day |
+| `month_day` | for `month`: 1 to 31; a shorter month has it on its last day |
+| `week` | for `month`: 1 to 4, or -1 for the last, as in "the first Monday" |
+| `time`, `time_zone` | `HH:MM` and an IANA name. A time the clocks skip happens as much later as they skip; one that comes twice happens the first time |
+| `from` | the first day it may happen, `YYYY-MM-DD`. A yearly one is on that day of the year; 29 February is the 28th in other years |
+| `until` or `count` | the last day, or how many times (at most 1000); without either it goes on |
+
+The event of time `T` has `ts` = `T`, no `e2ee`, and an op that follows
+from the series alone: the message, its fill-in words written for `T`, and
+the id `p_` or `c_` and the first 24 hex digits of
+SHA-256(`blastfurnace-message-series-v1:<series id>:<T in ms>`). The server
+refuses any other event, and two devices that sign the same time make one
+message.
+
+A device signs the times of the next two years, at most 190 of them. The
+server lists the times that still need an event as `wants`; any device of
+the author signs more when it syncs, a few times a day. **Before it signs,
+a device must check** that the series carries a valid signature of one of
+its own account's devices, that the device isn't signed out, and that the
+wanted times are times of the rule. So a server can neither change the
+words nor add times.
+
+`fill` says the message has fill-in words. Without it, braces are only
+braces. `language` is `de`, `en`, `en-GB`, `es`, `fr`, `ja`, `ko` or `zh`;
+`due_day` (1 to 31) is needed for the `due.` words. Every value comes from
+the day the event is planned for, in the rule's time zone. Planned for
+Monday 28 December 2026, due on the 27th:
+
+| Word | `en` | `ja` |
+|---|---|---|
+| `{{month}}` | December | 12月 |
+| `{{month.next}}`, `{{month.last}}` | January, November | 1月, 11月 |
+| `{{year}}` | 2026 | 2026年 |
+| `{{weekday}}` | Monday | 月曜日 |
+| `{{day}}` | 28th | 28日 |
+| `{{date}}` | December 28, 2026 | 2026年12月28日 |
+| `{{due.month}}`, `{{due.day}}`, `{{due.date}}` | January, 27th, January 27, 2027 | 1月, 27日, 2027年1月27日 |
+| `{{occurrence}}` | 3 | 3 |
+
+A word that isn't in the table is refused when the message is made. Apps
+show each as a labelled button, never as braces, and show the next three
+messages before anything is scheduled (`schedule_preview`).
+
+| Route | |
+|---|---|
+| `POST /v1/scheduled/series {series, events, replaces?}` | starts a series, or changes one (the same `id`, a later `at`; what waited is replaced by `events`) and renews it. The caller's own device, in a space where `POST /v1/scheduled` would be allowed → the series as listed below (at most 50 per person, 4 MB of events each) |
+| `GET /v1/scheduled/series` | yours, and those that ended in the last week: `[{id, kind, space, post?, title?, body, repeat, fill?, state: active\|paused\|stopped\|ended, paused_by?: author\|admin\|quiet, error, at, next: [{at, skipped}], signed_until, wants: [ms], last_at, last_message, runs_until, series}]` |
+| `POST /v1/scheduled/series/{id}/events {events}` | more events, from any device of the author |
+| `DELETE /v1/scheduled/series/{id}` | ends it. With `?at=<ms>` only that time is skipped, and with `&skip=false` not after all |
+| `PUT /v1/scheduled/series/{id}/paused {paused}` | the author, or an admin of the space. An admin can't start again what its author or the check below paused |
+| `GET /v1/scheduled/spaces/{space}` | for the space's admins (not in direct messages): what repeats there, with `account`. `words_hidden` is true, and the words are left out, until one has gone out |
+| `POST /v1/admin/scheduled/{account or @handle}/pause` | server admins and admin keys: pauses everything that repeats of one person → `{account, paused}` |
+| `POST /v1/still-here` | a sign of life → `{good_until}` |
+
+An admin takes over a repeating message others rely on by starting a series
+of their own, signed by their own device, with `replaces` naming the old
+one: that ends, and its author is told. Nobody ever writes in another's
+name.
+
+When something is in the way: of the times missed while the server was off
+only the newest goes out, and only within 12 hours; a time that fails or
+that no device had signed is left out, the author is told once, and the
+series goes on. A series whose signing device was signed out stops until
+its author starts it again.
+
+**The sign of life.** Repeating messages must not go on for years after
+their author died or left. One goes out only if its author gave a sign of
+life in the 90 days before it. @furnace asks 30 days before the first
+message that would miss that, and again 14, 7 and 2 days before; 7 days
+before, the admins of the spaces concerned hear of it too. Without an
+answer, everything of that person's that repeats is paused. Nothing is
+deleted, being back doesn't start it again by itself, and what was skipped
+is never sent later. An app calls `POST /v1/still-here` when a person opens
+or uses it, and **never** in the background, from a push, or for an agent.
+Changing a repeating message and answering @furnace count too; syncing
+doesn't. Agents' and apps' own messages have no such check. A series runs
+for ten years after it was last changed (`runs_until`); its author is asked
+to renew it a month before.
 
 **Link previews** (`unfurl`).
 
@@ -359,7 +472,7 @@ sha256}, key}, digest, sig}`). `sig` is the @furnace key's signature
 and unsaving does too. `GET /v1/saved` adds `remind_at` and `reminder`.
 
 **Scheduled messages in encrypted spaces** (`scheduled` 2). The server
-still refuses them. The client keeps the op (not signed or sealed yet) in
+still refuses them, and a message can't repeat there. The client keeps the op (not signed or sealed yet) in
 its library (meta `held_scheduled`) and, at the first sync after its
 time, signs, seals and sends it; `schedule` answers `{id: hs_…, state:
 held, on_device: true}`, and `scheduled` and `schedule_cancel` cover

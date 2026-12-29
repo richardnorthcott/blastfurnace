@@ -30,7 +30,8 @@ Heat is `hot` (activity in the last day), `warm` (3 days), `cooling`
 | `PUT /v1/bellows/level` | `{space or post, level}` | `{target, level}`. A space's level: Artisans and space admins; a post's: also its author (`bellows_set`). Wakes `bellows_level` workflow triggers |
 | `PUT /v1/bellows/me` | `{level?, quiet_start?: "HH:MM", quiet_end?, tz_offset?: minutes, digest_hour?: 0-23}` | `me`: `{level, quiet_start, quiet_end, tz_offset, digest_hour}` (`bellows_me`) |
 | `POST /v1/bellows/nudges/{id}` | `{snooze_hours?, not_me?, done?}` | `{id}`; answers one of the caller's own nudges (anyone else's is `not found`) (`nudge`) |
-| `POST /v1/bellows/reminders` | `{text, at?, kind?, post?, comment?, for?: handle, every_minutes?, ref?}` | `{id}` (ids `rm_…`; `remind`, feature `reminders`) |
+| `POST /v1/bellows/reminders` | `{text, at?, kind?, post?, comment?, for?: handle, every_minutes?, ref?, repeat?}` | `{id}` (ids `rm_…`; `remind`, feature `reminders`; `repeat` from version 2) |
+| `PUT /v1/bellows/reminders/{id}` | `{text?, at?, repeat?}` | `{ok: true}`: changes one you set (`remind_change`, `reminders` 2) |
 | `DELETE /v1/bellows/reminders/{id}` | | `{ok: true}` (`remind_cancel`) |
 | `POST /v1/bellows/tick` | | Runs a pass now and answers what it did; server admins only, for trying the Bellows out (`bellows_tick`) |
 
@@ -49,6 +50,13 @@ green waits for the whole check suite (GitHub), a passing status (Gitea)
 or a finished pipeline (GitLab). With Tuyeres set up
 ([integrations.md](integrations.md#messaging-channels-channels-channelsinbound))
 nudges, reminders and the digest also reach the person's messaging apps.
+
+From `reminders` 2, `repeat` (with `kind: repeat`) is a calendar rule, the
+same as for [repeating messages](chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl):
+"every weekday at 9:00 in Tokyo". A reminder comes at its minute, not at the
+Bellows' next round. One with no post to go on is a direct message from
+@furnace at that time, and one you set for yourself comes in your quiet
+hours too, since you chose the time.
 
 ## The Slag list
 

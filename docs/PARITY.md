@@ -41,6 +41,7 @@ progress** (being built now) or **missing**. Actions are the client actions
 | Pins | **new** | `pin {target}`, `pins {space}`: posts and comments, shown to the space. Feature `pins` |
 | Saved items, bookmarks | **new** | `save {target, note?, remind_at?}`, `saved`; only you see them. `remind_at` (or `remind_in_minutes`) sets a Bellows reminder about it. Feature `saved` 2 |
 | Scheduled messages | **new** | `schedule {space, title, … | post, body; at | in_minutes}`, `scheduled`, `schedule_cancel`. Your device signs it now; the server sends it then. In an encrypted space your device keeps it and sends it, sealed, at its first sync after the time. Feature `scheduled` 2 |
+| Repeating messages | **new** | `schedule_repeat`, with calendar rules, fill-in words and a list to change, skip and pause them. Feature `scheduled.repeat` |
 | Reminders | yes | `remind` (at a time, repeating, if no one replies, until resolved, when a build finishes), `nudge` |
 | Link previews (unfurls) | **new** | `unfurl {url, space?}`: Open Graph and oEmbed, fetched safely by the server (see SECURITY.md); never in encrypted spaces. Feature `unfurl` |
 | File previews | yes | Attachments (`files.attachments`) keep type, size and image dimensions; apps preview them |
