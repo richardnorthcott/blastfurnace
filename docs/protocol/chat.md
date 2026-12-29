@@ -168,7 +168,7 @@ in the signed log, so every member's copy has it.
   talked about. A client leaves it out once that post is gone.
 - `from {person?, name?, at, url?}` on either op says whose it was and when
   before an integration brought it from another tool: an account here or a
-  name, a time, and where it still is. Only an `agent` may sign it. A
+  name, a time, and where it still is. Only an `agent`, or the server's own account, may sign it. A
   client shows that person and time, and that they are the other tool's
   word; who may delete goes by the signer. Encrypted spaces refuse it.
 - `delete {target}` with a doc's id deletes a link, or a file with all its

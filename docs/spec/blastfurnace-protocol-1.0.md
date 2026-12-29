@@ -1291,8 +1291,8 @@ brought it from another tool: `{person?, name?, at, url?}`. `person` is an
 account id; `name` is at most 200 bytes and MUST be there without `person`;
 `at` is a time in milliseconds, above 0; `url` starts with `https://`, has
 no white space and is at most 500 bytes. A host MUST refuse one whose author
-hasn't the role `agent` in the space, and any in an end-to-end encrypted
-space. Readers show that person and time in place of the author's and `ts`,
+hasn't the role `agent` in the space and isn't the server's own account, and
+any in an end-to-end encrypted space. Readers show that person and time in place of the author's and `ts`,
 and MUST say that they come from another tool. Permissions go by the author.
 
 A version's number is one more than the highest the doc has had, deleted

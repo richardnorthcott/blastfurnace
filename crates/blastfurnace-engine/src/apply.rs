@@ -1674,7 +1674,9 @@ fn apply(
             post,
             from,
         } => {
-            crate::origin::may_bring(from.as_ref(), my_role == Some(Role::Agent), host || enabled)?;
+            // The server's own account owns the spaces an import makes.
+            let agent = my_role == Some(Role::Agent) || commissions::is_integration(c, me)?;
+            crate::origin::may_bring(from.as_ref(), agent, host || enabled)?;
             ensure!(
                 !e2ee || from.is_none(),
                 "e2ee: nothing is brought into an end-to-end encrypted space"
@@ -1718,7 +1720,9 @@ fn apply(
             restores,
             from,
         } => {
-            crate::origin::may_bring(from.as_ref(), my_role == Some(Role::Agent), host || enabled)?;
+            // The server's own account owns the spaces an import makes.
+            let agent = my_role == Some(Role::Agent) || commissions::is_integration(c, me)?;
+            crate::origin::may_bring(from.as_ref(), agent, host || enabled)?;
             ensure!(
                 !e2ee,
                 "e2ee: files can't be kept in an end-to-end encrypted space yet (the server would hold them readable)"

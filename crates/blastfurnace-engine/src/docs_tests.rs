@@ -310,6 +310,14 @@ fn what_an_integration_brings_keeps_its_people_and_dates() {
     assert!(!d.can_delete);
     no(&mut s, &ken, del("dv_2"), "whoever added it");
 
+    // An owner can't either, unless it is the server's own account.
+    no(
+        &mut s,
+        &aiko,
+        version("dv_3", "f_3", from(None, 5)),
+        "integration",
+    );
+
     // Changed by someone here, it still says where it came from.
     yes(&mut s, &yuki, doc(Some("p_1"), None));
     let (d, _) = s.doc(&ken.id, "dc_1").unwrap();
@@ -331,4 +339,24 @@ fn what_an_integration_brings_keeps_its_people_and_dates() {
         new.replica_apply(e).unwrap();
     }
     assert!(new.docs(&ken.id, SP).unwrap().is_empty());
+}
+
+#[test]
+fn the_servers_own_account_brings_things_into_a_space_it_owns() {
+    let mut s = Store::memory().unwrap();
+    let bot = User::new(&s, "furnace");
+    s.meta_set(INTEGRATION_KEY, &bot.id).unwrap();
+    space(&mut s, &bot, SP);
+    let mut o = set("dc_1", DocKind::Link, "Plan", Some("https://a.example/"));
+    if let Op::DocSet { from, .. } = &mut o {
+        *from = Some(Origin {
+            person: None,
+            name: "Hanako".into(),
+            at: 5,
+            url: None,
+        });
+    }
+    yes(&mut s, &bot, o);
+    let d = &s.docs(&bot.id, SP).unwrap()[0];
+    assert_eq!((d.created_by.name.as_str(), d.created_at), ("Hanako", 5));
 }
