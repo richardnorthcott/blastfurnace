@@ -602,13 +602,33 @@ fn place(c: &Client, sess: &Session, job: &Job, agent: &str) -> Result<String> {
 
 fn start(c: &Client, sess: &Session, job: &Job) -> Result<Value> {
     let agent = job.agent.clone().context("invalid: it names no agent")?;
+    // Whether this machine still runs agents, as the server knows it.
+    let _ = c.sync_if_idle();
     let space = place(c, sess, job, &agent)?;
     // From here on a second try could start it twice.
     mark(c, &job.id, Some(json!({"at": now_ms(), "job_at": job.at})))?;
-    let r = c.call(
-        &json!({"action": "agent_start", "space": space, "ask": job.text, "agents": [agent],
-                           "node": sess.device, "title": job.title}),
-    );
+    // As `agent_start`, but its post doesn't stay behind when the server
+    // refuses the run: the next try writes it again.
+    let plan = c.with_store(|s| {
+        s.plan_agent_start(
+            &sess.account,
+            &space,
+            &job.text,
+            &[agent],
+            Some(&sess.device),
+            job.title.as_deref(),
+            None,
+            None,
+        )
+    });
+    let r = plan.and_then(|plan| {
+        let post = plan.out["post"].as_str().map(str::to_string);
+        c.submit_plan(plan).inspect_err(|_| {
+            if let Some(post) = post {
+                let _ = c.call(&json!({"action": "delete", "target": post}));
+            }
+        })
+    });
     match r {
         Ok(v) => {
             let done = json!({"at": now_ms(), "job_at": job.at, "run": v["runs"][0], "post": v["post"], "space": space});

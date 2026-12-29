@@ -270,6 +270,35 @@ fn a_machine_that_stopped_running_agents_leaves_the_job_waiting() {
 }
 
 #[test]
+fn a_run_the_server_refuses_leaves_no_post_behind() {
+    let d = desk();
+    // Once, so the direct message exists.
+    d.write("wake", "Sweep the floor");
+    assert_eq!(d.take()["started"].as_array().unwrap().len(), 1);
+    let posts = || {
+        ok(&d.phone, json!({"action": "sync"}));
+        let f = ok(&d.phone, json!({"action": "feed"}));
+        let list = f.as_array().or(f["posts"].as_array()).unwrap().clone();
+        list.iter()
+            .filter(|p| p["title"] == "Fix the kiln timer" && p["deleted"] != true)
+            .count()
+    };
+    // The server knows it stopped running agents before this Mac's library does.
+    d.tamper("UPDATE nodes SET accepting = 0");
+    let id = d.write("wake", "Fix the kiln timer");
+    for _ in 0..2 {
+        let t = d.take();
+        assert_eq!(t["failed"][0]["job"], id.as_str(), "{t}");
+        assert_eq!(posts(), 0);
+        d.tamper("UPDATE srv_jobs SET claimed_at = claimed_at - 61000");
+    }
+    d.tamper("UPDATE nodes SET accepting = 1");
+    assert_eq!(d.take()["started"][0]["job"], id.as_str());
+    assert_eq!(posts(), 1);
+    assert_eq!(d.runs().len(), 2);
+}
+
+#[test]
 fn a_machine_starts_only_what_its_owner_signed_for_it() {
     let d = desk();
     let refused = |what: &str| {
