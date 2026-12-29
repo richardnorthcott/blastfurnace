@@ -103,8 +103,9 @@ fn clock(min: i64) -> String {
 
 /// A daily rule whose next time is three minutes away: near enough that
 /// the server takes its message when a test moves its time to the past.
+/// It ends after some days: a debug build takes long to sign two years.
 fn daily() -> Value {
-    json!({"every": "day", "time": clock(3), "time_zone": "UTC", "from": time::day(now_ms() - 86_400_000)})
+    json!({"every": "day", "time": clock(3), "time_zone": "UTC", "from": time::day(now_ms() - 86_400_000), "count": 15})
 }
 
 fn titles(c: &Client, space: &str) -> Vec<String> {
@@ -175,7 +176,7 @@ fn a_repeating_message_goes_out_by_the_clock() {
     let r = ok(
         &t.aiko,
         json!({"action": "schedule_repeat", "space": t.space, "title": "Standup", "body": "What's next?",
-               "repeat": {"every": "day", "time": time::format_ms(at, "%H:%M"), "time_zone": "UTC", "from": time::day(at)}}),
+               "repeat": {"every": "day", "time": time::format_ms(at, "%H:%M"), "time_zone": "UTC", "from": time::day(at), "count": 15}}),
     );
     assert_eq!(r["state"], "repeating", "{r}");
     assert_eq!(r["at"], at);
@@ -203,6 +204,74 @@ fn a_repeating_message_goes_out_by_the_clock() {
     let l = listed(aiko, &id(&r, "id"));
     assert_eq!(l["last_message"], p["id"], "{l}");
     assert_eq!(l["at"], at + 86_400_000);
+}
+
+/// A device may still be signing when the first time comes.
+#[test]
+fn a_time_that_passed_while_signing_goes_out_at_once() {
+    use blastfurnace_proto::series::{Message, Series};
+    let t = team();
+    let sess = t.aiko.session().unwrap().unwrap();
+    let key = t.aiko.device_key().unwrap();
+    let at = now_ms() / 60_000 * 60_000;
+    let set = |id: String| {
+        let x = Series {
+            v: 1,
+            id,
+            account: sess.account.clone(),
+            device: sess.device.clone(),
+            space: t.space.clone(),
+            message: Message::Post {
+                title: "Just now".into(),
+                body: String::new(),
+                post_type: Default::default(),
+                card: None,
+            },
+            repeat: serde_json::from_value(
+                json!({"every": "day", "time": time::format_ms(at, "%H:%M"), "time_zone": "UTC", "from": time::day(at), "count": 2}),
+            )
+            .unwrap(),
+            fill: None,
+            at: at - 5_000,
+            sig: String::new(),
+        }
+        .sign(&key);
+        let events: Vec<_> = [at, at + 86_400_000]
+            .iter()
+            .map(|ts| {
+                let mut ev = blastfurnace_proto::Event::new(
+                    &t.space,
+                    &sess.account,
+                    &sess.device,
+                    x.op_at(*ts),
+                );
+                ev.ts = *ts;
+                ev.sign(&key)
+            })
+            .collect();
+        t.srv
+            .with_store(|s| {
+                blastfurnace_server::scheduled::series_set(
+                    s,
+                    &sess.account,
+                    &sess.device,
+                    &x,
+                    &events,
+                    None,
+                )
+            })
+            .unwrap()
+    };
+    let r = set(blastfurnace_proto::new_id("sr"));
+    assert_eq!(r["next"][0]["at"], at + 86_400_000, "{r}");
+    blastfurnace_server::scheduled::send_due(&t.srv).unwrap();
+    let n = || {
+        titles(&t.ken, &t.space)
+            .iter()
+            .filter(|x| *x == "Just now")
+            .count()
+    };
+    assert_eq!(n(), 1);
 }
 
 #[test]
@@ -286,10 +355,11 @@ fn after_time_off_only_the_newest_goes_out() {
     make_due(&t, 13 * 3_600_000);
     assert!(!titles(&t.ken, &t.space).contains(&"Morning".to_string()));
     assert_eq!(listed(&t.aiko, &sid)["state"], "repeating");
-    // Two missed within half a day: one goes out.
+    // Two missed within half a day: one goes out. (Other words, or it would
+    // be the very message that was skipped.)
     ok(
         &t.aiko,
-        json!({"action": "schedule_change", "id": sid, "repeat": daily()}),
+        json!({"action": "schedule_change", "id": sid, "body": "Tea is ready", "repeat": daily()}),
     );
     t.srv
         .with_store(|s| {
@@ -445,7 +515,8 @@ fn devices_sign_ahead_only_what_their_owner_wrote() {
     let t = team();
     let r = ok(
         &t.aiko,
-        json!({"action": "schedule_repeat", "space": t.space, "title": "Daily", "repeat": daily()}),
+        json!({"action": "schedule_repeat", "space": t.space, "title": "Daily",
+               "repeat": {"every": "day", "time": clock(60), "time_zone": "UTC", "from": time::day(now_ms())}}),
     );
     let sid = id(&r, "id");
     let forget = |n: i64| {
@@ -611,10 +682,13 @@ fn quiet(t: &Team, days: i64) {
 #[test]
 fn nobody_heard_from_the_author_so_it_pauses() {
     let t = team();
+    // On for longer than what is left of the ninety days.
+    let mut long = daily();
+    long["count"] = json!(45);
     let sid = id(
         &ok(
             &t.ken,
-            json!({"action": "schedule_repeat", "space": t.space, "title": "Weekly report", "repeat": daily()}),
+            json!({"action": "schedule_repeat", "space": t.space, "title": "Weekly report", "repeat": long}),
         ),
         "id",
     );

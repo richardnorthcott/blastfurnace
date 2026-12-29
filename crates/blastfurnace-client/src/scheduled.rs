@@ -338,7 +338,7 @@ fn preview(r: &Value) -> Result<Value> {
         }
     }
     let now = now_ms();
-    let times = rule.times(now + 15_000, now + blastfurnace_proto::series::MAX_RUN, n)?;
+    let times = rule.times(now, now + blastfurnace_proto::series::MAX_RUN, n)?;
     ensure!(!times.is_empty(), "invalid: it has no time to come");
     let next: Vec<Value> = times
         .iter()
@@ -442,7 +442,7 @@ fn start(
     .sign(&c.device_key()?);
     x.check()?;
     let now = now_ms();
-    let times = x.times(now + 15_000, now + HORIZON, MAX_AHEAD)?;
+    let times = x.times(now, now + HORIZON, MAX_AHEAD)?;
     ensure!(!times.is_empty(), "invalid: it has no time to come");
     let events = sign(c, sess, &x, &times)?;
     let mut b = json!({"series": x, "events": events});

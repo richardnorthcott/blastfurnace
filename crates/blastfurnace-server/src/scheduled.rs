@@ -358,15 +358,24 @@ fn wants(s: &Store, x: &Series) -> Result<Vec<i64>> {
 }
 
 /// Keeps the messages signed for a series: each its author's, at one of
-/// its times, and with its words.
-fn keep_events(s: &Store, x: &Series, device: &str, events: &[Signed]) -> Result<()> {
+/// its times after `since`, and with its words. A time that passed while a
+/// slow device signed or sent them is due at once; those in `sent` went out
+/// before and are left out.
+fn keep_events(
+    s: &Store,
+    x: &Series,
+    device: &str,
+    events: &[Signed],
+    since: i64,
+    sent: &[i64],
+) -> Result<()> {
     ensure!(
         events.len() <= MAX_AHEAD,
         "invalid: at most {MAX_AHEAD} messages at once"
     );
     let now = now_ms();
     let times: std::collections::HashSet<i64> = x
-        .times(now, now + HORIZON + 60_000, MAX_AHEAD + 2)?
+        .times(since.min(now), now + HORIZON + 60_000, MAX_AHEAD + 2)?
         .into_iter()
         .collect();
     for (i, ev) in events.iter().enumerate() {
@@ -388,7 +397,9 @@ fn keep_events(s: &Store, x: &Series, device: &str, events: &[Signed]) -> Result
         if i == 0 {
             crate::guard::check_event(s, ev)?;
         }
-        keep(s, ev, Some(&x.id), None)?;
+        if !sent.contains(&e.ts) {
+            keep(s, ev, Some(&x.id), None)?;
+        }
     }
     let bytes: i64 = s.conn().query_row(
         "SELECT coalesce(sum(length(json)), 0) FROM srv_scheduled WHERE series = ?1 AND state = 'pending'",
@@ -426,7 +437,7 @@ pub fn series_set(
     x.verify(&PublicDeviceKey::from_b64(&d.public)?)?;
     check_place(s, account, &x.space, &x.op_at(x.at))?;
     ensure!(
-        x.next(now + 10_000)?.is_some(),
+        x.next(x.at.min(now))?.is_some(),
         "invalid: it has no time to come"
     );
     let old: Option<(String, String)> = s
@@ -460,7 +471,12 @@ pub fn series_set(
     }
     let taken = replaces.map(|id| to_take(s, account, x, id)).transpose()?;
     let tx = s.conn().unchecked_transaction()?;
+    let mut sent = vec![];
     if let Some(old) = &taken {
+        sent = tx
+            .prepare("SELECT at FROM srv_scheduled WHERE series = ?1 AND state != 'pending'")?
+            .query_map([&old.id], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
         tx.execute("DELETE FROM srv_scheduled WHERE series = ?1", [&old.id])?;
         tx.execute(
             "UPDATE srv_scheduled_series SET state = 'ended', error = ?2, updated_at = ?3 WHERE id = ?1",
@@ -480,7 +496,7 @@ pub fn series_set(
         "DELETE FROM srv_scheduled WHERE series = ?1 AND (state = 'pending' OR at > ?2)",
         params![x.id, now],
     )?;
-    keep_events(s, x, device, events)?;
+    keep_events(s, x, device, events, x.at, &sent)?;
     let out = series_json(s, x, "active")?;
     tx.commit()?;
     Ok(out)
@@ -654,7 +670,8 @@ pub fn series_more(
         "invalid: that repeating message is {state}"
     );
     let tx = s.conn().unchecked_transaction()?;
-    keep_events(s, &x, device, events)?;
+    let since = x.at.max(now_ms() - LATE);
+    keep_events(s, &x, device, events, since, &[])?;
     let out = series_json(s, &x, &state)?;
     tx.commit()?;
     Ok(out)
@@ -1217,7 +1234,7 @@ pub fn spawn(srv: Shared) {
                         crate::report!("scheduled: {e:#}");
                     }
                 }
-                if round % 30 == 0 {
+                if round.is_multiple_of(30) {
                     if let Err(e) = tidy(&s2) {
                         crate::report!("scheduled: {e:#}");
                     }
