@@ -51,7 +51,7 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 223 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 225 |
 | `publish` | Post, comment and react | scoped: always, in the connection's spaces | 61 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
@@ -67,8 +67,8 @@ do what the connection may not do itself.
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 12 |
-| `credentials` | Create, read or change tokens, keys and passwords | denied | 73 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 90 |
+| `credentials` | Create, read or change tokens, keys and passwords | denied | 74 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 92 |
 | `account` | Sign in or out, change devices and invite people | denied | 43 |
 | `person` | Answer in a person's place | denied | 65 |
 <!-- generated:mcp-capabilities end -->
@@ -386,7 +386,9 @@ don't edit by hand.
 | `space_category` | `{space, category: id \| null, position?}` | put a space in a category or take it out (manage.space in that space, or a server admin) | `manage_space` |  | yes | yes |
 | `receipts` | `{post \| space}` | who in the space has read a post and how far down its comments: {shown, why?, readers: [{handle, name, upto, upto_kind, all, seen_at}], unread: [handles]}; with space, whether receipts show there (feature receipts) |  | read-only | no | yes |
 | `receipts_set` | `{space, on}` | turn read receipts on or off for a space (manage.space; in a direct message, anyone in it). Off by default, direct messages too; in an encrypted space they show only when every member turned theirs on | `manage_space` |  | yes | yes |
-| `translate` | `{target, to?: language tag (default: your translate_to)}` | a post or comment translated by the server's AI, kept per language -> {text, to, cached, model}; in an encrypted space it isn't asked ({skipped: "e2ee"}); refused where the space turned it off (feature translate) |  | read-only | no | yes |
+| `translate` | `{target, to?: language tag (default: your translate_to)}` | a post or comment translated by the server's AI, kept per language -> {text, to, cached, model, same: it was in that language already, title and body for a post}; code, links and @mentions stay as they are; in an encrypted space it isn't asked ({skipped: "e2ee"}); refused where the space turned it off (feature translate) |  | read-only | no | yes |
+| `translate_text` | `{space, text, to?: language tag (default: your translate_to)}` | words you're about to send to that space, in another language, by the server's AI; nothing is sent or kept -> {text, to, model, same}; in an encrypted space it isn't asked ({skipped: "e2ee"}) (feature translate 2) |  | read-only | yes | yes |
+| `translate_status` | `{}` | whether the server has an AI for translation, and where it can't be used -> {on, model, local: it runs on the server itself, off: [spaces that turned it off], closed: [spaces no server AI may read]} (feature translate 2) |  | read-only | no | yes |
 | `translate_set` | `{space, on}` | let the server's AI translate in this space or not (manage.space) | `manage_space` |  | yes | yes |
 | `space_export` | `{space, scope?: space \| mine}` | start an export: the whole space (manage.space) or your own posts, comments and files (any member) as a ZIP with Markdown, HTML, JSON, the files and a signed bundle -> {export, state} (feature space_export) | `manage_space` |  | yes | yes |
 | `space_exports` | `{export?}` | your exports (or one): [{export, space, scope, state: queued\|running\|done\|failed\|expired, size, digest, download, expires_at}] |  | read-only | no | yes |
@@ -670,10 +672,10 @@ A `tools/call` for one answers "no tool called …".
 `server_ai_models`, `server_emoji_add`, `server_restart`,
 `server_update_check`, `server_upkeep`, `set_admin_anchor`,
 `set_admin_settings`, `set_channel_adapter`, `set_firewall`,
-`set_maester`, `set_server_ai`, `settings_restore`, `sign_in`,
-`sign_out`, `signoff_answer`, `signoff_change`, `signup_settings`,
-`skill_pull`, `skills_sync`, `slack_confirm`, `slack_connect`,
-`slack_disconnect`, `slack_link_me`, `slack_people`,
+`set_maester`, `set_server_ai`, `set_translate_ai`, `settings_restore`,
+`sign_in`, `sign_out`, `signoff_answer`, `signoff_change`,
+`signup_settings`, `skill_pull`, `skills_sync`, `slack_confirm`,
+`slack_connect`, `slack_disconnect`, `slack_link_me`, `slack_people`,
 `space_hook_create`, `space_security`, `spend_price`, `sso_finish`,
 `sso_providers`, `sso_settings`, `sso_start`, `standing_set`,
 `standing_track`, `t3_sign_in`, `teams_confirm`, `teams_connect`,
@@ -681,8 +683,8 @@ A `tools/call` for one answers "no tool called …".
 `terminal_allow`, `terminal_close`, `terminal_devices`, `terminal_open`,
 `terminal_read`, `terminal_resize`, `terminal_revoke`, `terminal_write`,
 `terminals`, `tool_projects`, `tool_update`, `tools_down_lift`,
-`tools_down_notice`, `tools_down_order`, `unlock`, `verify_clear`,
-`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
-`weld_decline`, `weld_gateway`, `weld_requests`, `workflow_answer` and
-`worktree_remove`.
+`tools_down_notice`, `tools_down_order`, `translate_ai`, `unlock`,
+`verify_clear`, `verify_confirm`, `verify_scan`, `voice_settings`,
+`weld_accept`, `weld_decline`, `weld_gateway`, `weld_requests`,
+`workflow_answer` and `worktree_remove`.
 <!-- generated:mcp-person-only end -->

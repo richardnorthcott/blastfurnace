@@ -630,6 +630,7 @@ pub const SENSITIVE: &[(&str, &str, bool)] = &[
     ("POST", "/v1/admin/tools-down/lift", true),
     // Secrets the server holds for others: AI keys, mail, channel bots.
     ("PUT", "/v1/admin/ai", true),
+    ("PUT", "/v1/admin/translate-ai", true),
     ("PUT", "/v1/admin/mail", true),
     ("PUT", "/v1/admin/channels/*", true),
     // Sandbox providers (a paid key, and whether the AI key may go in) and

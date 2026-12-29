@@ -9,6 +9,7 @@
 use crate::tests::{client, err, ok, start_server, tiny_server};
 use crate::Client;
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
 
 fn register(c: &Client, url: &str, handle: &str, name: &str) {
     ok(
@@ -527,6 +528,235 @@ fn translation_is_cached_and_space_admins_can_turn_it_off() {
         json!({"action": "translate", "target": secret, "to": "en"}),
     );
     assert_eq!(s["skipped"], "e2ee", "{s}");
+}
+
+/// An AI that answers "[model] " and what stood inside <message>, and keeps
+/// every request it got.
+fn translator(got: Arc<Mutex<Vec<Value>>>) -> String {
+    tiny_server(Arc::new(move |_m, _u, _h, body| {
+        let b: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        got.lock().unwrap().push(b.clone());
+        let said = b["messages"][1]["content"].as_str().unwrap_or("");
+        let text = said
+            .split_once("<message>\n")
+            .and_then(|(_, r)| r.rsplit_once("\n</message>"))
+            .map_or(said, |(t, _)| t);
+        let (text, end) = match text {
+            t if t.contains("MANGLE") => (t.replace(['⟦', '⟧'], ""), "stop"),
+            t if t.contains("LONG") => (t.into(), "length"),
+            t => (t.into(), "stop"),
+        };
+        let model = b["model"].as_str().unwrap_or("");
+        (200, vec![], json!({"model": model, "choices": [{"finish_reason": end, "message": {"content": format!("[{model}] {text}")}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}).to_string())
+    }))
+}
+
+#[test]
+fn translation_has_an_ai_of_its_own() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, ken, _mia, sp) = team(&url, &dir);
+    // No AI at all: off, and nobody is asked.
+    let st = ok(&ken, json!({"action": "translate_status"}));
+    assert_eq!(st["on"], false, "{st}");
+    let p = post(
+        &aiko,
+        &sp,
+        "Hola",
+        "Ver `x = 1` con @ken en https://example.com/a.",
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let e = err(
+        &ken,
+        json!({"action": "translate", "target": p, "to": "en"}),
+    );
+    assert!(e.to_string().contains("off on this server"), "{e}");
+    // The provider's small model by default; one named for it wins.
+    for (provider, small) in [("anthropic", "claude-haiku-5-5"), ("openai", "gpt-6-luna")] {
+        ok(
+            &aiko,
+            json!({"action": "set_server_ai", "provider": provider, "model": "big", "key": "k"}),
+        );
+        let t = ok(&aiko, json!({"action": "translate_ai"}));
+        assert_eq!(
+            (&t["provider"], &t["uses"]["model"]),
+            (&json!(""), &json!(small)),
+            "{t}"
+        );
+    }
+    let t = ok(
+        &aiko,
+        json!({"action": "set_translate_ai", "model": "mine"}),
+    );
+    assert_eq!(t["uses"]["model"], "mine", "{t}");
+    err(&ken, json!({"action": "translate_ai"}));
+    err(
+        &ken,
+        json!({"action": "set_translate_ai", "provider": "off"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_translate_ai", "provider": "magic"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_translate_ai", "key": "for nobody"}),
+    );
+    // Another provider with its own key; the server's own AI isn't asked.
+    let got = Arc::new(Mutex::new(vec![]));
+    let ai = translator(got.clone());
+    let asked = || got.lock().unwrap().len();
+    let t = ok(
+        &aiko,
+        json!({"action": "set_translate_ai", "provider": "custom", "endpoint": ai, "model": "tiny", "key": "s"}),
+    );
+    assert_eq!(
+        (&t["has_key"], &t["uses"]["local"]),
+        (&json!(true), &json!(true)),
+        "{t}"
+    );
+    assert!(!t.to_string().contains("\"s\""), "{t}");
+    let st = ok(&ken, json!({"action": "translate_status"}));
+    assert_eq!(
+        (&st["on"], &st["model"], &st["off"]),
+        (&json!(true), &json!("tiny"), &json!([])),
+        "{st}"
+    );
+    // Code, links and mentions stay on the server and come back in place.
+    let t = ok(
+        &ken,
+        json!({"action": "translate", "target": p, "to": "en"}),
+    );
+    assert_eq!(t["title"], "[tiny] Hola", "{t}");
+    assert_eq!(
+        t["body"], "Ver `x = 1` con @ken en https://example.com/a.",
+        "{t}"
+    );
+    let sent = got.lock().unwrap()[0].to_string();
+    for part in ["x = 1", "@ken", "example.com"] {
+        assert!(!sent.contains(part), "{part}: {sent}");
+    }
+    // Two people at once pay for one.
+    let before = asked();
+    std::thread::scope(|s| {
+        for c in [&aiko, &ken] {
+            s.spawn(|| ok(c, json!({"action": "translate", "target": p, "to": "fr"})));
+        }
+    });
+    assert_eq!(asked(), before + 1);
+    // Marks that come back wrong: once more with everything in place.
+    let before = asked();
+    let c = ok(
+        &ken,
+        json!({"action": "comment", "post": p, "body": "MANGLE `y`"}),
+    )["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let t = ok(
+        &ken,
+        json!({"action": "translate", "target": c, "to": "en"}),
+    );
+    assert_eq!(t["text"], "[tiny] MANGLE `y`", "{t}");
+    assert_eq!(asked(), before + 2);
+    // A reply is translated knowing its thread's title.
+    assert!(got
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string()
+        .contains("<thread>Hola</thread>"));
+    // Nothing to translate: nobody is asked. Cut short: an error, not kept.
+    let before = asked();
+    let c = ok(
+        &ken,
+        json!({"action": "comment", "post": p, "body": "👍 `ok`"}),
+    )["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        ok(
+            &ken,
+            json!({"action": "translate", "target": c, "to": "en"})
+        )["same"],
+        true
+    );
+    assert_eq!(asked(), before);
+    let c = ok(
+        &ken,
+        json!({"action": "comment", "post": p, "body": "LONG"}),
+    )["comment"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    err(
+        &ken,
+        json!({"action": "translate", "target": c, "to": "en"}),
+    );
+    err(
+        &ken,
+        json!({"action": "translate", "target": c, "to": "en"}),
+    );
+    assert_eq!(asked(), before + 2);
+    // An edit takes the kept one with it.
+    ok(
+        &aiko,
+        json!({"action": "edit_post", "post": p, "title": "Adiós", "body": "Fin"}),
+    );
+    ok(&aiko, json!({"action": "sync"}));
+    let t = ok(
+        &ken,
+        json!({"action": "translate", "target": p, "to": "en"}),
+    );
+    assert_eq!(
+        (&t["title"], &t["cached"]),
+        (&json!("[tiny] Adiós"), &json!(false)),
+        "{t}"
+    );
+    // Words not sent yet: only where you are a member, and nothing is kept.
+    let d = ok(
+        &ken,
+        json!({"action": "translate_text", "space": sp, "text": "Bonjour @aiko", "to": "en"}),
+    );
+    assert_eq!(d["text"], "[tiny] Bonjour @aiko", "{d}");
+    let own = ok(
+        &aiko,
+        json!({"action": "create_space", "name": "Own", "kind": "closed"}),
+    )["space"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let e = err(
+        &ken,
+        json!({"action": "translate_text", "space": own, "text": "hi", "to": "ja"}),
+    );
+    assert!(e.to_string().contains("not"), "{e}");
+    ok(
+        &aiko,
+        json!({"action": "translate_set", "space": sp, "on": false}),
+    );
+    err(
+        &ken,
+        json!({"action": "translate_text", "space": sp, "text": "hi", "to": "ja"}),
+    );
+    assert_eq!(
+        ok(&ken, json!({"action": "translate_status"}))["off"],
+        json!([sp])
+    );
+    // Another address never gets the last one's key.
+    let t = ok(
+        &aiko,
+        json!({"action": "set_translate_ai", "provider": "custom", "endpoint": "http://127.0.0.1:9/v1"}),
+    );
+    assert_eq!(t["has_key"], false, "{t}");
+    // Off for the server, whatever else is set.
+    ok(
+        &aiko,
+        json!({"action": "set_translate_ai", "provider": "off"}),
+    );
+    assert_eq!(ok(&ken, json!({"action": "translate_status"}))["on"], false);
 }
 
 fn wait_export(c: &Client, id: &str) -> Value {

@@ -560,12 +560,15 @@ A tour of the parts beyond posts, replies and tasks, with the action names
 - **Translate, export, remind.** Translate a post or comment with the
   server's AI, kept per language, with your own default language
   (`translate`, `personal_prefs translate_to`); space admins can turn it
-  off (`translate_set`). Export a whole space (admins) or your own posts
+  off (`translate_set`). Translating has an AI setting of its own, by
+  default the provider's small, cheap model (`translate_ai`,
+  `set_translate_ai`), and works on words you haven't sent yet
+  (`translate_text`). Export a whole space (admins) or your own posts
   and comments (anyone) as a ZIP of Markdown, HTML, JSON and files with a
   signed bundle (`space_export`, `space_exports`,
   `space_export_download`). Saved items with a reminder (`save
   remind_at`). Scheduled messages in encrypted spaces wait on your device.
-  Features `translate`, `space_export`, `saved` 2, `scheduled` 2.
+  Features `translate` 2, `space_export`, `saved` 2, `scheduled` 2.
 
 - **Find your team's server.** Type a domain, an address or a company
   name when creating an account (`find_server`). A domain is checked

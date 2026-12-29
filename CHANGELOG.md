@@ -8,6 +8,18 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A cheaper AI for translation** (feature `translate` 2): the server
+  translates with an AI of its own setting, apart from the one it uses for
+  everything else. Unless an admin chooses otherwise it is the same
+  provider's small, cheap model where one is known. It can also be another
+  provider with its own key, a model on the server itself, or off. Words can
+  be translated before they are sent (`translate_text`), and apps can ask
+  where translation is on (`translate_status`). Code, links and @mentions
+  are never given to the AI, so they come back unchanged; a message with
+  nothing else asks nobody. People who open a thread together pay for one
+  translation, translations have an hourly limit of their own (ten for each
+  AI answer allowed), and one that was cut off for length is an error, not
+  kept. Actions `translate_ai` and `set_translate_ai` for admins.
 - **Hidden admins** (feature `accounts.hidden`): a server admin can hide
   their own account from the rest of the team. It leaves the lists of people
   and members, and its online status, and what it wrote is shown as written
@@ -57,6 +69,11 @@ All notable changes are recorded here. The format follows
   serves both, each under its person's own Basecamp sign-in. An account
   limited to areas has them only in its own support desks and communities. See
   [docs/protocol/bellows.md](docs/protocol/bellows.md#daily-reports-daily_reports).
+
+### Fixed
+- The translations kept for a post or comment are deleted when it is edited
+  or deleted. Until now they stayed in the server's database, where nobody
+  could ask for them any more.
 
 ## [1.0.7] - 2026-12-29
 

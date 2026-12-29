@@ -201,6 +201,26 @@ pub const NEEDS: &[Needs] = &[
         ops: &[],
         routes: &[],
     },
+    Needs {
+        feature: "translate",
+        version: 2,
+        title: "Translating before you send, by a cheaper AI",
+        server: NEXT,
+        app: Some(NEXT),
+        can_be_off: false,
+        actions: &[
+            "set_translate_ai",
+            "translate_ai",
+            "translate_status",
+            "translate_text",
+        ],
+        ops: &[],
+        routes: &[
+            "/v1/admin/translate-ai",
+            "/v1/translate/status",
+            "/v1/translate/text",
+        ],
+    },
 ];
 
 /// Features of 1.0.5 and before that a host can leave off, so a server

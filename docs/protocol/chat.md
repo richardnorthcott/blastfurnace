@@ -327,7 +327,10 @@ true` themselves.
 
 | Route | |
 |---|---|
-| `POST /v1/translate {target, to?}` | a post's (title and body) or a comment's text in `to` (default: your `translate_to`) by the server's AI (`ai.complete`: its limits and spend apply) → `{target, kind, to, text, model, cached}`; kept per text (SHA-256) and language. Refused in encrypted spaces and where the space turned it off |
+| `POST /v1/translate {target, to?}` | a post's (title and body) or a comment's text in `to` (default: your `translate_to`) by the server's AI for translation (as `ai.complete`, with its spend and an hourly limit of its own) → `{target, kind, to, text, model, cached, same}`, for a post also `title` and `body`; `same` when it was in that language already; kept per text (SHA-256) and language until it is edited or deleted. Code, links and @mentions aren't given to the AI. Refused in encrypted spaces and where the space turned it off |
+| `POST /v1/translate/text {space, text, to?}` | version 2: words you're about to send to that space, up to 40,000 bytes → `{space, to, text, model, same}`; nothing is sent or kept |
+| `GET /v1/translate/status` | version 2: `{on, model, local, off, closed}`: whether there is an AI for it, whether that runs on the server itself, your spaces that turned it off, and those no server AI may read (encrypted, or by their AI label) |
+| `GET`, `PUT /v1/admin/translate-ai {provider?, model?, endpoint?, key?}` | version 2, server admins: the AI that translates → `{provider, model, endpoint, has_key, uses: {on, provider, model, local}}`. `provider` empty: the server's own AI and key; `off`: none; or as in `PUT /v1/admin/ai`. `model` empty: that provider's small model, or the server's own where none is known. Another provider or endpoint forgets the key unless one is given |
 | `PUT /v1/spaces/{id}/translate {on}` | `manage.space`; off deletes what was kept |
 
 `auto_translate` is a preference for apps: translate what isn't in

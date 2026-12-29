@@ -361,6 +361,13 @@ FrontierStack's order (`server_ai_providers` lists them; ids match
 FrontierStack's and KeyRotate's). `custom` is any OpenAI-compatible
 server, such as Ollama, at `--endpoint`.
 
+Translation uses the same provider and key with its small, cheap model
+(Claude Haiku, GPT Luna, Gemini Flash-Lite), or the model set above where
+the server knows no small one. An admin chooses another in an app, or with
+`set_translate_ai`: `model` alone for another model, `provider`, `key` and
+`endpoint` for another service or a model on this machine, or `provider:
+off` for none. `translate_ai` shows what is used.
+
 ```bash
 BLASTFURNACE_AI_KEY=… blastfurnace-server --data /var/lib/blastfurnace ai --provider groq --key
 ```

@@ -449,7 +449,11 @@ pub const ACTIONS: &[Action] = &[
     ("space_category", "{space, category: id | null, position?}: put a space in a category or take it out (manage.space in that space, or a server admin)", &[Cap::ManageSpace]),
     ("receipts", "{post | space}: who in the space has read a post and how far down its comments: {shown, why?, readers: [{handle, name, upto, upto_kind, all, seen_at}], unread: [handles]}; with space, whether receipts show there (feature receipts)", &[Cap::ReadMessages]),
     ("receipts_set", "{space, on}: turn read receipts on or off for a space (manage.space; in a direct message, anyone in it). Off by default, direct messages too; in an encrypted space they show only when every member turned theirs on", &[Cap::ManageSpace]),
-    ("translate", "{target, to?: language tag (default: your translate_to)}: a post or comment translated by the server's AI, kept per language -> {text, to, cached, model}; in an encrypted space it isn't asked ({skipped: \"e2ee\"}); refused where the space turned it off (feature translate)", &[Cap::ReadMessages]),
+    ("translate", "{target, to?: language tag (default: your translate_to)}: a post or comment translated by the server's AI, kept per language -> {text, to, cached, model, same: it was in that language already, title and body for a post}; code, links and @mentions stay as they are; in an encrypted space it isn't asked ({skipped: \"e2ee\"}); refused where the space turned it off (feature translate)", &[Cap::ReadMessages]),
+    ("translate_text", "{space, text, to?: language tag (default: your translate_to)}: words you're about to send to that space, in another language, by the server's AI; nothing is sent or kept -> {text, to, model, same}; in an encrypted space it isn't asked ({skipped: \"e2ee\"}) (feature translate 2)", &[Cap::ReadMessages]),
+    ("translate_status", "{}: whether the server has an AI for translation, and where it can't be used -> {on, model, local: it runs on the server itself, off: [spaces that turned it off], closed: [spaces no server AI may read]} (feature translate 2)", &[Cap::ReadMessages]),
+    ("translate_ai", "The AI the server translates with (admins): {provider, model, endpoint, has_key, uses: {on, provider, model, local}}; an empty provider is the server's own AI, an empty model that provider's small, cheap one (feature translate 2)", &[Cap::ManageAdministrators]),
+    ("set_translate_ai", "{provider?, model?, endpoint?, key?}: choose the AI the server translates with (admins), apart from its own: provider empty (the server's own), off, or one server_ai_providers lists; model empty for its small, cheap one -> as translate_ai (feature translate 2)", &[Cap::ManageAdministrators, Cap::ManageCredentials]),
     ("translate_set", "{space, on}: let the server's AI translate in this space or not (manage.space)", &[Cap::ManageSpace]),
     ("space_export", "{space, scope?: space | mine}: start an export: the whole space (manage.space) or your own posts, comments and files (any member) as a ZIP with Markdown, HTML, JSON, the files and a signed bundle -> {export, state} (feature space_export)", &[Cap::ManageSpace]),
     ("space_exports", "{export?}: your exports (or one): [{export, space, scope, state: queued|running|done|failed|expired, size, digest, download, expires_at}]", &[Cap::ReadMessages]),
@@ -5053,7 +5057,8 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         a @ ("mute" | "unmute" | "mutes" | "folders" | "folder" | "folder_delete" | "personal"
         | "noise_get" | "noise_set" | "noise_suggestions" | "noise_apply" | "noise_undo" | "noise_digest"
         | "personal_prefs" | "categories" | "category" | "space_category" | "receipts"
-        | "receipts_set" | "translate" | "translate_set" | "space_export" | "space_exports"
+        | "receipts_set" | "translate" | "translate_text" | "translate_status" | "translate_ai"
+        | "set_translate_ai" | "translate_set" | "space_export" | "space_exports"
         | "space_export_download") => crate::everyday::action(c, a, r),
         "voice_rooms" | "voice_room" | "voice_room_create" | "voice_room_update" | "voice_room_delete"
         | "huddle_start" | "huddle_end" | "voice_join" | "voice_leave" | "voice_state" | "voice_signal"

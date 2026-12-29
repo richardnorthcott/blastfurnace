@@ -868,7 +868,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tongs.kintone", 1),
     ("tools", 1),
     ("tools_down", 1),
-    ("translate", 1),
+    ("translate", 2),
     ("unfurl", 1),
     ("usergroups", 1),
     ("view", 2),
