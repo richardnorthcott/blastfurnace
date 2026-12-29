@@ -94,7 +94,8 @@ find theirs with `boosts_received`.
 | `boost_add` | `boost` (`bo_…`), `target` (a post or comment), `text`, `from?` |
 | `boost_remove` | `boost`: your own, or anyone's with `manage.posts` |
 
-Characters are counted as people see them, so an emoji family is one.
+Skin tones, accents and joined emoji don't count, so a family is one
+character; the text is one line of at most 400 bytes.
 Posts and comments carry `boosts: [{id, by, at, text, mine}]`, left out when
 there are none.
 

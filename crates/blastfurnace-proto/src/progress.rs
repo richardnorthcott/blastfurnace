@@ -100,13 +100,27 @@ pub fn day_ms(day: &str) -> Option<i64> {
     Some((era * 146_097 + doe - 719_468) * 86_400_000)
 }
 
+/// Characters about as people see them: what only joins or colours the one
+/// before it, as in a family or a skin tone, isn't counted.
+fn characters(t: &str) -> usize {
+    let mut joined = false;
+    t.chars()
+        .filter(|c| {
+            let part = joined
+                || matches!(*c, '\u{200d}' | '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{300}'..='\u{36f}' | '\u{3099}' | '\u{309a}');
+            joined = *c == '\u{200d}';
+            !part
+        })
+        .count()
+}
+
 /// A boost as it is sent: one line, no control characters, at most
 /// [`MAX_BOOST`] characters.
 pub fn clean_boost(text: &str) -> Result<String> {
     let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
     ensure!(!t.is_empty(), "invalid: write a few words");
     ensure!(
-        t.chars().count() <= MAX_BOOST,
+        characters(&t) <= MAX_BOOST && t.len() <= 400,
         "invalid: a boost is at most {MAX_BOOST} characters"
     );
     ensure!(
@@ -145,6 +159,10 @@ mod tests {
         assert_eq!(clean_boost("  Way \n to go ").unwrap(), "Way to go");
         assert!(clean_boost(" ").is_err());
         assert!(clean_boost("seventeen letters").is_err());
+        // Four families and a thumb with a skin tone are five characters.
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        assert!(clean_boost(&format!("{}\u{1f44d}\u{1f3fd}", family.repeat(4))).is_ok());
+        assert!(clean_boost(&family.repeat(17)).is_err());
         assert!(clean_boost("a\u{7}b").is_err());
     }
 
