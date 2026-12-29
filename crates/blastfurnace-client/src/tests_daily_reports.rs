@@ -362,3 +362,56 @@ fn support_staff_have_reports_only_in_their_own_desks() {
     let e = format!("{:?}", err(&ken, json!({"action": "daily_reports"})));
     assert!(e.contains("outside_areas"), "{e}");
 }
+
+/// A hidden admin (`accounts.hidden`) is asked and reports as "Server
+/// admin", also when only some people are asked.
+#[test]
+fn a_hidden_admin_reports_as_the_stand_in() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, ken, space) = team(&url, &dir);
+    ok(&aiko, json!({"action": "account_hide", "on": true}));
+    ok(&ken, json!({"action": "sync"}));
+    let v = ok(
+        &aiko,
+        json!({"action": "daily_reports_set", "space": space, "on": true, "who": ["@server-admin", "@ken"]}),
+    );
+    let handles = |v: &Value| -> Vec<String> {
+        v["settings"]["who"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["handle"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let who = handles(&v);
+    assert_eq!(who.len(), 2, "{v}");
+    // Saved again as it came back, the choice stays.
+    let v = ok(
+        &aiko,
+        json!({"action": "daily_reports_set", "space": space, "who": who}),
+    );
+    assert_eq!(handles(&v), who, "{v}");
+    let v = ok(&aiko, json!({"action": "daily_reports", "space": space}));
+    if v["today"].is_null() {
+        ok(
+            &aiko,
+            json!({"action": "daily_reports_ask", "space": space}),
+        );
+    }
+    let r = ok(
+        &aiko,
+        json!({"action": "daily_report_send", "space": space, "body": "Fired the kiln."}),
+    );
+    ok(&ken, json!({"action": "sync"}));
+    let tree = ok(&ken, json!({"action": "tree", "post": r["post"]}));
+    let seen = ok(&ken, json!({"action": "daily_reports", "space": space}));
+    assert!(tree.to_string().contains("Fired the kiln."), "{tree}");
+    assert_eq!(
+        tree["comments"][0]["author"]["handle"], "server-admin",
+        "{tree}"
+    );
+    for v in [&tree, &seen] {
+        assert!(!v.to_string().contains("aiko"), "{v}");
+    }
+}

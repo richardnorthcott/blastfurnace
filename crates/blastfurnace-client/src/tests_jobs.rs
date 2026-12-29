@@ -454,3 +454,17 @@ fn an_account_limited_to_areas_has_no_jobs() {
         "{t}"
     );
 }
+
+/// Hiding an account (`accounts.hidden`) changes what others see of it, not
+/// whose jobs a machine takes.
+#[test]
+fn a_hidden_admin_still_has_jobs() {
+    let d = desk();
+    let before = d.write("wake", "Written before");
+    ok(&d.phone, json!({"action": "account_hide", "on": true}));
+    d.write("now", "Written after");
+    let t = d.take();
+    assert_eq!(t["started"].as_array().unwrap().len(), 2, "{t}");
+    assert!(d.job(&before)["run"].is_string(), "{}", d.job(&before));
+    assert_eq!(d.runs().len(), 2);
+}
