@@ -51,8 +51,8 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 223 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 61 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 224 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 63 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
 | `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 28 |
@@ -273,6 +273,9 @@ don't edit by hand.
 | `mail_held` | `{space}` | mail held for moderation (space admins): [{id, from, name, subject, excerpt, spf, dkim, dmarc, at, expires_at, post (the thread it answers), files: [{name, mime, size}], skipped}]; held mail and its files go after 30 days |  | read-only | yes | yes |
 | `mail_moderate` | `{id, accept}` | post held mail as a guest's, with its files (accept: true), or drop it and delete its files | `manage_space` |  | no | yes |
 | `mail_outbox` | `{space, limit?}` | mail the space sent, newest first (space admins): [{id, post, to, subject, purpose: digest\|notification\|email_post\|approval, status: queued\|sent\|failed, reason, attempts, at, updated_at, delivery: null\|{status: delivered\|deferred\|bounced\|complained, code, detail, at}}]; delivery is what the relay reported |  | read-only | yes | yes |
+| `mail_ask` | `{post, to?, cc?, bcc?: [email], subject?, body?, send?, send_at? (ms since 1970), in_reply_to? (a Message-ID), comment?, run?}` | ask your own mail app (Butter) for an email about a post: a draft, or with send: true one ready to send, now or at send_at. Nothing goes out until you approve it there. An agent asks the person its run works for. comment: true puts the sent email on the post, without Bcc -> as an entry of mail_asks |  |  | yes | yes |
+| `mail_asks` | `{post?, space?, open?}` | emails asked of mail apps on a post, or your own: [{id, post, space, run, asker, by_agent, via, person, yours, subject, send, send_at, state: waiting\|draft\|scheduled\|sent\|declined\|failed\|withdrawn\|expired, due_at (when a scheduled one goes out), app, created_at, updated_at, mail?: {to, cc, bcc, body, in_reply_to?, comment}, note?}]. Only who asked and whose mail app it is see mail and note |  | read-only | yes | yes |
+| `mail_ask_withdraw` | `{id}` | take back an email you asked for, or were asked for; one already scheduled is stopped when the mail app next looks -> as an entry of mail_asks |  |  | no | yes |
 | `slag` | `{space?}` | the Slag list: what was cut, and why |  | read-only | yes | yes |
 | `slag_add` | `{space or post, title, reason}` |  |  |  | no | yes |
 | `slag_remove` | `{id}` |  |  |  | no | yes |

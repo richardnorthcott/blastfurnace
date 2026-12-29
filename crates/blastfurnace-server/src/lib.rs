@@ -75,6 +75,7 @@ pub mod library;
 pub mod logs;
 pub mod machines;
 pub mod mail;
+pub mod mail_asks;
 pub mod mcp;
 mod mcp_changes;
 pub mod meetings;
@@ -620,6 +621,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(t3code::routes())
         .merge(weld::routes::routes())
         .merge(mail::routes())
+        .merge(mail_asks::routes())
         .merge(voice::routes(srv.clone()))
         .merge(web::routes())
         .merge(areas::routes())
@@ -800,6 +802,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("machines.jobs", 1),
     ("machines.search", 1),
     ("mail", 2),
+    ("mail.asks", 1),
     ("mcp", 1),
     ("mcp.changes", 1),
     ("mcp.remote", 1),

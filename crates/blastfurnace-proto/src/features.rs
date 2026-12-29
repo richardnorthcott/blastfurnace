@@ -167,6 +167,22 @@ pub const NEEDS: &[Needs] = &[
         ],
     },
     Needs {
+        feature: "mail.asks",
+        version: 1,
+        title: "Email through your mail app",
+        server: NEXT,
+        app: Some(NEXT),
+        can_be_off: false,
+        actions: &["mail_ask", "mail_ask_withdraw", "mail_asks"],
+        ops: &[],
+        routes: &[
+            "/v1/integration/mail",
+            "/v1/integration/mail/{id}",
+            "/v1/mail/asks",
+            "/v1/mail/asks/{id}/withdraw",
+        ],
+    },
+    Needs {
         feature: "mcp.changes",
         version: 1,
         title: "Agents that ask before changes",

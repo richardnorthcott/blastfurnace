@@ -41,6 +41,7 @@ mod keys;
 pub mod locks;
 pub mod logs;
 pub mod machines;
+mod mail_asks;
 pub mod mcp;
 mod moderation;
 mod needs;
@@ -199,6 +200,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("machines.jobs", 1),
     ("machines.search", 1),
     ("mail", 2),
+    ("mail.asks", 1),
     ("mcp", 1),
     ("mcp.changes", 1),
     ("mcp.remote", 1),
@@ -843,6 +845,8 @@ mod tests_linear;
 mod tests_machines;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_mail_asks;
 #[cfg(test)]
 mod tests_needs;
 #[cfg(test)]

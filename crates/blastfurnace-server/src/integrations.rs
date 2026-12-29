@@ -90,7 +90,9 @@ CREATE TABLE IF NOT EXISTS srv_integration_policy(
 pub const TOKEN_PREFIX: &str = "bfit_";
 
 /// What an integration token may be given.
-pub const SCOPES: &[&str] = &["comment", "events", "post", "read", "sms", "task", "upload"];
+pub const SCOPES: &[&str] = &[
+    "comment", "events", "mail", "post", "read", "sms", "task", "upload",
+];
 
 /// What a space hook makes.
 pub const HOOK_KINDS: &[&str] = &["card", "comment", "dash0", "frontierstack", "post"];
@@ -283,6 +285,11 @@ pub fn sync_via(s: &Store) -> Result<()> {
 /// a space hook or an app), so no person sits at it.
 pub(crate) fn is_via(s: &Store, device: &str) -> Result<bool> {
     Ok(via_devices(s)?.contains_key(device))
+}
+
+/// `{kind, name}` of the app the server signs for on this device, if any.
+pub(crate) fn via_of(s: &Store, device: &str) -> Result<Option<Value>> {
+    Ok(via_devices(s)?.remove(device))
 }
 
 /// Device id to `{kind, name}` for every device the server signs for.
@@ -831,7 +838,7 @@ impl Writer {
         Ok(())
     }
 
-    fn space_ok(&self, space: &str) -> Result<()> {
+    pub(crate) fn space_ok(&self, space: &str) -> Result<()> {
         if let Some(list) = &self.spaces {
             ensure!(
                 list.iter().any(|s| s == space),
@@ -898,6 +905,9 @@ fn find_writer(srv: &crate::Server, s: &Store, tok: &str) -> Result<Option<Write
                 .iter()
                 .filter(|sc| !matches!(**sc, "sms" | crate::integration_events::SCOPE))
                 .filter(|sc| **sc != "task" || access.grants.allow(Cap::ModifyTasks))
+                .filter(|sc| {
+                    **sc != crate::mail_asks::SCOPE || access.grants.allow(Cap::ActOutside)
+                })
                 .map(|s| s.to_string())
                 .collect(),
             spaces: access.space.map(|sp| vec![sp]),
@@ -973,7 +983,8 @@ fn token_path(path: &str) -> bool {
     matches!(
         p.as_slice(),
         ["", "v1", "integration"]
-            | ["", "v1", "integration", "rotate"]
+            | ["", "v1", "integration", "rotate" | "mail"]
+            | ["", "v1", "integration", "mail", _]
             | ["", "v1", "integration", "events" | "subscriptions"]
             | ["", "v1", "integration", "subscriptions", _]
             | ["", "v1", "files", "uploads", ..]
@@ -2018,6 +2029,10 @@ mod tests {
         assert!(!token_path("/mcp"));
         assert!(!token_path("/v1/daily-reports"));
         assert!(!token_path("/v1/daily-reports/draft"));
+        assert!(token_path("/v1/integration/mail"));
+        assert!(token_path("/v1/integration/mail/ma_1"));
+        assert!(!token_path("/v1/mail/asks"));
+        assert!(!token_path("/v1/mail/asks/ma_1/withdraw"));
         assert!(!token_path("/v1/secrets"));
         assert!(!token_path("/v1/secrets/sr_1/answer"));
         assert!(!token_path("/v1/secrets/sr_1/take"));

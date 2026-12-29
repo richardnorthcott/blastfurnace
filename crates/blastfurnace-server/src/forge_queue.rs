@@ -798,6 +798,9 @@ pub fn spawn(srv: Shared) {
             if let Err(e) = crate::secrets::tick(&srv) {
                 crate::report!("secrets: {e:#}");
             }
+            if let Err(e) = crate::mail_asks::tick(&srv) {
+                crate::report!("mail requests: {e:#}");
+            }
         }
     });
 }
