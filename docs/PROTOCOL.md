@@ -99,6 +99,7 @@ Where each section of this file went:
   - [Coding-agent conversations and workspaces (`agent_transcripts`, `code_workspace`)](protocol/local-tools.md#coding-agent-conversations-and-workspaces-agent_transcripts-code_workspace)
 - [Project mail](protocol/mail.md)
   - [Project mail (`mail`)](protocol/mail.md#project-mail-mail)
+  - [Email through a person's own mail app (`mail.asks`)](protocol/mail.md#email-through-a-persons-own-mail-app-mailasks)
 - [Getting started: sign-in by email, invites, pairing and Git](protocol/onboarding.md)
   - [Tickets](protocol/onboarding.md#tickets)
   - [Signing in with an email address (`signin.email`)](protocol/onboarding.md#signing-in-with-an-email-address-signinemail)
