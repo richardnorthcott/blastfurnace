@@ -1,7 +1,7 @@
 # The Bellows, reminders and the team calendar
 
 Server-side features that keep work moving: the Bellows' levels, nudges
-and digest, reminders, the Slag list, and the team calendar. None of them
+and digest, reminders, the Slag list, daily reports, and the team calendar. None of them
 changes the event format: their state is the server's, not signed team
 data, and the server acts on them as @furnace (posts, comments,
 @mentions and direct messages it signs like any bot). Times are
@@ -60,6 +60,94 @@ feature of its own.
 | `GET /v1/slag?space=` | | `[{id, space, space_name, post, title, reason, by, at}]` from the caller's spaces (`slag`) |
 | `POST /v1/slag` | `{space, post?, title, reason}` | `{id}` (ids `sl_…`); members of the space; `title` and `reason` are required, and `post` must be in `space` (`slag_add`) |
 | `DELETE /v1/slag/{id}` | | `{ok: true}` (`slag_remove`) |
+
+## Daily reports (`daily_reports`)
+
+A space asks its people on chosen days what they did, and drafts each
+answer from what was recorded. At `ask_at`, in the space's time zone,
+@furnace opens one post. A person's **report** is their own top-level
+comment on it, or any comment of theirs there with a card of the kind
+`daily_report`; it is signed by their device like any other. The space
+needs @furnace in it and can't be an encrypted one, a direct message or
+one another server hosts.
+
+**The record.** A draft covers the time since the person's last report, at
+most five days: tasks they finished or changed, runs agents did for them,
+merges, sign-offs, what they posted, logged time, their open and stuck
+tasks. It comes from this space, and from others of theirs only when they
+add them (`include`). Encrypted spaces and direct messages are never read.
+It holds no first or last time of day and no presence. The server's AI
+words it when one is set and every space read allows it (its AI label);
+otherwise, or when the AI fails (`problem`), the draft is a list.
+
+**Who sees what.** The draft and its record (`facts`) are the person's
+alone; no admin route gives them. Space admins see who has sent, who has
+none and who is still to come; members see who has sent.
+
+**Sent by itself.** Only for a person who chose it (`automatic`, off by
+default), in a space whose admins allow it (`settings.automatic`, on by
+default), and only when something was recorded. At `due_at` @furnace posts
+it, mentioning the person, with a `daily_report` card that says how it was
+made and that they may not have read it. The person can take it back, after
+which that day's isn't sent again, or send their own, which replaces it.
+Anyone else with a report still open at `due_at` gets one direct message.
+While tools are down nothing is asked, drafted or sent.
+
+**Accounts limited to areas** (`access.areas`, [admin.md](admin.md#accounts-limited-to-areas-accessareas)).
+With `support` or `community` these requests work in the support desks and
+communities the person is in, and nowhere else; with `calendar` alone they
+are refused. Limiting someone ends what was open elsewhere: nothing more is
+asked, reminded or sent there, and a draft that drew on a space they lost
+is made again without it. Their drafts are lists, since the server's AI is
+in no area (`ai.set` is false; `own_ai` may still be there), and Basecamp is
+closed to them (`basecamp` is null, their sign-in rests).
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/daily-reports?space=` | | `{space, settings, ever_set, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting\|sent\|none, how?: person\|automatic\|basecamp, comment?}]}, basecamp: {connections, question?: {connection, id, title, project, url, error?}, me: {connected, name?, error?}}}` (`daily_reports`). Without `space`: the caller's own open ones, `[{space, space_name, day, post, due_at, ready, automatic}]` |
+| `PUT /v1/daily-reports` | `{space, on?, days?: [mon…sun], ask_at?, due_at?: "HH:MM", time_zone?, who?: [handle], questions?, automatic?, language?}` | The same; space admins. What is left out keeps. Empty `who`: every person but guests; empty `questions`: the standard three; at most five (`daily_reports_set`) |
+| `PUT /v1/daily-reports/me` | `{space, automatic?, include?: [space], away_until?: "YYYY-MM-DD" or ""}` | The same; the caller's own choices. `automatic: true` is refused from an admin key and from an integration (`daily_reports_me`) |
+| `POST /v1/daily-reports/ask` | `{space}` | The same; space admins ask now, once a day (`daily_reports_ask`) |
+| `GET /v1/daily-reports/draft?space=` | | The caller's own for the latest day: `{day, post, due_at, state, how, comment, questions, ready, draft, by_ai, model, problem, from, to, facts: [{id, kind: done\|agent\|talked\|time\|next\|stuck, what, title, post, space, said?, agent?}], left_out, card, own_ai?: {system, prompt}}` (`daily_report_draft`) |
+| `POST /v1/daily-reports/draft` | `{space, leave_out?: [fact id]}` | The same, made again from the record as it is now, without the facts left out |
+| `POST /v1/daily-reports/none` | `{space, none?}` | The same; none that day, or (`none: false`) one after all (`daily_report_none`) |
+| `POST /v1/daily-reports/withdraw` | `{space, comment?}` | `{space, day, withdrawn}`; takes back one that went out by itself (`daily_report_withdraw`) |
+
+An app sends a report as an ordinary comment (`daily_report_send`) with
+`card`, keeping the card's field when AI wrote what is sent, and leaving
+`fields` empty when the person wrote it. `own_ai` is there while no AI has
+worded the draft and every space in it allows any AI: an app may put it to
+the person's own AI, when they ask for that.
+
+### Daily reports and Basecamp (`daily_reports.basecamp`)
+
+A space connected to Basecamp ([integrations.md](integrations.md#basecamp-basecamp))
+can tie its daily reports to one question of Basecamp's Automatic Check-ins,
+so one answer serves both. Every five minutes while a day is open, and once
+more when it is due, the server reads that day's answers.
+
+- **From Basecamp.** Each answer is a comment by @furnace on the day's post,
+  with a `basecamp_answer` card and its writer's name in the text; it follows
+  changes and deletions there. When its writer is known, it is their report
+  (`how: basecamp`).
+- **To Basecamp.** A report of someone who signed in there is also their
+  answer to the question for that day, within a minute, and is changed or put
+  in the trash when the report is. An AI's part is said in the answer as it is
+  on the card. When the person has answered there already, nothing is written.
+
+Basecamp writes an answer in the name of whoever's token is used. So the
+space's connection only reads, each person signs in themselves for their own
+answers, and only that sign-in says who someone is there: names and addresses
+are never matched. Another question, or none, ends every sign-in. An answer
+sent from here and then changed in Basecamp isn't changed here, since the
+report is signed by its person.
+
+| Method and path | Body or query | Answer |
+| --- | --- | --- |
+| `GET /v1/daily-reports/basecamp?space=` | | `[{connection, id, title, project, url, paused, days, hour, minute}]`, the questions to choose from; space admins (`daily_reports_basecamp`) |
+| `PUT /v1/daily-reports/basecamp` | `{space, question?, connection?}` | As `GET /v1/daily-reports`; space admins. Without `question` it is untied (`daily_reports_basecamp_set`) |
+| `POST /v1/daily-reports/basecamp/sign_in` | `{space, code?}` | `{sign_in}`, then with the code the browser shows `{status: "connected", name}`; the caller's own, in person (`daily_reports_basecamp_sign_in`) |
+| `DELETE /v1/daily-reports/basecamp/sign_in?space=` | | `{ok: true}`; what was sent stays in Basecamp |
 
 ## The team calendar (`calendar`)
 

@@ -58,7 +58,7 @@ const AGENT: &str = "Blastfurnace (https://github.com/richardnorthcott/blastfurn
 /// The kinds of recording followed, in the order they're read.
 const TYPES: [&str; 3] = ["Todo", "Message", "Comment"];
 
-fn http() -> Result<reqwest::Client> {
+pub(crate) fn http() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .user_agent(AGENT)
@@ -166,10 +166,28 @@ pub struct AddReq {
 }
 
 fn sign_in_link(srv: &crate::Server, s: &Store, id: &str, by: &str) -> Result<String> {
-    let (config, secret): (String, String) = s.conn().query_row(
-        "SELECT config, secret FROM srv_basecamp WHERE id = ?1",
+    link_for(srv, s, id, "srv_basecamp", id, by)
+}
+
+/// A link to sign in with, through the app of connection `conn`. What comes
+/// back belongs to row `id` of `table`, which is ours, never input.
+pub(crate) fn link_for(
+    srv: &crate::Server,
+    s: &Store,
+    conn: &str,
+    table: &str,
+    id: &str,
+    by: &str,
+) -> Result<String> {
+    let config: String = s.conn().query_row(
+        "SELECT config FROM srv_basecamp WHERE id = ?1",
+        [conn],
+        |r| r.get(0),
+    )?;
+    let secret: String = s.conn().query_row(
+        &format!("SELECT secret FROM {table} WHERE id = ?1"),
         [id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| r.get(0),
     )?;
     let cfg: Value = serde_json::from_str(&config)?;
     let mut sec: Value = serde_json::from_str(&secret)?;
@@ -178,7 +196,7 @@ fn sign_in_link(srv: &crate::Server, s: &Store, id: &str, by: &str) -> Result<St
     sec["state_until"] = json!(now_ms() + 15 * 60_000);
     signin_code::started(&mut sec, by);
     s.conn().execute(
-        "UPDATE srv_basecamp SET secret = ?2 WHERE id = ?1",
+        &format!("UPDATE {table} SET secret = ?2 WHERE id = ?1"),
         params![id, sec.to_string()],
     )?;
     Ok(format!(
@@ -271,19 +289,20 @@ pub fn remove(s: &Store, actor: &str, id: &str) -> Result<()> {
     );
     s.conn()
         .execute("DELETE FROM srv_basecamp WHERE id = ?1", [id])?;
+    crate::daily_reports::basecamp_removed(s, id)?;
     db::audit(s, actor, "basecamp_removed", id)?;
     Ok(())
 }
 
-struct Conn {
+pub(crate) struct Conn {
     space: String,
     cfg: Value,
     sec: Value,
-    api: Option<String>,
+    pub(crate) api: Option<String>,
     cursors: Value,
 }
 
-fn load(srv: &Shared, id: &str) -> Result<Conn> {
+pub(crate) fn load(srv: &Shared, id: &str) -> Result<Conn> {
     srv.with_store(|s| {
         s.conn()
             .query_row(
@@ -315,7 +334,7 @@ fn save_secret(srv: &Shared, id: &str, sec: &Value) -> Result<()> {
 }
 
 /// Launchpad's token endpoint: a code, or a refresh.
-async fn token(srv: &Shared, c: &Conn, grant: &[(&str, &str)]) -> Result<Value> {
+pub(crate) async fn token(srv: &Shared, c: &Conn, grant: &[(&str, &str)]) -> Result<Value> {
     let lp = c.cfg["launchpad"].as_str().unwrap_or(LAUNCHPAD);
     let mut q = vec![
         (
@@ -340,6 +359,13 @@ async fn token(srv: &Shared, c: &Conn, grant: &[(&str, &str)]) -> Result<Value> 
         r.status()
     );
     Ok(r.json().await?)
+}
+
+/// The address and a current token of a connection, to read with.
+pub(crate) async fn door(srv: &Shared, id: &str) -> Result<(String, String)> {
+    let mut c = load(srv, id)?;
+    let api = c.api.clone().context("Basecamp needs signing in")?;
+    Ok((api, access(srv, id, &mut c).await?))
 }
 
 /// A current access token, refreshed when it's near expiry.
@@ -373,6 +399,21 @@ struct OAuthQ {
     error: Option<String>,
 }
 
+/// Whether the browser came back from the link we made last.
+pub(crate) fn check_state(sec: &Value, state: &str) -> Result<()> {
+    let expected = sec["state"].as_str().unwrap_or("");
+    ensure!(
+        !expected.is_empty()
+            && bool::from(subtle::ConstantTimeEq::ct_eq(
+                expected.as_bytes(),
+                state.as_bytes()
+            ))
+            && sec["state_until"].as_i64().unwrap_or(0) > now_ms(),
+        "that sign-in link expired; start again"
+    );
+    Ok(())
+}
+
 async fn finish(srv: &Shared, q: OAuthQ) -> Result<String> {
     if let Some(e) = q.error {
         bail!("{e}");
@@ -380,17 +421,12 @@ async fn finish(srv: &Shared, q: OAuthQ) -> Result<String> {
     let state = q.state.context("no state")?;
     let code = q.code.context("no code")?;
     let id = state.split('.').next().unwrap_or("").to_string();
+    // Someone's own sign-in, for their daily reports.
+    if id.starts_with(crate::daily_reports::BASECAMP_STATE) {
+        return crate::daily_reports::basecamp_signed_in(srv, &id, &state, &code).await;
+    }
     let mut c = load(srv, &id)?;
-    let expected = c.sec["state"].as_str().unwrap_or("").to_string();
-    ensure!(
-        !expected.is_empty()
-            && bool::from(subtle::ConstantTimeEq::ct_eq(
-                expected.as_bytes(),
-                state.as_bytes()
-            ))
-            && c.sec["state_until"].as_i64().unwrap_or(0) > now_ms(),
-        "that sign-in link expired; start again"
-    );
+    check_state(&c.sec, &state)?;
     let v = token(srv, &c, &[("type", "web_server"), ("code", &code)]).await?;
     let at = v["access_token"]
         .as_str()

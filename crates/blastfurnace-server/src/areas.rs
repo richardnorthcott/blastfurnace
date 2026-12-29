@@ -443,6 +443,20 @@ const OPEN: &[(&[&str], &[&str])] = &[
         ],
     ),
     (
+        // Each checks that the space is one of theirs.
+        &[SUPPORT, COMMUNITY],
+        &[
+            "GET /v1/daily-reports",
+            "PUT /v1/daily-reports",
+            "POST /v1/daily-reports/ask",
+            "GET /v1/daily-reports/draft",
+            "POST /v1/daily-reports/draft",
+            "PUT /v1/daily-reports/me",
+            "POST /v1/daily-reports/none",
+            "POST /v1/daily-reports/withdraw",
+        ],
+    ),
+    (
         &[CALENDAR, COMMUNITY],
         &[
             "GET /v1/calendar/community",
@@ -1054,6 +1068,9 @@ const CLOSED: &[&str] = &[
     "/v1/connectors/",
     "/v1/credits",
     "/v1/credits/",
+    // Another service, with a sign-in of its own.
+    "/v1/daily-reports/basecamp",
+    "/v1/daily-reports/basecamp/",
     "/v1/dashboard/",
     "/v1/dht",
     "/v1/exports",

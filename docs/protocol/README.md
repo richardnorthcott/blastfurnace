@@ -51,6 +51,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
 - [The Bellows, reminders and the team calendar](bellows.md)
   - [The Bellows (`bellows`, `bellows.digest`, `bellows.when_build`, `reminders`)](bellows.md#the-bellows-bellows-bellowsdigest-bellowswhen_build-reminders)
   - [The Slag list](bellows.md#the-slag-list)
+  - [Daily reports (`daily_reports`)](bellows.md#daily-reports-daily_reports)
   - [The team calendar (`calendar`)](bellows.md#the-team-calendar-calendar)
 - [Chat and posts](chat.md)
   - [Meeting notes (`meetings`)](chat.md#meeting-notes-meetings)

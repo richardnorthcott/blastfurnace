@@ -443,6 +443,7 @@ All bodies are JSON. Authenticated calls send `Authorization: Bearer <token>`.
 | `GET/PUT /v1/workflows`, `GET/POST/DELETE /v1/workflows/{id}` | Workflows: list, save, runs, run now, remove |
 | `POST /v1/workflows/simulate` | Try a workflow without acting (`workflows.simulate`); see below |
 | `GET/PUT /v1/standing`, `PUT /v1/standing/track`, `GET /v1/workflow-approvals`, `POST /v1/workflow-approvals/{id}` | Standing work: a space's level, stopping its workflows, its tracks, and the steps waiting for a yes (`workflows.standing`); see below |
+| `GET/PUT /v1/daily-reports`, `PUT /v1/daily-reports/me`, `POST /v1/daily-reports/ask`, `GET/POST /v1/daily-reports/draft`, `POST /v1/daily-reports/none`, `POST /v1/daily-reports/withdraw`, `GET/PUT /v1/daily-reports/basecamp`, `POST/DELETE /v1/daily-reports/basecamp/sign_in` | What people did each day, drafted from the record (`daily_reports`); see [Daily reports](bellows.md#daily-reports-daily_reports) |
 | `GET /v1/tools-down`, `POST/PUT /v1/admin/tools-down`, `POST /v1/admin/tools-down/lift` | Stop all agent and automated work on the server, with a notice to everyone (`tools_down`); see [Tools down](admin.md#tools-down-tools_down) |
 | `POST /v1/workflow-hook/{id}` | Start a webhook workflow, signed as a space hook's delivery is (`X-Blastfurnace-Timestamp`, HMAC-SHA256 of timestamp + "." + body); each delivery once (`workflows` 2) |
 | `GET/POST /v1/forms`, `PUT/DELETE /v1/forms/{id}`, `GET /v1/forms/{id}/submissions`, `POST /v1/forms/{id}/submit`, `POST /v1/forms/grant` | Intake forms (`forms`); see below |

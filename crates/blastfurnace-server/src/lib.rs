@@ -35,6 +35,7 @@ pub mod coderabbit;
 pub mod commissions;
 pub mod community;
 pub mod connect;
+pub mod daily_reports;
 pub mod dashboard;
 pub mod db;
 pub mod desk;
@@ -544,6 +545,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(ai_lend::routes())
         .merge(workflow::routes())
         .merge(standing::routes())
+        .merge(daily_reports::routes())
         .merge(tools_down::routes())
         .merge(routing::routes())
         .merge(reach::routes())
@@ -746,6 +748,8 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("counter.sdk", 1),
     ("counter.sla", 1),
     ("counter.widget", 1),
+    ("daily_reports", 1),
+    ("daily_reports.basecamp", 1),
     ("dashboard", 1),
     ("devices.log", 1),
     ("devices.verify", 1),
@@ -2599,6 +2603,7 @@ pub async fn serve_staged(
     dht::spawn(srv.clone());
     tools_down::spawn(srv.clone());
     workflow::spawn(srv.clone());
+    daily_reports::spawn(srv.clone());
     integration_events::spawn(srv.clone());
     routing::spawn(srv.clone());
     files::spawn(srv.clone());

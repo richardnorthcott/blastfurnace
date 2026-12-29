@@ -2016,6 +2016,8 @@ mod tests {
         assert!(!token_path("/v1/events"));
         assert!(!token_path("/v1/spaces/s_1/integrations"));
         assert!(!token_path("/mcp"));
+        assert!(!token_path("/v1/daily-reports"));
+        assert!(!token_path("/v1/daily-reports/draft"));
         assert!(!token_path("/v1/secrets"));
         assert!(!token_path("/v1/secrets/sr_1/answer"));
         assert!(!token_path("/v1/secrets/sr_1/take"));

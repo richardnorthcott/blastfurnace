@@ -198,6 +198,22 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   pull request needs, and run weekly or monthly. `standing`,
   `standing_set`, `standing_track`, `workflow_approvals`,
   `workflow_answer`.
+- **Daily reports.** A space asks its people on chosen days what they did
+  (`daily_reports`), and each finds a draft ready, made by the server's AI
+  (or as a list without one) from their tasks, posts and logged time and
+  from what agents did for them. Only they see it; they change it and send
+  it, or say they have none. Someone can choose to have theirs sent by
+  itself, unless the space's admins forbid it; it then says that AI wrote it
+  and that they may not have read it, and they can take it back. Direct
+  messages and encrypted spaces are never read. Tied to one of Basecamp's
+  Automatic Check-ins (`daily_reports.basecamp`), one answer serves both:
+  answers there appear here, and the report of each person who signed in to
+  Basecamp is their own answer there. `daily_reports_basecamp`,
+  `daily_reports_basecamp_set`, `daily_reports_basecamp_sign_in`,
+  `daily_reports`,
+  `daily_reports_set`, `daily_reports_me`, `daily_reports_ask`,
+  `daily_report_draft`, `daily_report_send`, `daily_report_none`,
+  `daily_report_withdraw`.
 - **Tools down.** In an emergency a server admin stops all agent and
   automated work on the server at once (`tools_down`): runs are paused,
   workflows, bots and integrations held back, and everyone gets a notice the
