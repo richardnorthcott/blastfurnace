@@ -2677,15 +2677,14 @@ fn note_optouts(s: &Store, kind: Kind, events: &[Value]) -> Result<()> {
                 )?;
                 db::audit(s, "server", "sms_opt_out", kind.id())?;
             }
-            Some(false) => {
+            Some(false)
                 if s.conn()
                     .execute("DELETE FROM srv_sms_optouts WHERE number = ?1", [from])?
-                    > 0
-                {
-                    db::audit(s, "server", "sms_opt_in", kind.id())?;
-                }
+                    > 0 =>
+            {
+                db::audit(s, "server", "sms_opt_in", kind.id())?;
             }
-            None => {}
+            _ => {}
         }
     }
     Ok(())

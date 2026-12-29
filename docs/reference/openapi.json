@@ -6177,6 +6177,10 @@
             "description": "Which of the channel's own numbers it leaves from (E.164).",
             "type": "string"
           },
+          "provider": {
+            "description": "Which provider carries it (`twilio`, `vonage`, `plivo`, `aws_sms`, `solapi`, `ntt_cpaas`); left out, the server picks by the number.",
+            "type": "string"
+          },
           "rcs": {
             "type": "boolean"
           },
