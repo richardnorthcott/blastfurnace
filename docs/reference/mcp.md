@@ -51,26 +51,26 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 219 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 59 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 223 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 61 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
-| `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 27 |
+| `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 28 |
 | `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 36 |
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 13 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
-| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 14 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 118 |
+| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 15 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 121 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 12 |
-| `credentials` | Create, read or change tokens, keys and passwords | denied | 72 |
+| `credentials` | Create, read or change tokens, keys and passwords | denied | 73 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 90 |
-| `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 59 |
+| `account` | Sign in or out, change devices and invite people | denied | 43 |
+| `person` | Answer in a person's place | denied | 65 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -92,7 +92,7 @@ don't edit by hand.
 | `device_history` | `{account?}` | a device log's entries, checked -> {account, valid, entries: [{n, gen, kind, role, device, name, by, basis, ts, head}]} |  | read-only | no | yes |
 | `people_keys` | `{account? or space?}` | people's device logs as this device pinned them (feature devices.log) -> [{account, handle, state: none\|ok\|changed\|conflict, log?: {gen, n, head}, unapproved: [device], note?}]. Only approved devices go into encrypted spaces; changed (they started again) and conflict (the server showed a log that isn't an extension of the one here) keep all their devices out |  | read-only | no | yes |
 | `verify_show` | `{account}` | what to compare with a person to verify them (feature devices.verify) -> {url: your own blastfurnace://verify link for a QR code, number: the safety number of you two (60 digits), person: as people_keys} |  | read-only | no | yes |
-| `sync` | `{wait?}` | send queued changes and fetch new ones |  |  | yes | yes |
+| `sync` | `{wait?}` | send queued changes and fetch new ones; people_changed: true when someone joined, or has another name or picture |  |  | yes | yes |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused |  | read-only | no | yes |
 | `retry` |  | Try refused changes again |  |  | no | yes |
 | `spaces` |  | Your spaces with unread counts; muted: true for spaces you muted, folder and folder_name for your own folders |  | read-only | yes | yes |
@@ -102,10 +102,11 @@ don't edit by hand.
 | `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?, high_security?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life. high_security (with e2ee; feature e2ee.high_security) admits only devices their owner's device log approves, for members an admin vouched for (member_verify); it can't be turned off |  |  | no | yes |
 | `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit |  | read-only | yes | yes |
 | `update_space` | `{space, name?, topic?, archived?, task_prefix?}` | task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; "" goes back to letters from the space's name | `manage_space` |  | yes | yes |
-| `members` | `{space}` |  |  | read-only | yes | yes |
+| `members` | `{space}` | who is in a space, and their role. An admin who hid their account is left out, except from direct messages and encrypted spaces; account_hidden {space} says how many are. Server admins get them with person.hidden: true |  | read-only | yes | yes |
+| `account_hidden` | `{space?}` | whether your account is hidden from the team (feature accounts.hidden) and whether you may hide it (server admins) -> {hidden, can_hide, unlisted_admins: how many admins aren't listed on this server, unlisted_here?: how many of them, besides you, are in the space without being in its list, signs_in_as?, shown_as?: {handle, name}} |  | read-only | yes | yes |
 | `add_member` | `{space, handle, role?: member\|admin\|guest\|agent}` |  | `manage_space` |  | yes | yes |
 | `remove_member` | `{space, handle}` |  | `manage_space` | destructive | yes | yes |
-| `people` |  | Everyone on the server, each with avatar {url, hash} when they have a picture |  | read-only | no | yes |
+| `people` |  | Everyone on the server, each with avatar {url, hash} when they have a picture; without admins who hid their account (account_hidden), whom server admins get with hidden: true |  | read-only | no | yes |
 | `avatar` | `{account?}` | someone's picture (yours without account): {account, handle, name, avatar: {url, hash} \| null} |  | read-only | no | yes |
 | `avatar_set` | `{file \| data, account?}` | set your picture, or an agent's you manage (account): file is a path on this device, an f_ id or a file object; data is the image in base64. PNG, JPEG, GIF (first frame) or WebP, at most 2 MiB and 1024×1024; metadata is removed on this device before it is sent |  |  | no | yes |
 | `avatar_clear` | `{account?}` | take your picture down, or an agent's you manage (server admins: anyone's) |  |  | no | yes |
@@ -304,6 +305,12 @@ don't edit by hand.
 | `workflow_runs` | `{id}` | the last 50 runs and what each step did |  | read-only | no | yes |
 | `workflow_run` | `{id, post?, input?}` | run it now (space admins) | `agents` |  | yes | yes |
 | `workflow_simulate` | `{id?, space?, workflow?, event?, post?}` | try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins) |  | read-only | yes | yes |
+| `daily_reports` | `{space?}` | a space's daily reports (feature daily_reports) -> {settings: {on, days, ask_at, due_at, time_zone, who, questions, automatic, language}, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting\|sent\|none, how?: person\|automatic\|basecamp, comment}]}, basecamp: {connections, question?: {connection, id, title, project, url, error?}, me: {connected, name?, error?}}}; only space admins see who hasn't sent. Without space: your own open ones -> [{space, space_name, day, post, due_at, ready, automatic}] |  | read-only | yes | yes |
+| `daily_reports_set` | `{space, on?, days?: [mon…sun], ask_at?, due_at?, time_zone?, who?: [handle] (empty: everyone but guests and agents), questions? (up to 5; empty: the standard three), automatic?: whether people may have theirs sent by itself, language?}` | space admins ask people each chosen day what they did; each left out keeps -> as daily_reports | `manage_space` |  | yes | yes |
+| `daily_reports_ask` | `{space}` | space admins ask for today's reports now, not at the set time -> as daily_reports | `manage_space` |  | yes | yes |
+| `daily_reports_basecamp` | `{space}` | the check-in questions in Basecamp that a space's daily reports can be tied to, through its Basecamp connections (space admins; feature daily_reports.basecamp) -> [{connection, id, title, project, url, paused, days, hour, minute}] |  | read-only | yes | yes |
+| `daily_reports_basecamp_set` | `{space, question?, connection?}` | tie a space's daily reports to a Basecamp check-in question (space admins): answers there appear on the day's post, and the report of each person who signed in to Basecamp themselves is their answer there. Without question it is untied, and everyone's sign-in for it forgotten -> as daily_reports | `manage_space` and `outside` |  | yes | yes |
+| `daily_report_draft` | `{space, redraft?, leave_out?: [fact id]}` | your own draft for the latest day, which nobody else sees -> {day, post, due_at, state, questions, ready, draft?, by_ai, model?, problem?, facts: [{id, kind: done\|agent\|talked\|time\|next\|stuck, what, title, post, space, said?, agent?}], left_out, own_ai?: {system, prompt} for the person's own AI}. redraft makes it again from the record as it is now; leave_out does too, without those facts |  | read-only | yes | yes |
 | `standing` | `{space}` | the space's standing work (feature workflows.standing): {level: work\|suggest, stopped, stopped_by?, stopped_at?, tracks: [{track: triage\|projects\|pull_requests, on, agent?, schedule?, workflows}], waiting, can_edit} |  | read-only | yes | yes |
 | `workflow_approvals` | `{space?}` | workflow steps waiting for a yes in the spaces you run: [{id, workflow, name, space, post?, would, text, head?, asked_at, expires_at}] |  | read-only | yes | yes |
 | `tools_down` |  | Tools Down (feature tools_down): whether a server admin has paused all agent and automated work on the server, and the notice for everyone -> {on, rev, message (empty: the standard words), by, since, edited_by?, edited_at?, lifted_by?, lifted_at?, can_change, paused_runs?, not_stopped?: [T3 Code threads that didn't confirm]}. cached: true answers from this device, without the server: what the last sync said |  | read-only | no | yes |
@@ -610,21 +617,23 @@ person's own folders, or read their private coding-agent conversations.
 A `tools/call` for one answers "no tool called …".
 
 <!-- generated:mcp-person-only begin -->
-`access`, `access_members`, `access_set`, `account_emails`, `add_forge`,
-`admin_anchor`, `admin_audit`, `admin_dashboard`, `admin_health`,
-`admin_keys`, `admin_log_read`, `admin_log_segments`, `admin_logs`,
-`admin_settings`, `agent_policy_set`, `agent_transcript_read`,
-`agent_transcripts`, `ai_borrow_answer`, `ai_offer_revoke`,
-`ai_offer_set`, `app_approve`, `app_create`, `app_rotate`,
-`basecamp_sign_in`, `bellows_tick`, `book`, `booking_cancel`,
-`calendar_connect`, `calendar_link`, `carrier_card`, `carrier_peer`,
-`carrier_settings`, `carriers`, `category`, `change_password`,
-`channel_adapters`, `channel_link_code`, `code_workspace_read`,
-`commission`, `commission_control`, `commission_review`,
-`commission_run`, `community_approve`, `community_import`,
-`community_join`, `community_verify`, `connect_basecamp`,
-`connect_forge`, `connect_meetings`, `connect_t3`, `connect_tool`,
-`connector_grants`, `create_admin_key`, `dashboard_link`,
+`access`, `access_members`, `access_set`, `account_emails`,
+`account_hide`, `add_forge`, `admin_anchor`, `admin_audit`,
+`admin_dashboard`, `admin_health`, `admin_keys`, `admin_log_read`,
+`admin_log_segments`, `admin_logs`, `admin_settings`,
+`agent_policy_set`, `agent_transcript_read`, `agent_transcripts`,
+`ai_borrow_answer`, `ai_offer_revoke`, `ai_offer_set`, `app_approve`,
+`app_create`, `app_rotate`, `basecamp_sign_in`, `bellows_tick`, `book`,
+`booking_cancel`, `calendar_connect`, `calendar_link`, `carrier_card`,
+`carrier_peer`, `carrier_settings`, `carriers`, `category`,
+`change_password`, `channel_adapters`, `channel_link_code`,
+`code_workspace_read`, `commission`, `commission_control`,
+`commission_review`, `commission_run`, `community_approve`,
+`community_import`, `community_join`, `community_verify`,
+`connect_basecamp`, `connect_forge`, `connect_meetings`, `connect_t3`,
+`connect_tool`, `connector_grants`, `create_admin_key`,
+`daily_report_none`, `daily_report_send`, `daily_report_withdraw`,
+`daily_reports_basecamp_sign_in`, `daily_reports_me`, `dashboard_link`,
 `device_log_start`, `device_recover`, `device_recover_cancel`,
 `device_recovery_code`, `device_trust`, `devices`, `directory_settings`,
 `discard`, `disconnect_connector`, `email_start`, `email_verify`,

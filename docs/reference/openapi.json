@@ -1618,6 +1618,174 @@
         ],
         "type": "object"
       },
+      "daily_reports.MaybeSpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "daily_reports.NoneB": {
+        "properties": {
+          "none": {
+            "type": "boolean"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "daily_reports.Put": {
+        "properties": {
+          "ask_at": {
+            "type": "string"
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "days": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "due_at": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "space": {
+            "type": "string"
+          },
+          "time_zone": {
+            "type": "string"
+          },
+          "who": {
+            "description": "Handles or ids; empty for everyone.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "daily_reports.PutMe": {
+        "properties": {
+          "automatic": {
+            "type": "boolean"
+          },
+          "away_until": {
+            "description": "The last day away, `YYYY-MM-DD`; \"\" for back again.",
+            "type": "string"
+          },
+          "include": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "daily_reports.Redraft": {
+        "properties": {
+          "leave_out": {
+            "description": "Ids of facts to leave out from now on; absent keeps them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "daily_reports.SpaceQ": {
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "daily_reports.Withdraw": {
+        "properties": {
+          "comment": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "daily_reports.basecamp.Choose": {
+        "properties": {
+          "connection": {
+            "type": "string"
+          },
+          "question": {
+            "description": "Absent: daily reports and Basecamp go their own ways.",
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object"
+      },
+      "daily_reports.basecamp.SignIn": {
+        "additionalProperties": true,
+        "properties": {
+          "space": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "space"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
       "dashboard.DashQ": {
         "properties": {
           "history": {
@@ -2832,6 +3000,17 @@
         ],
         "type": "object"
       },
+      "hidden.Hide": {
+        "properties": {
+          "hidden": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "hidden"
+        ],
+        "type": "object"
+      },
       "hosting.ChangeB": {
         "properties": {
           "listed": {
@@ -3098,6 +3277,10 @@
         "properties": {
           "access": {
             "description": "The `access.rev` the caller has: another one answers at once.",
+            "type": "integer"
+          },
+          "directory": {
+            "description": "The `directory_version` the caller has: another one answers at once.",
             "type": "integer"
           },
           "limit": {
@@ -6492,7 +6675,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 765 operations on 611 paths. Of 355 request bodies, 218 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 148 query extractors, 135 are typed. Answers are built with `json!`, so 477 of 684 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 779 operations on 620 paths. Of 364 request bodies, 227 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 152 query extractors, 137 are typed. Answers are built with `json!`, so 485 of 698 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -8078,6 +8261,106 @@
         ],
         "x-blastfurnace-auth": "token",
         "x-blastfurnace-handler": "sso::scim_put"
+      }
+    },
+    "/v1/account/hidden": {
+      "get": {
+        "externalDocs": {
+          "description": "Hidden admins (accounts.hidden)",
+          "url": "../protocol/admin.md#hidden-admins-accountshidden"
+        },
+        "operationId": "get_v1_account_hidden",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_hide": {},
+                    "hidden": {},
+                    "shown_as": {},
+                    "signs_in_as": {},
+                    "unlisted_admins": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Whether your account is hidden, and how many admins aren't listed.",
+        "tags": [
+          "hidden"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "hidden::r_get"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Hidden admins (accounts.hidden)",
+          "url": "../protocol/admin.md#hidden-admins-accountshidden"
+        },
+        "operationId": "put_v1_account_hidden",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/hidden.Hide"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "can_hide": {},
+                    "hidden": {},
+                    "shown_as": {},
+                    "signs_in_as": {},
+                    "unlisted_admins": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Hides your own account from the rest of the team, or shows it again (server admins, in person).",
+        "tags": [
+          "hidden"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "hidden::r_put"
       }
     },
     "/v1/account/identity": {
@@ -19625,6 +19908,641 @@
         "x-blastfurnace-handler": "apps::r_grant"
       }
     },
+    "/v1/daily-reports": {
+      "get": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "get_v1_daily_reports",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "allowed": {},
+                    "automatic": {},
+                    "away_until": {},
+                    "ever_set": {},
+                    "include": {},
+                    "settings": {},
+                    "space": {},
+                    "today": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "A space's daily reports, or without `space` the caller's own open ones.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::get_view"
+      },
+      "put": {
+        "description": "Sets a space's daily reports up. Space admins.",
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_daily_reports",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.Put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sets a space's daily reports up.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::put_settings"
+      }
+    },
+    "/v1/daily-reports/ask": {
+      "post": {
+        "description": "Asks for today's reports now. Space admins.",
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_daily_reports_ask",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.SpaceQ"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Asks for today's reports now.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::post_ask"
+      }
+    },
+    "/v1/daily-reports/basecamp": {
+      "get": {
+        "description": "The check-in questions a space's daily reports can be tied to. Space admins.",
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "get_v1_daily_reports_basecamp",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The check-in questions a space's daily reports can be tied to.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::basecamp::get_questions",
+        "x-blastfurnace-query": "free-form"
+      },
+      "put": {
+        "description": "Ties a space's daily reports to a check-in question, or unties them. Space admins.",
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_daily_reports_basecamp",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.basecamp.Choose"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Ties a space's daily reports to a check-in question, or unties them.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::basecamp::put_question"
+      }
+    },
+    "/v1/daily-reports/basecamp/sign_in": {
+      "delete": {
+        "description": "Forgets the caller's sign-in. What was sent to Basecamp stays there.",
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "delete_v1_daily_reports_basecamp_sign_in",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Forgets the caller's sign-in.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::basecamp::delete_sign_in",
+        "x-blastfurnace-query": "free-form"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_daily_reports_basecamp_sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.basecamp.SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "name": {},
+                    "status": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Signs the caller in to Basecamp for their own reports: a link, or with the code the browser showed, done.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::basecamp::post_sign_in"
+      }
+    },
+    "/v1/daily-reports/draft": {
+      "get": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "get_v1_daily_reports_draft",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "by_ai": {},
+                    "comment": {},
+                    "day": {},
+                    "draft": {},
+                    "due_at": {},
+                    "facts": {},
+                    "from": {},
+                    "how": {},
+                    "left_out": {},
+                    "model": {},
+                    "own_ai": {},
+                    "post": {},
+                    "problem": {},
+                    "questions": {},
+                    "ready": {},
+                    "space": {},
+                    "state": {},
+                    "to": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The caller's own draft and the record behind it.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::get_draft"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_daily_reports_draft",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.Redraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "by_ai": {},
+                    "comment": {},
+                    "day": {},
+                    "draft": {},
+                    "due_at": {},
+                    "facts": {},
+                    "from": {},
+                    "how": {},
+                    "left_out": {},
+                    "model": {},
+                    "own_ai": {},
+                    "post": {},
+                    "problem": {},
+                    "questions": {},
+                    "ready": {},
+                    "space": {},
+                    "state": {},
+                    "to": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Makes the caller's draft again, from the record as it is now.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::post_draft"
+      }
+    },
+    "/v1/daily-reports/me": {
+      "put": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_daily_reports_me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.PutMe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Sets how the caller's own reports are made.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::put_me"
+      }
+    },
+    "/v1/daily-reports/none": {
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_daily_reports_none",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.NoneB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "The caller has no report today, or has one after all.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::post_none"
+      }
+    },
+    "/v1/daily-reports/withdraw": {
+      "post": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "post_v1_daily_reports_withdraw",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/daily_reports.Withdraw"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "day": {},
+                    "space": {},
+                    "withdrawn": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Takes back a report that went out by itself.",
+        "tags": [
+          "daily_reports"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "daily_reports::post_withdraw"
+      }
+    },
     "/v1/dashboard/session": {
       "post": {
         "externalDocs": {
@@ -20561,6 +21479,7 @@
                   "properties": {
                     "accounts": {},
                     "devices": {},
+                    "hidden": {},
                     "logs": {},
                     "version": {}
                   },
@@ -20842,6 +21761,16 @@
             "required": false,
             "schema": {
               "description": "The `access.rev` the caller has: another one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `directory_version` the caller has: another one answers at once.",
+            "in": "query",
+            "name": "directory",
+            "required": false,
+            "schema": {
+              "description": "The `directory_version` the caller has: another one answers at once.",
               "type": "integer"
             }
           },
@@ -38814,6 +39743,16 @@
             }
           },
           {
+            "description": "The `directory_version` the caller has: another one answers at once.",
+            "in": "query",
+            "name": "directory",
+            "required": false,
+            "schema": {
+              "description": "The `directory_version` the caller has: another one answers at once.",
+              "type": "integer"
+            }
+          },
+          {
             "in": "query",
             "name": "limit",
             "required": false,
@@ -40426,8 +41365,8 @@
     "/v1/status": {
       "get": {
         "externalDocs": {
-          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
-          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+          "description": "Hidden admins (accounts.hidden)",
+          "url": "../protocol/admin.md#hidden-admins-accountshidden"
         },
         "operationId": "get_v1_status",
         "parameters": [
@@ -40472,8 +41411,8 @@
       },
       "put": {
         "externalDocs": {
-          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
-          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+          "description": "Hidden admins (accounts.hidden)",
+          "url": "../protocol/admin.md#hidden-admins-accountshidden"
         },
         "operationId": "put_v1_status",
         "requestBody": {
@@ -43672,7 +44611,8 @@
               "application/json": {
                 "schema": {
                   "properties": {
-                    "members": {}
+                    "members": {},
+                    "unlisted_admins": {}
                   },
                   "type": "object",
                   "x-blastfurnace-shape": "keys"
@@ -46095,6 +47035,9 @@
       "name": "core"
     },
     {
+      "name": "daily_reports"
+    },
+    {
       "name": "dashboard"
     },
     {
@@ -46150,6 +47093,9 @@
     },
     {
       "name": "forms"
+    },
+    {
+      "name": "hidden"
     },
     {
       "name": "hosting"
