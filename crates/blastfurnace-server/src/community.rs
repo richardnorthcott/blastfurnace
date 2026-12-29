@@ -1597,6 +1597,8 @@ pub fn check_event(s: &Store, ev: &Signed) -> Result<()> {
             | Op::CommentEdit { .. }
             | Op::React { .. }
             | Op::Attach { .. }
+            | Op::DocSet { .. }
+            | Op::DocVersion { .. }
             | Op::TaskSet { .. }
             | Op::Branch { .. }
     );
@@ -1616,7 +1618,7 @@ pub fn check_event(s: &Store, ev: &Signed) -> Result<()> {
                 guest_may_write(s, &e.space, post)?,
                 "forbidden: guests can't comment on this post"
             ),
-            Op::Attach { .. } => ensure!(
+            Op::Attach { .. } | Op::DocSet { .. } | Op::DocVersion { .. } => ensure!(
                 c.settings.guest_uploads,
                 "forbidden: guests can't attach files in this community"
             ),

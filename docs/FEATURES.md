@@ -347,6 +347,12 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   `file_upload`, `attach` (or `files` on `post` and `comment`),
   `file_download`, `attachments`, `library_file`; `blastfurnace upload <path>
   --post p_…` from a terminal.
+- **Docs & Files**: a space's files in folders, each with its earlier
+  versions (who, when, why; open one or bring it back), and links to
+  documents in Google Docs, Dropbox, OneDrive, SharePoint, Box, iCloud,
+  Notion and others, shown with their service. Links are never opened by
+  the server or the app for a title or preview. `docs`, `doc`, `doc_add`,
+  `doc_edit`, `doc_version_add`, `doc_restore`, `doc_delete`, `doc_link`.
 - **Search everything**: posts, comments, code, the Library, memory and
   the calendar; CJK text; `kind:`, `from:`, `in:`. `find`.
 - **Lists**: your own columns, as table, list or board, pinned to a post,

@@ -132,6 +132,8 @@ const OF_A_SPACE: &[&str] = &[
     "commission_runs",
     "commissions",
     "emoji",
+    "doc_versions",
+    "docs",
     "events",
     "field_defs",
     "fts",

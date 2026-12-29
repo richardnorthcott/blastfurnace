@@ -30,6 +30,7 @@ mod communities;
 pub mod devicetrust;
 mod diff;
 pub mod discover;
+mod docs;
 mod e2ee;
 mod everyday;
 pub mod git_server;
@@ -157,6 +158,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("devices.verify", 1),
     ("dht", 1),
     ("discovery.names", 1),
+    ("docs", 1),
     ("e2ee", 1),
     ("e2ee.high_security", 1),
     ("emoji", 1),
@@ -817,6 +819,8 @@ mod tests_daily_reports;
 mod tests_dashboard;
 #[cfg(test)]
 mod tests_devicelog;
+#[cfg(test)]
+mod tests_docs;
 #[cfg(test)]
 mod tests_e2ee;
 #[cfg(test)]

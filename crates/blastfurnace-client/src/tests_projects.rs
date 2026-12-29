@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 const DAY: i64 = 86_400_000;
 
-fn register(c: &Client, url: &str, handle: &str) {
+pub(crate) fn register(c: &Client, url: &str, handle: &str) {
     ok(
         c,
         json!({"action": "register", "server": url, "handle": handle, "name": handle,

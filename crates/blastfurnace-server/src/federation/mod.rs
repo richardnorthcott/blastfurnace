@@ -1368,6 +1368,8 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
         | Op::TaskSet { .. }
         | Op::React { .. }
         | Op::Attach { .. }
+        | Op::DocSet { .. }
+        | Op::DocVersion { .. }
         | Op::NodeSet { .. }
         | Op::RunSet { .. }
         | Op::RunReview { .. }
@@ -1402,6 +1404,9 @@ pub fn host_guard(s: &Store, ev: &Signed) -> Result<()> {
 
 /// Who wrote a post or comment.
 fn author_of(s: &Store, id: &str) -> Result<Option<String>> {
+    if let Some(by) = s.doc_author(id)? {
+        return Ok(Some(by));
+    }
     Ok(s.conn()
         .query_row(
             "SELECT author FROM posts WHERE id = ?1 UNION ALL SELECT author FROM comments WHERE id = ?1",
@@ -1523,7 +1528,16 @@ fn visible(s: &Store, e: &LogEntry, from: i64) -> Result<bool> {
         | Op::RunSet { post, .. } => post_visible(s, post, from, 0)?,
         Op::Branch { from_post, .. } => post_visible(s, from_post, from, 0)?,
         Op::CommentEdit { comment, .. } => on(comment)?,
-        Op::React { target, .. } | Op::Delete { target } | Op::Attach { target, .. } => on(target)?,
+        // A file or link on Docs & Files goes as posts do: whole, when it
+        // was added from the link on.
+        Op::DocSet { doc, .. } | Op::DocVersion { doc, .. } => {
+            s.doc_first_seq(doc)?.is_some_and(|q| q >= from)
+        }
+        Op::Delete { target } => match s.doc_first_seq(target)? {
+            Some(q) => q >= from,
+            None => on(target)?,
+        },
+        Op::React { target, .. } | Op::Attach { target, .. } => on(target)?,
         // A version is the space's, like the goal; a task or post isn't.
         Op::GoalLink { target, .. } => {
             let version = s
@@ -1865,7 +1879,12 @@ pub async fn forward(srv: &Shared, link_id: &str) -> Result<HashMap<String, Outc
             .collect::<Result<_, _>>()?;
         if let Some(b) = srv.with_store(|s| Ok(crate::mesh::batch_for(s, &l.peer)))? {
             // Files wait for a direct connection; text doesn't wait for them.
-            let waits = |e: &Signed| matches!(e.event.op, Op::Attach { on: true, .. });
+            let waits = |e: &Signed| {
+                matches!(
+                    e.event.op,
+                    Op::Attach { on: true, .. } | Op::DocVersion { .. }
+                )
+            };
             events.retain(|e| {
                 if waits(e) {
                     out.insert(e.id.clone(), Outcome::Queued);
@@ -1895,7 +1914,7 @@ pub async fn forward(srv: &Shared, link_id: &str) -> Result<HashMap<String, Outc
         // leaves the event to be refused with the reason.
         let mut pushed = Ok(());
         for ev in &events {
-            if let Op::Attach { file, on: true, .. } = &ev.event.op {
+            if let Op::Attach { file, on: true, .. } | Op::DocVersion { file, .. } = &ev.event.op {
                 if let Err(e) = files::push(srv, &l, &ev.event.author, file).await {
                     let m = e.to_string();
                     if m.starts_with("offline:") || m.starts_with("slow down") {

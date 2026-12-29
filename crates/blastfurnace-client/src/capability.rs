@@ -533,6 +533,8 @@ mod tests {
             ("file_url", "file"),
             ("file_info", "file"),
             ("files_attach", "file"),
+            ("doc_add", "file"),
+            ("doc_version_add", "file"),
             // Incoming or outgoing.
             ("ai_borrow_requests", "dir"),
             // A task's key, such as ENG-12.
@@ -541,6 +543,10 @@ mod tests {
             ("files_connect", "folder"),
             ("files_choose", "folder"),
             ("files_browse", "folder"),
+            // A folder on a space's Docs & Files.
+            ("doc_add", "folder"),
+            ("doc_edit", "folder"),
+            ("docs", "folder"),
             // In its answer: where the server put a team's backup.
             ("hosting_list", "folder"),
             // A federation peer's or a hub's public key.

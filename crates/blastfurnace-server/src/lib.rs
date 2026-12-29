@@ -758,6 +758,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("devices.verify", 1),
     ("dht", 1),
     ("discovery.names", 1),
+    ("docs", 1),
     ("e2ee", 1),
     ("e2ee.high_security", 1),
     ("emoji", 1),

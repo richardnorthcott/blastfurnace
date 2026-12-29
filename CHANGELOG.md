@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Docs & Files** (feature `docs`): every space has a place for its files
+  and for links to documents kept in Google Docs, Google Drive, Dropbox,
+  OneDrive, SharePoint, Box, iCloud, Notion and the like, in folders. A
+  file keeps its earlier versions, with who made each and when; any of
+  them can be opened, or brought back as a new version. A link shows the
+  service its address belongs to, and nothing ever opens the link to find
+  a title or a preview. Encrypted spaces take links, not files. Ops
+  `doc_set` and `doc_version`; actions `docs`, `doc`, `doc_link`,
+  `doc_add`, `doc_edit`, `doc_version_add`, `doc_restore` and `doc_delete`.
 - **Hidden admins** (feature `accounts.hidden`): a server admin can hide
   their own account from the rest of the team. It leaves the lists of people
   and members, and its online status, and what it wrote is shown as written
