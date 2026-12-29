@@ -166,6 +166,28 @@ fn a_job_waits_for_its_machine_and_starts_once() {
     assert!(e.to_string().contains("already started"), "{e}");
 }
 
+/// The app syncs in one thread and takes jobs in another, so a direct
+/// message made for a job can reach this machine a moment later.
+#[test]
+fn the_first_job_to_an_agent_waits_for_its_direct_message() {
+    let d = desk();
+    let id = d.write("wake", "Sweep the forge");
+    let t = std::thread::scope(|t| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mac = &d.mac;
+        t.spawn(move || {
+            // Another sync is running.
+            let _busy = mac.sync_lock.lock().unwrap();
+            tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+        rx.recv().unwrap();
+        d.take()
+    });
+    assert_eq!(t["started"][0]["job"], id.as_str(), "{t}");
+    assert_eq!(d.runs().len(), 1);
+}
+
 #[test]
 fn a_job_to_look_at_first_waits_for_the_answer() {
     let d = desk();

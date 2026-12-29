@@ -584,6 +584,9 @@ fn place(c: &Client, sess: &Session, job: &Job, agent: &str) -> Result<String> {
                 .to_string()
         }
     };
+    if job.space.is_none() {
+        arrived(c, sess, &space, agent)?;
+    }
     let mine: Vec<_> = c
         .with_store(|s| s.nodes(&sess.account, None))?
         .into_iter()
@@ -598,6 +601,23 @@ fn place(c: &Client, sess: &Session, job: &Job, agent: &str) -> Result<String> {
         )?;
     }
     Ok(space)
+}
+
+/// Waits until this machine knows that both are in a direct message it may
+/// just have made: while another thread's sync runs, that comes a moment
+/// later, and the job would be refused for good.
+fn arrived(c: &Client, sess: &Session, space: &str, agent: &str) -> Result<()> {
+    for _ in 0..100 {
+        if c.with_store(|s| {
+            Ok(s.role(space, &sess.account)?.is_some() && s.role(space, agent)?.is_some())
+        })? {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = c.sync_if_idle();
+    }
+    // Offered again, as nothing has started.
+    bail!("offline: the direct message with the agent hasn't reached this machine yet")
 }
 
 fn start(c: &Client, sess: &Session, job: &Job) -> Result<Value> {
