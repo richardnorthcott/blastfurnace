@@ -650,7 +650,8 @@ impl Store {
             |r| r.get::<_, i64>(0),
         )? > 0;
         let unread_comments: i64 = self.conn.query_row(
-            "SELECT count(*) FROM comments WHERE post = ?1 AND seq > ?2 AND author != ?3 AND deleted = 0",
+            "SELECT count(*) FROM comments WHERE post = ?1 AND seq > ?2 AND author != ?3 AND deleted = 0
+               AND NOT (kind = 'system' AND coalesce(card, '') LIKE '%client_approval%')",
             params![raw.id, seen, viewer],
             |r| r.get(0),
         )?;

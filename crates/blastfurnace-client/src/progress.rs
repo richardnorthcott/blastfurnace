@@ -154,6 +154,12 @@ pub(crate) fn event_thread(c: &Client, space: &str, r: &Value) -> Result<String>
         r["start"].as_str().unwrap_or_default(),
         r["tz"].as_str().unwrap_or_default(),
     );
+    if let Some(every) = r["repeat"]["every"].as_str() {
+        match r["repeat"]["interval"].as_u64() {
+            Some(n) if n > 1 => note.push_str(&format!("\nRepeats every {n} {every}s")),
+            _ => note.push_str(&format!("\nRepeats every {every}")),
+        }
+    }
     for k in ["location", "notes"] {
         if let Some(t) = r[k].as_str().filter(|t| !t.trim().is_empty()) {
             note.push_str(&format!("\n\n{t}"));

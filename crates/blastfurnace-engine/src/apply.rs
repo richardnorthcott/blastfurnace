@@ -1265,7 +1265,10 @@ fn apply(
                 "UPDATE posts SET comment_count = comment_count + 1 WHERE id = ?1",
                 [post],
             )?;
-            if !p.no_bump {
+            // What the team did itself on a client approval is news to nobody.
+            let quiet = matches!(comment_kind, CommentKind::System)
+                && card.as_ref().is_some_and(|x| x.kind == "client_approval");
+            if !p.no_bump && !quiet {
                 bump(c, post, seq, ts, "reply", me, Some(comment))?;
             }
             participate(c, post, me)?;

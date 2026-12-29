@@ -44,7 +44,8 @@ fn events_repeat_and_change() {
     let post = ok(&ken, json!({"action": "tree", "post": made["post"]}));
     let body = post["body"].as_str().unwrap();
     assert!(
-        body.contains("@ken") && body.starts_with("Mon 4 Jan 2027, 23:30 (Asia/Tokyo)"),
+        body.contains("@ken")
+            && body.starts_with("Mon 4 Jan 2027, 23:30 (Asia/Tokyo)\nRepeats every month\n"),
         "{post}"
     );
     let v = days(&ken, "2027-01-01", 100);

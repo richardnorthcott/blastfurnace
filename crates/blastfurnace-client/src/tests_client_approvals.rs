@@ -79,6 +79,12 @@ fn a_client_approves_without_an_account() {
     // What she did herself doesn't need her.
     ok(&aiko, json!({"action": "sync"}));
     assert_eq!(ok(&aiko, json!({"action": "needs_you_count"})), json!(0));
+    let card = ok(&aiko, json!({"action": "tree", "post": post}))["card"].clone();
+    assert_eq!(
+        (&card["unread"], &card["unread_comments"], &card["bump"]),
+        (&json!(false), &json!(0), &Value::Null),
+        "{card}"
+    );
     let id = a["id"].clone();
     let l = ok(
         &aiko,
