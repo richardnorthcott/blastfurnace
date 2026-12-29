@@ -575,8 +575,9 @@ fn node_link(s: &mut Store, bot: &Bot, url: &str, grp: &str, applied: &mut bool)
 
 static NPUB: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"nostr:(npub1[02-9ac-hj-np-z]{58})").expect("regex"));
-static HANDLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(^|[^\w@/])@([A-Za-z0-9_][A-Za-z0-9_.-]{0,39})").expect("regex"));
+static HANDLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(^|[^\w@/]|[\p{Han}\p{Hiragana}\p{Katakana}ー\p{Hangul}\p{Thai}])@([A-Za-z0-9_][A-Za-z0-9_.-]{0,39})").expect("regex")
+});
 
 fn short(pk: &str) -> String {
     let n = bech32::npub(pk);

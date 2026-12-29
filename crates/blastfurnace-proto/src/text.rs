@@ -5,6 +5,25 @@
 
 use serde::Serialize;
 
+/// Whether an `@` straight after this character is inside a word, as in an
+/// email address, so that it names nobody. Japanese, Chinese, Korean, Thai
+/// and the like put no space before a name ("明日@aikoに"), so a letter of
+/// theirs doesn't count.
+pub fn joins_at(before: char) -> bool {
+    before.is_alphanumeric()
+        && !matches!(u32::from(before),
+            0x0E00..=0x0EFF // Thai, Lao
+            | 0x1000..=0x109F // Burmese
+            | 0x1100..=0x11FF // Hangul letters
+            | 0x1780..=0x17FF // Khmer
+            | 0x2E80..=0x9FFF // Han, kana, Hangul letters and what goes with them
+            | 0xA960..=0xA97F
+            | 0xAC00..=0xD7FF // Hangul
+            | 0xF900..=0xFAFF
+            | 0xFF66..=0xFFDC // half-width kana and Hangul
+            | 0x20000..=0x3FFFF)
+}
+
 /// Handles mentioned with `@handle` (letters, digits, `.`, `_`, `-`), lowercased,
 /// without duplicates, in order of first appearance. An `@` inside a word
 /// (an email address) is not a mention, and code and quoted lines (`> `,
@@ -31,7 +50,7 @@ pub fn mentions(body: &str) -> Vec<String> {
                 in_code = !in_code;
             } else if c == '@'
                 && !in_code
-                && (i == 0 || !(chars[i - 1].is_alphanumeric() || chars[i - 1] == '.'))
+                && (i == 0 || !(joins_at(chars[i - 1]) || chars[i - 1] == '.'))
             {
                 let mut j = i + 1;
                 while j < chars.len()
@@ -281,6 +300,33 @@ mod tests {
             ),
             vec!["ken", "claude", "aiko-k"]
         );
+    }
+
+    #[test]
+    fn names_need_no_space_in_japanese_chinese_and_korean() {
+        for (text, who) in [
+            (
+                "明日https://example.com/planを確認して、@aikoに伝えます。",
+                "aiko",
+            ),
+            ("明日@aikoに伝えます", "aiko"),
+            ("ｱｲｺ@aikoさん", "aiko"),
+            ("请告诉@ken-m明天开会", "ken-m"),
+            ("내일@min.jun에게 전해 주세요", "min.jun"),
+            ("บอก@somに", "som"),
+        ] {
+            assert_eq!(mentions(text), vec![who], "{text}");
+        }
+        // Still an address, not a name.
+        for text in [
+            "ken@example.com",
+            "é@example.com",
+            "連絡先はken@example.comです",
+            "v1.@x",
+        ] {
+            assert!(mentions(text).is_empty(), "{text}");
+        }
+        assert_eq!(mentions("全員@everyoneへ"), vec!["everyone"]);
     }
 
     #[test]

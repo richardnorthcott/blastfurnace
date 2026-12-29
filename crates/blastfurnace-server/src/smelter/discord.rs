@@ -706,7 +706,7 @@ pub(crate) fn quiet(s: &str) -> String {
     while let Some(c) = it.next() {
         out.push(c);
         if c == '@'
-            && !prev.is_some_and(|p| p.is_alphanumeric() || p == '.')
+            && !prev.is_some_and(|p| blastfurnace_proto::text::joins_at(p) || p == '.')
             && it.peek().is_some_and(|n| n.is_ascii_alphanumeric())
         {
             out.push('\u{2060}');

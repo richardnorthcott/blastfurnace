@@ -58,6 +58,13 @@ All notable changes are recorded here. The format follows
   limited to areas has them only in its own support desks and communities. See
   [docs/protocol/bellows.md](docs/protocol/bellows.md#daily-reports-daily_reports).
 
+### Fixed
+- An @name straight after Japanese, Chinese, Korean or Thai, as in
+  明日@aikoに, mentions that person now. Before, only one after a space or
+  punctuation did, and nobody was told.
+- The web client's links end where the address ends when such text follows it
+  without a space.
+
 ## [1.0.7] - 2026-12-29
 
 ### Added

@@ -35,7 +35,9 @@ function link(href, kids) {
 const PIECES = [
   [/`([^`\n]+)`/, (m) => el("code", {}, m[1])],
   [/\[([^\]\n]{1,500})\]\(([^()\s]{1,2000})\)/, (m, o, d) => link(m[2], inline(m[1], o, d))],
-  [/https?:\/\/[^\s<>"'`]{1,2000}/, (m) => {
+  // An address ends where Japanese, Chinese or Korean goes on without a space,
+  // unless its host is in one of those.
+  [/https?:\/\/(?:[!#-&(-;=?-_a-~]{1,2000}|[^\s\x00-\x7f][^\s<>"'`]{0,2000})/, (m) => {
     const url = m[0].replace(/[.,;:!?)\]]+$/, "");
     return [link(url, [url]), m[0].slice(url.length)];
   }],
