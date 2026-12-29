@@ -142,18 +142,48 @@ impl AwsSms {
             ],
             body.as_bytes(),
         );
-        self.0
-            .send(
-                self.0
-                    .h
-                    .post(format!("{}/", self.0.base))
-                    .header("content-type", ct)
-                    .header("x-amz-date", &amz_date)
-                    .header("x-amz-target", &target)
-                    .header("authorization", auth)
-                    .body(body),
-            )
+        let r = self
+            .0
+            .h
+            .post(format!("{}/", self.0.base))
+            .header("content-type", ct)
+            .header("x-amz-date", &amz_date)
+            .header("x-amz-target", &target)
+            .header("authorization", auth)
+            .body(body)
+            .send()
             .await
+            .map_err(|e| anyhow!("retry: Amazon SMS didn't answer: {}", e.without_url()))?;
+        let status = r.status().as_u16();
+        let v: Value =
+            serde_json::from_str(&r.text().await.unwrap_or_default()).unwrap_or(Value::Null);
+        answer(status, &v)
+    }
+}
+
+/// What an answer means: its JSON, or the error to give. A number that
+/// opted out with Amazon (Amazon keeps STOP replies to its numbers in
+/// the account's opt-out list) is a refusal, as a STOP kept here is.
+pub fn answer(status: u16, v: &Value) -> Result<Value> {
+    let why = v["Message"]
+        .as_str()
+        .or(v["message"].as_str())
+        .unwrap_or("no reason given");
+    let kind = v["__type"].as_str().unwrap_or("");
+    match status {
+        200..=299 => Ok(v.clone()),
+        _ if v["Reason"]
+            .as_str()
+            .is_some_and(|r| r.contains("OPTED_OUT")) =>
+        {
+            bail!("forbidden: that number opted out of texts (Amazon's opt-out list)")
+        }
+        429 | 500..=599 => bail!("retry: Amazon SMS answered {status}; trying again later"),
+        _ => bail!(
+            "Amazon SMS answered {status}: {} {}",
+            kind.rsplit('#').next().unwrap_or(kind),
+            crate::forge::clip(why, 200)
+        ),
     }
 }
 
@@ -247,6 +277,29 @@ mod tests {
         assert_eq!(
             (&b["OriginationIdentity"], &b["ConfigurationSetName"]),
             (&json!("Syrup"), &json!("logs"))
+        );
+    }
+
+    #[test]
+    fn an_opted_out_number_is_a_refusal() {
+        let v = json!({"__type": "ConflictException", "Message": "opted out", "Reason": "DESTINATION_PHONE_NUMBER_OPTED_OUT"});
+        assert!(answer(409, &v)
+            .unwrap_err()
+            .to_string()
+            .starts_with("forbidden:"));
+        let v = json!({"__type": "com.amazon#ValidationException", "Message": "bad number"});
+        let e = answer(400, &v).unwrap_err().to_string();
+        assert!(
+            e.contains("ValidationException") && e.contains("bad number"),
+            "{e}"
+        );
+        assert!(answer(503, &json!({}))
+            .unwrap_err()
+            .to_string()
+            .starts_with("retry:"));
+        assert_eq!(
+            answer(200, &json!({"MessageId": "m"})).unwrap()["MessageId"],
+            "m"
         );
     }
 

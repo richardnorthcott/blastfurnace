@@ -15,6 +15,9 @@ All notable changes are recorded here. The format follows
   admin allows it. A channel's `countries` (`["+82"]`) picks it for those
   numbers; an app can name one with `provider`. The answer's `provider`
   says which carried it. These providers only send: nobody links to them.
+  Amazon's own opt-out list is honoured (403); Vonage, Plivo and SOLAPI
+  carry app texts only after an admin sets `opt_out: "provider"`, since
+  STOP replies to them never reach the server.
 - **STOP is kept by the server**: a number that texts STOP (or UNSUBSCRIBE,
   停止, 수신거부 and the like) to any SMS channel gets no texts from apps,
   by any provider, until it texts START; the send is refused with 403.

@@ -5089,13 +5089,17 @@ fn apps_text_through_the_provider_for_the_country_and_never_to_a_number_that_sai
     );
     err(
         &aiko,
+        json!({"action": "set_channel_adapter", "kind": "plivo", "opt_out": "nobody"}),
+    );
+    err(
+        &aiko,
         json!({"action": "set_channel_adapter", "kind": "solapi", "api_key": "K", "api_secret": "S",
             "from": "+15550004444", "api_send": true, "base": fake}),
     );
     let so = ok(
         &aiko,
         json!({"action": "set_channel_adapter", "kind": "solapi", "api_key": "TESTKEY", "api_secret": "test-solapi-secret",
-            "from": "+8221234567", "api_send": true, "countries": ["+82"], "base": fake}),
+            "from": "+8221234567", "api_send": true, "countries": ["+82"], "opt_out": "provider", "base": fake}),
     );
     assert_eq!(
         (&so["inbound"], &so["capabilities"]["inbound"]),
@@ -5139,6 +5143,16 @@ fn apps_text_through_the_provider_for_the_country_and_never_to_a_number_that_sai
             r.json::<serde_json::Value>().unwrap_or_default(),
         )
     };
+    // Plivo doesn't tell this server about STOP replies: not until the
+    // admin says the account stops those texts itself.
+    let (st, v) = send(json!({"to": "+14155550123", "body": "Not yet"}));
+    assert_eq!((st, v["provider"].as_str()), (201, Some("twilio")), "{v}");
+    let (st, v) = send(json!({"to": "+14155550123", "body": "x", "provider": "plivo"}));
+    assert_eq!(st, 404, "{v}");
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "plivo", "opt_out": "provider"}),
+    );
     let by = |v: &serde_json::Value| {
         (
             v["provider"].as_str().map(str::to_string),

@@ -502,6 +502,16 @@ to them, so Blastfurnace's own reminders never go through them.
 All of them, and `sms` and `ntt_cpaas`, take `api_send`, `countries`,
 `from` and `numbers`.
 
+These providers send nothing in to this server, so it never hears a STOP
+sent to their numbers. Amazon keeps its own opt-out list (STOP replies to
+its numbers) and refuses those numbers; that refusal comes back as 403.
+Vonage, Plivo and SOLAPI carry app texts only once an admin sets
+`opt_out: "provider"`, saying the account itself stops texts to people
+who reply STOP (in the US and Canada the carriers and these providers do
+this for registered numbers; in Korea, an advertising text needs its own
+080 number to refuse it). Until then they are skipped, and naming one is
+404.
+
 **STOP.** A text that is only STOP, STOPALL, UNSUBSCRIBE, CANCEL, END,
 QUIT, OPTOUT, REVOKE, 停止, 配信停止, 送信停止 or 수신거부, to the
 `sms` or `ntt_cpaas` channel from any number, records that number; START,

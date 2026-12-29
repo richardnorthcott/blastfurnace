@@ -328,8 +328,22 @@ impl Kind {
                 "countries",
             ],
             Kind::Email => &["send_url", "from", "inbound_address"],
-            Kind::Vonage | Kind::Solapi => &["api_key", "from", "numbers", "api_send", "countries"],
-            Kind::Plivo => &["auth_id", "from", "numbers", "api_send", "countries"],
+            Kind::Vonage | Kind::Solapi => &[
+                "api_key",
+                "from",
+                "numbers",
+                "api_send",
+                "countries",
+                "opt_out",
+            ],
+            Kind::Plivo => &[
+                "auth_id",
+                "from",
+                "numbers",
+                "api_send",
+                "countries",
+                "opt_out",
+            ],
             Kind::AwsSms => &[
                 "access_key_id",
                 "region",
@@ -1315,6 +1329,12 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
         ensure!(
             ok,
             "invalid: countries is a list of up to 50 calling codes the channel takes texts for, such as [\"+82\"]"
+        );
+    }
+    if let Some(v) = cfg.get("opt_out") {
+        ensure!(
+            v.as_str() == Some("provider"),
+            "invalid: opt_out is \"provider\": the account itself stops texts to people who reply STOP"
         );
     }
     if let Some(v) = cfg.get("api_send") {
@@ -2786,11 +2806,11 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
     }
     let row = pick_provider(s, &to, asked)?.with_context(|| {
         if let Some(k) = asked {
-            format!("not found: {} isn't set up to take texts from apps (an admin sets api_send on it), or doesn't send to that number", k.provider())
+            format!("not found: {} isn't set up to take texts from apps (an admin sets api_send on it, and opt_out: \"provider\" on Vonage, Plivo and SOLAPI), or doesn't send to that number", k.provider())
         } else if b.urgent {
             "not found: no way to text that number now: NTT CPaaS is off or the person hasn't opted in by texting their link code, and no provider takes texts from apps for that number (an admin sets api_send, and countries)".into()
         } else {
-            "not found: no provider takes texts from apps for that number; an admin sets api_send on one (and countries, to choose by country)".into()
+            "not found: no provider takes texts from apps for that number; an admin sets api_send on one (and countries, to choose by country; Vonage, Plivo and SOLAPI also need opt_out: \"provider\")".into()
         }
     })?;
     let kind = row.kind;
@@ -2872,6 +2892,13 @@ fn pick_provider(s: &Store, to: &str, asked: Option<Kind>) -> Result<Option<Row>
         else {
             continue;
         };
+        // Where this server never hears a STOP (Vonage, Plivo and SOLAPI
+        // take no texts in here), only once the admin says the account
+        // stops texts to those who reply STOP. Amazon keeps its own
+        // opt-out list and refuses those numbers itself.
+        if k.sends_only() && k != Kind::AwsSms && row.cfg["opt_out"].as_str() != Some("provider") {
+            continue;
+        }
         // These send to their own country only.
         let home = match k {
             Kind::NttCpaas => ntt::japanese(to),
@@ -2917,10 +2944,12 @@ async fn send_sms(
     })?;
     let sent = plan.adapter.send(&plan.out).await.map_err(|e| {
         let m = e.to_string();
-        ApiError(
-            StatusCode::BAD_GATEWAY,
-            m.strip_prefix("retry: ").unwrap_or(&m).to_string(),
-        )
+        let code = if m.starts_with("forbidden:") {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::BAD_GATEWAY
+        };
+        ApiError(code, m.strip_prefix("retry: ").unwrap_or(&m).to_string())
     })?;
     Ok((
         StatusCode::CREATED,
