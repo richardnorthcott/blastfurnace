@@ -22,6 +22,7 @@ struct Host {
     url: String,
     port: u16,
     args: Vec<String>,
+    env: Vec<(String, String)>,
 }
 
 fn free_port() -> u16 {
@@ -34,7 +35,7 @@ fn free_port() -> u16 {
         .unwrap()
 }
 
-fn start(dir: &Path, port: u16, args: &[String]) -> Child {
+fn start(dir: &Path, port: u16, args: &[String], env: &[(String, String)]) -> Child {
     Command::new(PROGRAM)
         .arg("--data")
         .arg(dir.join("data"))
@@ -50,7 +51,9 @@ fn start(dir: &Path, port: u16, args: &[String]) -> Child {
         .args(args)
         .env("HOME", dir)
         .env_remove("BLASTFURNACE_BACKUP_DIR")
+        .env_remove("BLASTFURNACE_BACKUP_KEY_PLACE")
         .env("BLASTFURNACE_SECRET_OF_THE_HOST", "not for teams")
+        .envs(env.iter().cloned())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -132,16 +135,23 @@ fn code_of(link: &Value) -> String {
 impl Host {
     /// A new main server and its admin's session.
     fn new(args: &[&str]) -> (Host, String) {
+        Host::with_env(args, |_| vec![])
+    }
+
+    /// The same, with these settings in the main server's environment.
+    fn with_env(args: &[&str], env: impl FnOnce(&Path) -> Vec<(String, String)>) -> (Host, String) {
         let dir = tempfile::tempdir().unwrap();
         let port = free_port();
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let child = start(dir.path(), port, &args);
+        let env = env(dir.path());
+        let child = start(dir.path(), port, &args, &env);
         let h = Host {
             url: format!("http://127.0.0.1:{port}"),
             dir,
             child,
             port,
             args,
+            env,
         };
         until("the main server", 30, || up(&h.url));
         let t = std::fs::read_to_string(h.data().join("setup-token")).unwrap();
@@ -154,7 +164,7 @@ impl Host {
     }
 
     fn again(&mut self) {
-        self.child = start(self.dir.path(), self.port, &self.args);
+        self.child = start(self.dir.path(), self.port, &self.args, &self.env);
         until("the main server again", 30, || up(&self.url));
     }
 
@@ -787,4 +797,27 @@ fn a_hidden_admin_stays_hidden_with_several_teams() {
     };
     assert_eq!(sign_in("rikkado"), 200);
     assert_ne!(sign_in("server-admin"), 200);
+}
+
+/// The first team is the server itself, so its backup key can't be kept in
+/// its own data folder, and keeping it next to the backups would hand both
+/// to whoever copies that folder. With only a backup folder set, Back up
+/// isn't offered and says what's missing, rather than failing every time.
+#[test]
+fn the_first_team_backs_up_only_with_a_key_place() {
+    let (h, boss) = Host::with_env(&[], |dir| {
+        let to = dir.join("backups");
+        std::fs::create_dir(&to).unwrap();
+        vec![("BLASTFURNACE_BACKUP_DIR".into(), to.display().to_string())]
+    });
+    let row = h.row(&boss, "main");
+    assert_eq!(row["can"], json!([]), "{row}");
+    let (c, v) = h.admin("POST", "/main/backup", &boss, None);
+    assert_eq!(c, 400, "{v}");
+    assert!(
+        v.to_string().contains("BLASTFURNACE_BACKUP_KEY_PLACE"),
+        "{v}"
+    );
+    // Nothing was tried, so the server's health has nothing to say.
+    assert!(h.row(&boss, "main")["backup"]["at"].is_null(), "{row}");
 }

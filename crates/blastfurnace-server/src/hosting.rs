@@ -1138,11 +1138,16 @@ impl Teams {
     }
 
     /// Whether the main team can be backed up from here: only to a folder
-    /// that isn't inside its own.
+    /// that isn't inside its own, and with a key place of its own. A key
+    /// made for it here would be in its data folder, which the backup
+    /// refuses, or next to the backups, where whoever copies that folder
+    /// would have both; so none is made.
     fn main_can_back_up(&self) -> bool {
-        std::env::var("BLASTFURNACE_BACKUP_DIR").is_ok_and(|d| {
-            FsPath::new(&d).is_absolute() && !FsPath::new(&d).starts_with(&self.data)
-        })
+        let set = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+        set("BLASTFURNACE_BACKUP_KEY_PLACE").is_some()
+            && set("BLASTFURNACE_BACKUP_DIR").is_some_and(|d| {
+                FsPath::new(&d).is_absolute() && !FsPath::new(&d).starts_with(&self.data)
+            })
     }
 
     /// Makes a backup of a team and checks that it can be restored.
@@ -1526,7 +1531,7 @@ async fn r_do(
     match what.as_str() {
         "backup" => {
             if id == MAIN && !t.main_can_back_up() {
-                return Err(anyhow::anyhow!("invalid: to back the first team up from here, start the server with BLASTFURNACE_BACKUP_DIR set to a folder outside its data folder").into());
+                return Err(anyhow::anyhow!("invalid: to back the first team up from here, start the server with BLASTFURNACE_BACKUP_DIR set to a folder outside its data folder and BLASTFURNACE_BACKUP_KEY_PLACE set to where its backup key is kept (keychain, or a file on another disk)").into());
             }
             if !t.begin_backup(&id)? {
                 return Ok(Json(json!({"ok": true, "running": true})));

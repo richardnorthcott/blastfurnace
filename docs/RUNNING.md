@@ -895,7 +895,9 @@ themselves.
 it can be restored. It goes to `BLASTFURNACE_BACKUP_DIR`, with the key at
 `BLASTFURNACE_BACKUP_KEY_PLACE`; without those, to `team-backups` in the
 data folder with keys in `team-backup-keys`, on the same disk, so copy both
-elsewhere. There is no schedule: `blastfurnace-server --data
+elsewhere. The first team, the server itself, is backed up from here only
+with both set, the folder outside its data folder: its key can't be kept
+in its own data folder, nor next to the backups. There is no schedule: `blastfurnace-server --data
 DATA/teams/ID backup make …` works from cron as for any server
 ([Backups](#backups)).
 
