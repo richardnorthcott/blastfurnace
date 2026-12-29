@@ -13,6 +13,7 @@ use anyhow::{bail, ensure, Context, Result};
 use blastfurnace_engine::{GaugeUpdate, HillUpdate, TaskListRow};
 use blastfurnace_proto::progress::{clean_boost, Health};
 use blastfurnace_proto::{new_id, now_ms, Op};
+use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -117,12 +118,42 @@ fn thread(c: &Client, space: &str, r: &Value, title: &str, note: &str) -> Result
     Ok(Some(post))
 }
 
+/// `2027-01-04T23:30:00` as people write it: Mon 4 Jan 2027, 23:30 (Asia/Tokyo).
+fn when(start: &str, tz: &str) -> String {
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (date, time) = start.split_once('T').unwrap_or((start, ""));
+    let n: Vec<u32> = date.split('-').filter_map(|x| x.parse().ok()).collect();
+    let [y, m, d] = n[..] else {
+        return start.to_string();
+    };
+    let Some(month) = MONTHS.get(m.wrapping_sub(1) as usize) else {
+        return start.to_string();
+    };
+    let day = blastfurnace_engine::ical::weekday(blastfurnace_engine::ical::days_from_civil(
+        y.into(),
+        m,
+        d,
+    ));
+    let mut s = format!("{} {d} {month} {y}", DAYS[day as usize]);
+    if let Some(t) = time.get(..5) {
+        s.push_str(&format!(", {t}"));
+        if !tz.is_empty() {
+            s.push_str(&format!(" ({tz})"));
+        }
+    }
+    s
+}
+
 /// The post an event on the calendar is talked about on.
 pub(crate) fn event_thread(c: &Client, space: &str, r: &Value) -> Result<String> {
     let title = r["title"].as_str().unwrap_or_default();
-    let when = r["start"].as_str().unwrap_or_default().replace('T', " ");
-    let tz = r["tz"].as_str().unwrap_or_default();
-    let mut note = format!("{when} {tz}").trim().to_string();
+    let mut note = when(
+        r["start"].as_str().unwrap_or_default(),
+        r["tz"].as_str().unwrap_or_default(),
+    );
     for k in ["location", "notes"] {
         if let Some(t) = r[k].as_str().filter(|t| !t.trim().is_empty()) {
             note.push_str(&format!("\n\n{t}"));
@@ -550,7 +581,27 @@ pub(crate) fn act(c: &Client, action: &str, r: &Value) -> Result<Value> {
         "gauge_remove" => {
             let update = need(r, "update")?;
             let space = space_of(c, me, "gauge_updates", &update)?;
-            c.submit_now(&space, Op::GaugeRemove { update })
+            // The post made for it goes along while nobody else has a word on it.
+            let post: Option<String> = c.with_store(|st| {
+                Ok(st
+                    .conn()
+                    .query_row(
+                        "SELECT p.id FROM gauge_updates u JOIN posts p ON p.id = u.post
+                         WHERE u.id = ?1 AND u.origin IS NULL AND p.author = ?2 AND p.deleted = 0
+                           AND p.title LIKE 'Gauge: %'
+                           AND NOT EXISTS(SELECT 1 FROM comments c WHERE c.post = p.id AND c.deleted = 0)
+                           AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.post = p.id)",
+                        params![&update, me],
+                        |x| x.get(0),
+                    )
+                    .optional()?)
+            })?;
+            let mut out = c.submit_now(&space, Op::GaugeRemove { update })?;
+            if let Some(p) = post {
+                c.submit_now(&space, Op::Delete { target: p.clone() })?;
+                out["post_removed"] = json!(p);
+            }
+            Ok(out)
         }
         "boost" => {
             let target = need(r, "target")?;

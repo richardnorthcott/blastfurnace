@@ -253,7 +253,12 @@ pub fn preview(body: &str, max_chars: usize) -> String {
         }
         let t = line.trim().trim_start_matches(['#', '>', '-', '*']).trim();
         if !t.is_empty() {
-            s.push_str(t);
+            // Bold marks, when each has its other half.
+            if t.contains("**") && t.matches("**").count() % 2 == 0 {
+                s.push_str(&t.replace("**", ""));
+            } else {
+                s.push_str(t);
+            }
             s.push(' ');
         }
         if s.chars().count() > max_chars {
@@ -309,6 +314,10 @@ mod tests {
         assert_eq!(
             preview("# Title\n\n```\ncode\n```\nafter", 80),
             "Title [code] after"
+        );
+        assert_eq!(
+            preview("Is **this** 2 ** 3?\nA **b** c", 80),
+            "Is **this** 2 ** 3? A b c"
         );
         assert_eq!(preview("あいうえおかきくけこ", 5), "あいうえ…");
     }

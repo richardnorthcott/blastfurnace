@@ -1739,6 +1739,7 @@ impl Store {
             let sql = format!(
                 "SELECT DISTINCT x.post, a.name, p.post_type, x.author FROM comments x LEFT JOIN accounts a ON a.id = x.author {unread_join}
                  AND x.parent IS NULL AND p.author = ?1 AND x.author != ?1 AND x.deleted = 0
+                 AND NOT (x.kind = 'system' AND coalesce(x.card, '') LIKE '%client_approval%')
                  AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2"
             );
             let mut st = self.conn.prepare(&sql)?;

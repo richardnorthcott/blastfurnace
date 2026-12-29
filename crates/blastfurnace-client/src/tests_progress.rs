@@ -228,6 +228,24 @@ fn a_project_shows_how_it_is_going() {
         &aiko,
         json!({"action": "gauge_remove", "update": g["update"]}),
     );
+    // Its post goes along, unless someone has written on it.
+    for talked in [false, true] {
+        let g = ok(
+            &aiko,
+            json!({"action": "gauge_move", "space": space, "position": 5, "status": "on_track", "discuss": true}),
+        );
+        if talked {
+            ok(
+                &aiko,
+                json!({"action": "comment", "post": g["post"], "body": "Hm"}),
+            );
+        }
+        let out = ok(
+            &aiko,
+            json!({"action": "gauge_remove", "update": g["update"]}),
+        );
+        assert_eq!(out["post_removed"].is_null(), talked, "{out}");
+    }
     assert!(ok(&aiko, json!({"action": "gauge", "space": space}))["latest"].is_null());
 
     // Boosts.

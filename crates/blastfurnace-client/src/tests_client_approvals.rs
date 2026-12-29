@@ -76,6 +76,9 @@ fn a_client_approves_without_an_account() {
         )
     );
     assert!(err(&aiko, ask.clone()).to_string().contains("already"));
+    // What she did herself doesn't need her.
+    ok(&aiko, json!({"action": "sync"}));
+    assert_eq!(ok(&aiko, json!({"action": "needs_you_count"})), json!(0));
     let id = a["id"].clone();
     let l = ok(
         &aiko,

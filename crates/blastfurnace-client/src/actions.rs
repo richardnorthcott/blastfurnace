@@ -181,7 +181,7 @@ pub const ACTIONS: &[Action] = &[
     ("gauge_set", "{space, on}: show a space's gauge or hide it (space admins); projects show theirs unless hidden", &[Cap::ModifyTasks]),
     ("gauge_move", "{space, position, status?, note?, tell?, discuss?, title?}: say how far along the project is and how it is going; tell and discuss as hill_move -> {update, post}", &[Cap::ModifyTasks]),
     ("gauge_note", "{update, note?, tell?, discuss?, title?}: change the note of your own gauge update (what it says of the project stays), or give any a post to talk about it on -> {post}", &[Cap::ModifyTasks]),
-    ("gauge_remove", "{update}: take a gauge update back: your own, or anyone's with manage.posts", &[Cap::ModifyTasks]),
+    ("gauge_remove", "{update}: take a gauge update back: your own, or anyone's with manage.posts; the post you made for it goes too while nobody has written on it", &[Cap::ModifyTasks]),
     ("boost", "{target, text}: say up to 16 characters about a post or comment (feature boosts); shown under it with your name, and nobody is notified -> {boost}. Posts and comments list theirs as boosts: [{id, by, at, text, mine}]", &[Cap::PublishMessages]),
     ("boost_remove", "{boost}: take a boost back: your own, or anyone's with manage.posts", &[Cap::PublishMessages]),
     ("boosts_received", "{before?, limit?}: the boosts others gave you, newest first: [{id, by, at, text, space, post, post_title, comment, about}]", &[Cap::ReadMessages]),

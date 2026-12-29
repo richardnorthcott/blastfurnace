@@ -655,7 +655,7 @@ impl Store {
     }
 
     /// The task lists of the viewer's spaces, groups after the list they
-    /// are in.
+    /// are in. A group of an archived list is put away with it.
     pub fn task_lists(
         &self,
         viewer: &str,
@@ -687,7 +687,7 @@ impl Store {
                         l.created_by, l.updated_at
                  FROM task_lists l JOIN members m ON m.space = l.space AND m.account = ?1
                  LEFT JOIN task_lists u ON u.id = l.parent
-                 WHERE (?2 IS NULL OR l.space = ?2) AND (?3 OR l.archived = 0)
+                 WHERE (?2 IS NULL OR l.space = ?2) AND (?3 OR (l.archived = 0 AND coalesce(u.archived, 0) = 0))
                  ORDER BY l.space, coalesce(u.position, l.position), coalesce(u.id, l.id), l.parent IS NOT NULL,
                           l.position, l.id",
             )?

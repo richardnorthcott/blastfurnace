@@ -433,11 +433,8 @@ fn say(srv: &Server, s: &mut Store, a: &Row, body: &str, tell: bool) -> Result<(
         label: label.into(),
         value,
     };
-    let mut fields = vec![
-        f("Approval", a.id.clone()),
-        f("Client", client_name(a).to_string()),
-        f("State", a.state.clone()),
-    ];
+    // Not how it stands: this stays as written, and the approval moves on.
+    let mut fields = vec![f("Client", client_name(a).to_string())];
     if let Some(d) = a.due_at {
         fields.push(f("Due", day(d)));
     }
@@ -450,7 +447,12 @@ fn say(srv: &Server, s: &mut Store, a: &Row, body: &str, tell: bool) -> Result<(
             post: a.post.clone(),
             parent: a.comment.clone(),
             body,
-            comment_kind: CommentKind::Comment,
+            // What the team did itself is a note, not talk that needs anyone.
+            comment_kind: if tell {
+                CommentKind::Comment
+            } else {
+                CommentKind::System
+            },
             anchor: None,
             card: Some(Card {
                 kind: "client_approval".into(),

@@ -118,7 +118,9 @@ the post; encrypted spaces are refused.
 
 **Answering.** The client says yes, or not yet, and may write. @furnace
 puts it on the post and mentions whoever asked and those in `cc`; words
-from a client mention nobody. A yes stands. When the post changes
+from a client mention nobody. What the team does itself (asking, writing,
+withdrawing) goes there as a `system` comment, which needs nobody's
+attention. A yes stands. When the post changes
 afterwards, the client still sees what they were shown and the approval
 says `changed`; `do: again` shows them the new one in a new round, and an
 answer to an earlier round is refused (`conflict:`).
