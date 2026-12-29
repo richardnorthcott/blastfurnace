@@ -456,6 +456,13 @@ fn raw_card(r: &Row<'_>) -> rusqlite::Result<RawCard> {
     })
 }
 
+/// What a server admin who hid their account is called (feature
+/// `accounts.hidden`).
+pub const HIDDEN_NAME: &str = "Server admin";
+
+/// The most characters of a direct message's name.
+pub const DM_NAME_MAX: usize = 100;
+
 impl Store {
     /// Records the `via` marks from a directory's devices (each with an
     /// optional `via: {kind, name}`); writes only when they changed. A
@@ -865,6 +872,70 @@ impl Store {
                 })
             })
             .collect()
+    }
+
+    /// The members of a space without the accounts in `hidden` (feature
+    /// `accounts.hidden`), and how many of those are in it. A direct message
+    /// and an encrypted space list everyone.
+    pub fn listed_members(
+        &self,
+        viewer: &str,
+        space: &str,
+        hidden: &[String],
+    ) -> Result<(Vec<Member>, usize)> {
+        let mut all = self.members(viewer, space)?;
+        let n = all.len();
+        let whole: bool = self.conn.query_row(
+            "SELECT kind = 'dm' OR e2ee FROM spaces WHERE id = ?1",
+            [space],
+            |r| r.get(0),
+        )?;
+        if !whole {
+            all.retain(|m| m.person.id == viewer || !hidden.contains(&m.person.id));
+        }
+        let unlisted = n - all.len();
+        Ok((all, unlisted))
+    }
+
+    /// A direct message is named after the people its maker wrote to, and
+    /// that name is in its first event. Names it again by what those people
+    /// are called now where one of them is in `hidden`, or was
+    /// ([`HIDDEN_NAME`]): the stand-in's name while they hide, their own
+    /// afterwards. A name someone chose for a group stays.
+    pub fn rename_direct_messages(&self, hidden: &[String]) -> Result<()> {
+        let dms: Vec<(String, String)> = self
+            .conn
+            .prepare("SELECT id, name FROM spaces WHERE kind = 'dm'")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, was) in dms {
+            let to: Vec<(String, String)> = self
+                .conn
+                .prepare(
+                    "SELECT a.id, a.name FROM members m JOIN accounts a ON a.id = m.account
+                     JOIN spaces s ON s.id = m.space
+                     WHERE m.space = ?1 AND m.account != s.created_by",
+                )?
+                .query_map([&id], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let given = to.len() < 2
+                || was.split(", ").count() == to.len()
+                || was.chars().count() >= DM_NAME_MAX;
+            let concerns = to.iter().any(|(a, _)| hidden.contains(a)) || was.contains(HIDDEN_NAME);
+            if to.is_empty() || !given || !concerns {
+                continue;
+            }
+            let mut names: Vec<String> = to.into_iter().map(|(_, n)| n).collect();
+            names.sort();
+            let name: String = names.join(", ").chars().take(DM_NAME_MAX).collect();
+            if name != was {
+                self.conn.execute(
+                    "UPDATE spaces SET name = ?2 WHERE id = ?1",
+                    params![id, name],
+                )?;
+            }
+        }
+        Ok(())
     }
 
     pub fn feed(&self, viewer: &str, q: &FeedQuery) -> Result<Vec<PostCard>> {

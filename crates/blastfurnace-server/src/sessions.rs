@@ -827,7 +827,9 @@ async fn reauth(
                     r.kind != Kind::Internal,
                     "forbidden: this session can't confirm a password"
                 );
-                let handle = s.account(&r.account)?.context("no such account")?.handle;
+                let handle = crate::hidden::own(s, &r.account)?
+                    .context("no such account")?
+                    .handle;
                 if db::check_password(s, &handle, &b.password)?.as_deref()
                     != Some(r.account.as_str())
                 {

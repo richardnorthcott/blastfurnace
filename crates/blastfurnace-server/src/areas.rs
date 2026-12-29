@@ -227,6 +227,8 @@ const OPEN: &[(&[&str], &[&str])] = &[
             "POST /v1/passkeys/register/options",
             "DELETE /v1/passkeys/{id}",
             "DELETE /v1/account/identity",
+            "GET /v1/account/hidden",
+            "PUT /v1/account/hidden",
             "GET /v1/account/identity",
             "POST /v1/account/identity",
             "POST /v1/signin/email",
@@ -919,7 +921,9 @@ fn members(s: &Store, q: &MembersQ) -> Result<Value> {
             .replace('_', "\\_")
     );
     let which =
-        "a.id != 'a_furnace' AND (a.handle LIKE ?1 ESCAPE '\\' OR a.name LIKE ?1 ESCAPE '\\')
+        "a.id != 'a_furnace' AND (a.handle LIKE ?1 ESCAPE '\\' OR a.name LIKE ?1 ESCAPE '\\'
+                   OR a.id IN (SELECT account FROM srv_hidden_accounts
+                               WHERE handle LIKE ?1 ESCAPE '\\' OR name LIKE ?1 ESCAPE '\\'))
                  AND (?2 IS NULL OR a.id = ?2)";
     let total: i64 = s.conn().query_row(
         &format!(
@@ -951,6 +955,17 @@ fn members(s: &Store, q: &MembersQ) -> Result<Value> {
         .collect::<rusqlite::Result<_>>()?;
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
+    // Server admins see who a hidden admin is (accounts.hidden).
+    let hidden = crate::hidden::ids(s)?;
+    for m in &mut rows {
+        let id = m["id"].as_str().unwrap_or("").to_string();
+        if hidden.contains(&id) {
+            if let Some(a) = crate::hidden::own(s, &id)? {
+                m["name"] = json!(a.name);
+            }
+            m["hidden"] = json!(true);
+        }
+    }
     let next = more
         .then(|| rows.last().map(|r| r["handle"].clone()))
         .flatten();

@@ -415,8 +415,16 @@ pub fn accounts(s: &Store, t: &Ticket) -> Result<Vec<(String, String, String)>> 
     ))?;
     let v = q
         .query_map(params![a, b], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(v)
+        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+    // Their owner is asking, so a hidden one goes by its own handle.
+    v.into_iter()
+        .map(|(id, handle, name)| {
+            Ok(match crate::hidden::own(s, &id)? {
+                Some(a) => (id, a.handle, a.name),
+                None => (id, handle, name),
+            })
+        })
+        .collect()
 }
 
 /// Links what the ticket proves to an account. Called only with the

@@ -95,7 +95,7 @@ pub const ACTIONS: &[Action] = &[
     ("identity_link", "{ticket}: link the address or Git account a ticket proves to your account, so a later ticket finds it", &[Cap::ManageAccount]),
     ("identity_unlink", "{host?}: unlink your address, or the Git account at host", &[Cap::ManageAccount]),
     ("sign_out", "{erase?}: end the session; erase deletes the local library", &[Cap::ManageAccount]),
-    ("sync", "{wait?}: send queued changes and fetch new ones", &[Cap::ReadMessages, Cap::PublishMessages]),
+    ("sync", "{wait?}: send queued changes and fetch new ones; people_changed: true when someone joined, or has another name or picture", &[Cap::ReadMessages, Cap::PublishMessages]),
     ("outbox", "Changes waiting to be sent, and ones the server refused", &[Cap::ReadMessages]),
     ("discard", "{id}: drop a refused change from the outbox", &[Cap::PersonsDecision]),
     ("retry", "Try refused changes again", &[Cap::PublishMessages]),
@@ -106,10 +106,12 @@ pub const ACTIONS: &[Action] = &[
     ("create_space", "{name, topic?, kind?: open|closed|secret|dm, project?, e2ee?, high_security?}: e2ee makes it end-to-end encrypted (MLS); fixed for the space's life. high_security (with e2ee; feature e2ee.high_security) admits only devices their owner's device log approves, for members an admin vouched for (member_verify); it can't be turned off", &[Cap::PublishMessages]),
     ("e2ee_status", "{space}: an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit", &[Cap::ReadMessages]),
     ("update_space", "{space, name?, topic?, archived?, task_prefix?}: task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; \"\" goes back to letters from the space's name", &[Cap::ManageSpace]),
-    ("members", "{space}", &[Cap::ReadMessages]),
+    ("members", "{space}: who is in a space, and their role. An admin who hid their account is left out, except from direct messages and encrypted spaces; account_hidden {space} says how many are. Server admins get them with person.hidden: true", &[Cap::ReadMessages]),
+    ("account_hidden", "{space?}: whether your account is hidden from the team (feature accounts.hidden) and whether you may hide it (server admins) -> {hidden, can_hide, unlisted_admins: how many admins aren't listed on this server, unlisted_here?: how many of them, besides you, are in the space without being in its list, signs_in_as?, shown_as?: {handle, name}}", &[Cap::ReadMessages]),
+    ("account_hide", "{on}: server admins, in person: hide your own account from the rest of the team, or show it again. Others see 'Server admin' where you wrote or are named, find you in no list, and don't see whether you're online; everyone can see that an admin isn't listed. Other server admins still see you -> as account_hidden", &[Cap::ManageAccount, Cap::PersonsDecision]),
     ("add_member", "{space, handle, role?: member|admin|guest|agent}", &[Cap::ManageSpace]),
     ("remove_member", "{space, handle}", &[Cap::ManageSpace]),
-    ("people", "Everyone on the server, each with avatar {url, hash} when they have a picture", &[Cap::ReadMessages]),
+    ("people", "Everyone on the server, each with avatar {url, hash} when they have a picture; without admins who hid their account (account_hidden), whom server admins get with hidden: true", &[Cap::ReadMessages]),
     ("avatar", "{account?}: someone's picture (yours without account): {account, handle, name, avatar: {url, hash} | null}", &[Cap::ReadMessages]),
     ("avatar_set", "{file | data, account?}: set your picture, or an agent's you manage (account): file is a path on this device, an f_ id or a file object; data is the image in base64. PNG, JPEG, GIF (first frame) or WebP, at most 2 MiB and 1024×1024; metadata is removed on this device before it is sent", &[Cap::OwnSettings]),
     ("avatar_clear", "{account?}: take your picture down, or an agent's you manage (server admins: anyone's)", &[Cap::OwnSettings]),
@@ -1183,6 +1185,12 @@ impl Client {
         if who.starts_with("a_") {
             return Ok(who.to_string());
         }
+        // You go by the handle you sign in with, also while your account is
+        // hidden and the directory has another one for it.
+        let own = who.trim_start_matches('@').to_lowercase();
+        if let Some(me) = self.session()?.filter(|me| me.handle == own) {
+            return Ok(me.account);
+        }
         self.with_store(|s| {
             s.account_by_handle(who)?
                 .map(|a| a.id)
@@ -1566,7 +1574,17 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
         "members" => {
             let sess = c.require_session()?;
             let space = s(r, "space")?;
-            c.with_store(|st| Ok(serde_json::to_value(st.members(&sess.account, space)?)?))
+            c.with_store(|st| {
+                let (named, hidden) = Client::hidden_accounts(st)?;
+                let (list, _) = st.listed_members(&sess.account, space, if named { &[] } else { &hidden })?;
+                let mut v = serde_json::to_value(list)?;
+                for m in v.as_array_mut().into_iter().flatten() {
+                    if hidden.iter().any(|h| m["person"]["id"] == *h) {
+                        m["person"]["hidden"] = json!(true);
+                    }
+                }
+                Ok(v)
+            })
         }
         "add_member" => {
             let account = c.account_id(s(r, "handle")?)?;
@@ -1577,10 +1595,44 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
             let account = c.account_id(s(r, "handle")?)?;
             c.submit_now(s(r, "space")?, Op::MemberRemove { account })
         }
-        "people" => c.with_store(|st| {
-            let people: Vec<_> = st.accounts()?.iter().map(|a| st.person(&a.id)).collect::<Result<_>>()?;
-            Ok(serde_json::to_value(people)?)
-        }),
+        "people" => {
+            let me = c.session()?.map(|s| s.account);
+            c.with_store(|st| {
+            let (named, hidden) = Client::hidden_accounts(st)?;
+            let mut out = vec![];
+            for a in st.accounts()? {
+                let is = hidden.contains(&a.id);
+                if is && !named && me.as_ref() != Some(&a.id) {
+                    continue;
+                }
+                let mut p = serde_json::to_value(st.person(&a.id)?)?;
+                if is {
+                    p["hidden"] = json!(true);
+                }
+                out.push(p);
+            }
+            Ok(json!(out))
+        })
+        }
+        "account_hidden" => {
+            let sess = c.require_session()?;
+            let mut v = c.get(&sess, "/v1/account/hidden", std::time::Duration::from_secs(20))?;
+            if let Some(space) = os(r, "space") {
+                v["unlisted_here"] = c.with_store(|st| {
+                    let (_, hidden) = Client::hidden_accounts(st)?;
+                    let others: Vec<String> = hidden.into_iter().filter(|h| *h != sess.account).collect();
+                    Ok(json!(st.listed_members(&sess.account, &space, &others)?.1))
+                })?;
+            }
+            Ok(v)
+        }
+        "account_hide" => {
+            let sess = c.require_session()?;
+            let on = r["on"].as_bool().context("invalid: on is true or false")?;
+            let v = c.put(&sess, "/v1/account/hidden", &json!({"hidden": on}))?;
+            c.refresh_directory(&sess)?;
+            Ok(v)
+        }
         "avatar" | "avatar_set" | "avatar_clear" | "avatar_fetch" => crate::avatars::run(c, action, r),
         "feed" => {
             let sess = c.require_session()?;

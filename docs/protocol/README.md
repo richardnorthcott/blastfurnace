@@ -18,6 +18,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Several teams on one server (`hosting`)](admin.md#several-teams-on-one-server-hosting)
   - [Tools down (`tools_down`)](admin.md#tools-down-tools_down)
   - [Accounts limited to areas (`access.areas`)](admin.md#accounts-limited-to-areas-accessareas)
+  - [Hidden admins (`accounts.hidden`)](admin.md#hidden-admins-accountshidden)
   - [The dashboard (`dashboard`)](admin.md#the-dashboard-dashboard)
   - [Resource budgets (`quotas`)](admin.md#resource-budgets-quotas)
 - [Agents, Forge Floor and ACP](agents.md)

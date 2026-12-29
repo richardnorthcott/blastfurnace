@@ -105,7 +105,7 @@ don't edit it by hand.
 | `identity_link` | `{ticket}` | link the address or Git account a ticket proves to your account, so a later ticket finds it | `account` |
 | `identity_unlink` | `{host?}` | unlink your address, or the Git account at host | `account` |
 | `sign_out` | `{erase?}` | end the session; erase deletes the local library | `account` |
-| `sync` | `{wait?}` | send queued changes and fetch new ones | `read`<br>`publish` |
+| `sync` | `{wait?}` | send queued changes and fetch new ones; people_changed: true when someone joined, or has another name or picture | `read`<br>`publish` |
 | `outbox` |  | Changes waiting to be sent, and ones the server refused | `read` |
 | `discard` | `{id}` | drop a refused change from the outbox | `person` |
 | `retry` |  | Try refused changes again | `publish` |
@@ -116,10 +116,12 @@ don't edit it by hand.
 | `create_space` | `{name, topic?, kind?: open\|closed\|secret\|dm, project?, e2ee?, high_security?}` | e2ee makes it end-to-end encrypted (MLS); fixed for the space's life. high_security (with e2ee; feature e2ee.high_security) admits only devices their owner's device log approves, for members an admin vouched for (member_verify); it can't be turned off | `publish` |
 | `e2ee_status` | `{space}` | an encrypted space's group: epoch, cipher suite, whether this device has joined, which members and agents can read it, who is waiting, removals still to commit | `read` |
 | `update_space` | `{space, name?, topic?, archived?, task_prefix?}` | task_prefix (space admins; feature tasks.numbers) is the letters before task numbers, as in WEB-12: 1 to 8 capital letters or digits starting with a letter; "" goes back to letters from the space's name | `manage_space` |
-| `members` | `{space}` |  | `read` |
+| `members` | `{space}` | who is in a space, and their role. An admin who hid their account is left out, except from direct messages and encrypted spaces; account_hidden {space} says how many are. Server admins get them with person.hidden: true | `read` |
+| `account_hidden` | `{space?}` | whether your account is hidden from the team (feature accounts.hidden) and whether you may hide it (server admins) -> {hidden, can_hide, unlisted_admins: how many admins aren't listed on this server, unlisted_here?: how many of them, besides you, are in the space without being in its list, signs_in_as?, shown_as?: {handle, name}} | `read` |
+| `account_hide` | `{on}` | server admins, in person: hide your own account from the rest of the team, or show it again. Others see 'Server admin' where you wrote or are named, find you in no list, and don't see whether you're online; everyone can see that an admin isn't listed. Other server admins still see you -> as account_hidden | `account`<br>`person` |
 | `add_member` | `{space, handle, role?: member\|admin\|guest\|agent}` |  | `manage_space` |
 | `remove_member` | `{space, handle}` |  | `manage_space` |
-| `people` |  | Everyone on the server, each with avatar {url, hash} when they have a picture | `read` |
+| `people` |  | Everyone on the server, each with avatar {url, hash} when they have a picture; without admins who hid their account (account_hidden), whom server admins get with hidden: true | `read` |
 | `avatar` | `{account?}` | someone's picture (yours without account): {account, handle, name, avatar: {url, hash} \| null} | `read` |
 | `avatar_set` | `{file \| data, account?}` | set your picture, or an agent's you manage (account): file is a path on this device, an f_ id or a file object; data is the image in base64. PNG, JPEG, GIF (first frame) or WebP, at most 2 MiB and 1024×1024; metadata is removed on this device before it is sent | `own_settings` |
 | `avatar_clear` | `{account?}` | take your picture down, or an agent's you manage (server admins: anyone's) | `own_settings` |

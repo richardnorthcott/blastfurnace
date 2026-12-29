@@ -276,6 +276,61 @@ Client actions: `access`, `access_members`, `access_set`; `invite`,
 `invites_send` and `invite_link` take `areas`; `status` answers `areas`, and
 `sync` `access_changed`.
 
+## Hidden admins (`accounts.hidden`)
+
+A server admin (Master Smith) can hide their own account from the rest of
+the team. Nobody can hide someone else's, and it ends when they stop being
+a server admin.
+
+| Route | |
+|---|---|
+| `GET /v1/account/hidden` | `{hidden, can_hide, unlisted_admins, signs_in_as?, shown_as?: {handle, name}}` for anyone signed in; the last two while you are hidden |
+| `PUT /v1/account/hidden {hidden}` | hides your account or shows it again; a person, on their own device |
+
+While an account is hidden, the server keeps its handle, name and picture
+aside and uses a stand-in everywhere: the name "Server admin", the handle
+`server-admin` (`server-admin-2` for a second one, and so on) and no
+picture. So posts and comments, old and new, notifications, mail, exports,
+bridges and other servers all say "Server admin". `GET /v1/directory` adds
+`hidden: {accounts, named}`: the ids of hidden accounts, for apps to leave
+out of their lists, and whether the names given are the real ones, as they
+are for server admins. The handle is the stand-in's for everyone, so a
+mention means the same person on every device. `GET /v1/status` leaves
+hidden accounts out for everyone but server admins, and the directory
+doesn't give the names of their devices.
+
+What stays visible, so nobody is misled about who can read their messages:
+
+- `unlisted_admins` tells everyone how many admins aren't listed. The
+  client action `account_hidden {space}` adds how many are in that space
+  (`unlisted_here`), as `unlisted_admins` does in
+  `GET /v1/view/space/{space}/members`. Apps show it with the members.
+- Direct messages and encrypted spaces list everyone in them, the admin as
+  "Server admin".
+- `@server-admin` reaches the admin.
+- The signed log keeps the account's id, so someone who noted it down
+  before can still tell whose it is. Names already written in a post,
+  exported, mailed or notified stay there. Another server learns of the
+  change when it is next sent something of the account's.
+- The audit log records `account_hidden` and `account_shown`.
+
+The admin signs in with their own handle as before; the stand-in's handle
+signs nobody in. Neither handle can be taken by someone else. An app from
+before this feature shows the stand-in in its lists.
+
+With several teams on one server (`hosting`), hiding is each team's own:
+someone who runs two teams hides in each. The list of teams, a team's
+sign-in and invites, and what the first team's admins see of the others name
+nobody, or the stand-in. `GET /v1/admin/members` gives server admins the real
+name, with `hidden: true`.
+
+`GET /v1/events?…&directory=<version>` answers at once when the directory's
+version is another one, so waiting apps change the name right away; `sync`
+answers `people_changed`.
+
+Client actions: `account_hidden`, `account_hide`; `people` and `members`
+leave hidden accounts out, and mark them `hidden: true` for server admins.
+
 ## The dashboard (`dashboard`)
 
 `GET /v1/admin/dashboard` answers a server admin, an admin key or a

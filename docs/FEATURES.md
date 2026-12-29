@@ -220,6 +220,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   admin can reword while it holds. It outlives a restart, and only a person
   lifts it; the paused runs then go on, or wait to be resumed one by one.
   `tools_down`, `tools_down_order`, `tools_down_notice`, `tools_down_lift`.
+- **Hidden admins.** A server admin can hide their own account from the
+  team (`accounts.hidden`): it is in no list, its online status isn't
+  shown, and what it wrote says "Server admin". Everyone can still see that
+  an admin isn't listed, and reach them as `@server-admin`; other server
+  admins see who it is. `account_hidden`, `account_hide`.
 - **Who needs updating** (`needs`). When an app is older than what the
   server offers, it can say which features an update brings. When the
   server is the older one, its admins get one message from @furnace with

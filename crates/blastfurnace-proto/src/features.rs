@@ -70,6 +70,17 @@ pub const NEEDS: &[Needs] = &[
         ],
     },
     Needs {
+        feature: "accounts.hidden",
+        version: 1,
+        title: "Hidden admin account",
+        server: NEXT,
+        app: Some(NEXT),
+        can_be_off: false,
+        actions: &["account_hidden", "account_hide"],
+        ops: &[],
+        routes: &["/v1/account/hidden"],
+    },
+    Needs {
         feature: "daily_reports",
         version: 1,
         title: "Daily work reports",
