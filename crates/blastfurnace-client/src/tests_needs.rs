@@ -14,6 +14,10 @@ use std::collections::BTreeSet;
 /// with why.
 const NEED_NO_SERVER: &[(&str, &str)] = &[
     (
+        "schedule_preview",
+        "worked out on this device; nothing is sent",
+    ),
+    (
         "hosting_teams",
         "a server without the feature is one team, so the list is empty",
     ),

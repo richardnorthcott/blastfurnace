@@ -894,6 +894,43 @@ fn apps_define_commands_and_answer_them() {
     let (st, _) = get(&url, "/v1/directory", &ktok);
     assert_eq!(st, 403);
 
+    // With it, also later and again and again.
+    ok(
+        &aiko,
+        json!({"action": "app_install", "app": "kiln", "space": studio, "scopes": ["commands", "post"]}),
+    );
+    let route = format!("/v1/app/spaces/{studio}/posts");
+    let (st, one) = send(
+        &url,
+        &route,
+        &ktok,
+        json!({"title": "Kiln opens", "in_minutes": 30}),
+    );
+    assert_eq!(st, 200, "{one}");
+    let (st, many) = send(
+        &url,
+        &route,
+        &ktok,
+        json!({"title": "Report for {{month}}", "repeat": {"every": "month", "month_day": 1, "time": "09:00", "time_zone": "Asia/Tokyo"},
+               "fill": {"language": "en"}}),
+    );
+    assert_eq!(st, 200, "{many}");
+    assert_eq!(many["state"], "repeating", "{many}");
+    let (_, l) = get(&url, "/v1/app/scheduled", &ktok);
+    assert_eq!(l.as_array().unwrap().len(), 2, "{l}");
+    let gone = reqwest::blocking::Client::new()
+        .delete(format!(
+            "{url}/v1/app/scheduled/{}",
+            many["id"].as_str().unwrap()
+        ))
+        .bearer_auth(&ktok)
+        .send()
+        .unwrap();
+    assert_eq!(gone.status(), 200);
+    let (_, l) = get(&url, "/v1/app/scheduled", &ktok);
+    assert_eq!(l[0]["id"], one["id"], "{l}");
+    assert_eq!(l.as_array().unwrap().len(), 1, "{l}");
+
     // Taking a scope back takes effect at once.
     ok(
         &aiko,

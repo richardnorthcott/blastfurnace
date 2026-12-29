@@ -1231,6 +1231,7 @@ const CLOSED: &[&str] = &[
     "GET /v1/spaces/{id}/integrations",
     "PUT /v1/spaces/{id}/integrations",
     "POST /v1/spaces/{id}/posts",
+    "GET /v1/scheduled/spaces/{space}",
     "POST /v1/spaces/{id}/tasks",
 ];
 

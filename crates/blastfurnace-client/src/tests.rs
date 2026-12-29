@@ -4662,14 +4662,16 @@ fn tuyere_setup(url: &str, dir: &tempfile::TempDir) -> (Client, String, String) 
 }
 
 /// A reminder on `post`, fired by a Bellows pass.
-fn fire_reminder(c: &Client, post: &str, text: &str) -> serde_json::Value {
+/// Sets a reminder and lets it fire. The server's own round may be the one
+/// that sends it, so what the tick counts says nothing.
+fn fire_reminder(c: &Client, post: &str, text: &str) {
     let at = blastfurnace_proto::now_ms() + 1_000;
     ok(
         c,
         json!({"action": "remind", "post": post, "text": text, "at": at}),
     );
     std::thread::sleep(std::time::Duration::from_millis(1_300));
-    ok(c, json!({"action": "bellows_tick"}))
+    ok(c, json!({"action": "bellows_tick"}));
 }
 
 #[test]
@@ -5160,8 +5162,7 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
     );
 
     // A reminder goes out on Telegram, with Done and Snooze buttons.
-    let t = fire_reminder(&aiko, &post, "check the glaze results");
-    assert_eq!(t["in_thread"], 1, "{t}");
+    fire_reminder(&aiko, &post, "check the glaze results");
     let msg = wait_for_sent(&sent, "the reminder", |v| {
         v["method"] == "sendMessage"
             && v["body"]["text"]
@@ -5236,8 +5237,7 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
     );
     let before = sent.lock().unwrap().len();
     // The reminder she set comes on its post at its time, but not by Telegram.
-    let t = fire_reminder(&aiko, &post, "unload the kiln");
-    assert_eq!(t["in_thread"], 1, "{t}");
+    fire_reminder(&aiko, &post, "unload the kiln");
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(
         !sent.lock().unwrap()[before..]
@@ -5251,12 +5251,14 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
 
     // Receipts, newest first.
     let rc = ok(&aiko, json!({"action": "delivery_receipts", "limit": 20}));
-    let reminder = rc
+    let mut reminders = rc
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["purpose"] == "reminder")
-        .unwrap();
+        .filter(|r| r["purpose"] == "reminder");
+    // This one waits for the end of the quiet hours.
+    assert_eq!(reminders.next().unwrap()["status"], "queued");
+    let reminder = reminders.next().unwrap();
     assert_eq!(reminder["status"], "sent");
     assert_eq!(reminder["kind"], "telegram");
     let p = ok(&aiko, json!({"action": "delivery_prefs"}));
@@ -5386,8 +5388,7 @@ fn line_checks_signatures_and_turns_quoted_replies_into_comments() {
     assert_eq!(linked["body"]["replyToken"], "rt-m2");
 
     // A reminder is pushed; a quoted reply comments, "snooze 2h" snoozes.
-    let t = fire_reminder(&aiko, &post, "photograph the test tiles");
-    assert_eq!(t["in_thread"], 1, "{t}");
+    fire_reminder(&aiko, &post, "photograph the test tiles");
     let pushed = wait_for_sent(&sent, "the reminder", |v| {
         v["path"] == "/v2/bot/message/push"
             && v["body"]["messages"][0]["text"]

@@ -198,7 +198,8 @@ pub const NEEDS: &[Needs] = &[
         can_be_off: false,
         actions: &["remind_change"],
         ops: &[],
-        routes: &["/v1/bellows/reminders/{id}"],
+        // PUT on a route that was there before.
+        routes: &[],
     },
     Needs {
         feature: "scheduled",

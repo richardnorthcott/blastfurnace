@@ -1197,7 +1197,8 @@ pub fn tidy(srv: &Shared) -> Result<()> {
 
 pub fn spawn(srv: Shared) {
     tokio::spawn(async move {
-        for round in 0u64.. {
+        let mut round = 0u64;
+        loop {
             let s2 = srv.clone();
             let _ = tokio::task::spawn_blocking(move || {
                 if let Err(e) = send_due(&s2) {
@@ -1224,6 +1225,7 @@ pub fn spawn(srv: Shared) {
             })
             .await;
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            round += 1;
         }
     });
 }
