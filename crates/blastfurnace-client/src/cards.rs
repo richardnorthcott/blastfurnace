@@ -132,6 +132,8 @@ pub(crate) fn needs_confirming(req: &Value) -> bool {
         // Approving lets a teammate run an agent on your machine and your
         // AI plan or key; declining needs no asking.
         "ai_borrow_answer" => req["approve"] != false,
+        // A yes lets an agent change something with your sign-in.
+        "mcp_answer" => req["approve"] != false,
         // A yes lets a workflow reach outside the space, or merges.
         "workflow_answer" => req["approve"] != false,
         _ => false,

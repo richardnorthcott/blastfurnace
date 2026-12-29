@@ -26,6 +26,7 @@ Where each section of this file went:
   - [Working copies (`worktrees`)](protocol/agents.md#working-copies-worktrees)
   - [Terminals (`terminals`)](protocol/agents.md#terminals-terminals)
   - [Searching your other machines (`machines.search`)](protocol/agents.md#searching-your-other-machines-machinessearch)
+  - [Jobs to yourself (`machines.jobs`)](protocol/agents.md#jobs-to-yourself-machinesjobs)
   - [Asking for secrets (`agents.secret_requests`)](protocol/agents.md#asking-for-secrets-agentssecret_requests)
   - [Sandboxes (`sandboxes`)](protocol/agents.md#sandboxes-sandboxes)
 - [The server's AI and MCP](protocol/ai-mcp.md)

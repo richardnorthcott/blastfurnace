@@ -19,7 +19,11 @@
 //! calling account itself; space admins can call it to try it. Every
 //! `tools/call` is recorded with the run, tool, outcome and time, so a run's
 //! log shows each tool it used (`GET /v1/mcp/calls`).
+//!
+//! What may be changed through a server, and who says yes to it, is in
+//! `mcp_changes`.
 
+use crate::mcp_changes::{self, Message, Rule, Step};
 use crate::signin_code::{self, Code};
 use crate::{auth, blocking, db, ApiError, ApiResult, Server, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -48,7 +52,11 @@ CREATE TABLE IF NOT EXISTS srv_mcp(
     oauth TEXT NOT NULL DEFAULT '{}',
     secret TEXT NOT NULL DEFAULT '{}',
     created_by TEXT NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    changes TEXT NOT NULL DEFAULT 'allow',
+    signed_by TEXT,
+    marks TEXT,
+    marks_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS srv_mcp_grants(
     mcp TEXT NOT NULL,
@@ -92,7 +100,7 @@ async fn document(r: reqwest::Response) -> Result<Value> {
     )?)
 }
 
-fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
+pub(crate) fn can_manage(s: &Store, space: &str, account: &str) -> Result<bool> {
     Ok(
         matches!(s.role(space, account)?.as_deref(), Some("owner" | "admin"))
             || db::is_admin(s, account)?,
@@ -305,6 +313,9 @@ pub struct AddReq {
     pub client_id: Option<String>,
     #[serde(default)]
     pub client_secret: Option<String>,
+    /// What agents may do with it: `read`, `ask` or `allow` (the default).
+    #[serde(default)]
+    pub changes: Option<String>,
 }
 
 fn sign_in_link(srv: &Server, s: &Store, id: &str, by: &str) -> Result<String> {
@@ -347,12 +358,21 @@ pub async fn add(srv: &Shared, actor: &str, req: AddReq) -> Result<Value> {
         !req.name.trim().is_empty() && req.name.len() <= 80,
         "invalid: give it a name"
     );
+    let rule = Rule::parse(req.changes.as_deref().unwrap_or("allow"))?;
     {
         let (space, actor) = (req.space.clone(), actor.to_string());
         let s2 = srv.clone();
-        let ok = blocking(move || s2.with_store(|s| can_manage(s, &space, &actor)))
-            .await
-            .map_err(|e| anyhow!(e.1))?;
+        let ok = blocking(move || {
+            s2.with_store(|s| {
+                let ok = can_manage(s, &space, &actor)?;
+                if ok && rule == Rule::Ask {
+                    mcp_changes::can_ask(&s2, s, &space)?;
+                }
+                Ok(ok)
+            })
+        })
+        .await
+        .map_err(|e| anyhow!(e.1))?;
         ensure!(ok, "forbidden: space admins add MCP servers");
     }
     let mut secret = json!({});
@@ -385,11 +405,11 @@ pub async fn add(srv: &Shared, actor: &str, req: AddReq) -> Result<Value> {
     blocking(move || {
         srv2.with_store(|s| {
             s.conn().execute(
-                "INSERT INTO srv_mcp(id, space, name, url, status, oauth, secret, created_by, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![id, req.space, req.name.trim(), req.url, status, oauth.to_string(), secret.to_string(), actor, now_ms()],
+                "INSERT INTO srv_mcp(id, space, name, url, status, oauth, secret, created_by, created_at, changes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![id, req.space, req.name.trim(), req.url, status, oauth.to_string(), secret.to_string(), actor, now_ms(), rule.name()],
             )?;
             db::audit(s, &actor, "mcp_added", &format!("{id} {}", req.url))?;
-            let mut out = json!({"id": id, "status": status});
+            let mut out = json!({"id": id, "status": status, "changes": rule.name()});
             if status == "needs sign-in" {
                 out["sign_in"] = json!(sign_in_link(&srv2, s, &id, &actor)?);
             }
@@ -402,10 +422,21 @@ pub async fn add(srv: &Shared, actor: &str, req: AddReq) -> Result<Value> {
 
 /// The servers of the spaces `account` belongs to (no secrets).
 pub fn list(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
-    let rows: Vec<(String, String, String, String, String, String, i64)> = s
+    type McpRow = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        i64,
+        String,
+        String,
+    );
+    let rows: Vec<McpRow> = s
         .conn()
         .prepare(
-            "SELECT id, space, name, url, status, created_by, created_at FROM srv_mcp
+            "SELECT id, space, name, url, status, created_by, created_at, changes, COALESCE(signed_by, created_by) FROM srv_mcp
              WHERE (?1 IS NULL OR space = ?1) ORDER BY created_at",
         )?
         .query_map([space], |r| {
@@ -417,11 +448,13 @@ pub fn list(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     let mut out = vec![];
-    for (id, sp, name, url, status, by, at) in rows {
+    for (id, sp, name, url, status, by, at, changes, signed_by) in rows {
         if s.role(&sp, account)?.is_none() && !db::is_admin(s, account)? {
             continue;
         }
@@ -432,13 +465,14 @@ pub fn list(s: &Store, account: &str, space: Option<&str>) -> Result<Value> {
             .collect::<Result<_, _>>()?;
         out.push(
             json!({"id": id, "space": sp, "name": name, "url": url, "status": status,
-            "granted_to": grants, "added_by": by, "added_at": at}),
+            "granted_to": grants, "added_by": by, "added_at": at,
+            "changes": changes, "signed_in_by": signed_by}),
         );
     }
     Ok(json!(out))
 }
 
-fn space_of(s: &Store, id: &str) -> Result<String> {
+pub(crate) fn space_of(s: &Store, id: &str) -> Result<String> {
     s.conn()
         .query_row("SELECT space FROM srv_mcp WHERE id = ?1", [id], |r| {
             r.get(0)
@@ -493,18 +527,24 @@ pub fn remove(s: &Store, actor: &str, id: &str) -> Result<()> {
         .execute("DELETE FROM srv_mcp WHERE id = ?1", [id])?;
     s.conn()
         .execute("DELETE FROM srv_mcp_grants WHERE mcp = ?1", [id])?;
+    mcp_changes::drop_asks(s, id)?;
     db::audit(s, actor, "mcp_removed", id)?;
     Ok(())
 }
 
 /// Who a call is for: `(agent, run)`, or an error when nothing was granted.
-fn allowed(
+pub(crate) fn allowed(
     s: &Store,
     account: &str,
     id: &str,
     run: Option<&str>,
 ) -> Result<(Option<String>, Option<String>)> {
     let space = space_of(s, id)?;
+    // Like every token that acts for someone whose account is limited.
+    ensure!(
+        !crate::areas::limited(s, &mcp_changes::of(s, id)?.1)?,
+        "forbidden: the account whose sign-in this MCP server uses is limited to certain areas; another space admin has to sign in to it"
+    );
     let granted = |a: &str| -> Result<bool> {
         Ok(s.conn()
             .query_row(
@@ -638,10 +678,10 @@ fn tool_of(body: &Value) -> Option<String> {
     }
 }
 
-/// Whether an answer (JSON or an SSE stream) reports an error.
-fn answer_error(content_type: &str, body: &[u8]) -> Option<String> {
+/// The messages of an answer (JSON or an SSE stream).
+fn messages(content_type: &str, body: &[u8]) -> Vec<Value> {
     let text = String::from_utf8_lossy(body);
-    let msgs: Vec<Value> = if content_type.starts_with("text/event-stream") {
+    if content_type.starts_with("text/event-stream") {
         text.lines()
             .filter_map(|l| l.strip_prefix("data:"))
             .filter_map(|d| serde_json::from_str(d.trim()).ok())
@@ -651,8 +691,12 @@ fn answer_error(content_type: &str, body: &[u8]) -> Option<String> {
             .ok()
             .into_iter()
             .collect()
-    };
-    for m in msgs {
+    }
+}
+
+/// Whether an answer reports an error.
+fn answer_error(content_type: &str, body: &[u8]) -> Option<String> {
+    for m in messages(content_type, body) {
         if let Some(e) = m["error"]["message"].as_str() {
             return Some(e.chars().take(300).collect());
         }
@@ -664,6 +708,138 @@ fn answer_error(content_type: &str, body: &[u8]) -> Option<String> {
         }
     }
     None
+}
+
+/// Reads which of a server's tools only read, from the server itself, and
+/// keeps that for a while.
+async fn marks(srv: &Shared, id: &str, url: &str, token: Option<&str>) -> Result<Vec<String>> {
+    let (s2, id2) = (srv.clone(), id.to_string());
+    let kept: Option<String> = blocking(move || {
+        s2.with_store(|s| {
+            Ok(s.conn()
+                .query_row(
+                    "SELECT marks FROM srv_mcp WHERE id = ?1 AND marks_at > ?2",
+                    params![id2, now_ms() - mcp_changes::MARKS_LAST],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten())
+        })
+    })
+    .await
+    .map_err(|e| anyhow!(e.1))?;
+    if let Some(k) = kept.and_then(|k| serde_json::from_str(&k).ok()) {
+        return Ok(k);
+    }
+    const VERSION: &str = "2025-06-18";
+    let client = http(srv, url).await?;
+    let mut session: Option<String> = None;
+    let mut tools: Vec<Value> = vec![];
+    let mut cursor = Value::Null;
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": VERSION, "capabilities": {},
+        "clientInfo": {"name": "blastfurnace", "version": env!("CARGO_PKG_VERSION")}}});
+    let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    for n in 0..22 {
+        let body = match n {
+            0 => hello.clone(),
+            1 => ready.clone(),
+            _ => {
+                let mut p = json!({});
+                if !cursor.is_null() {
+                    p["cursor"] = cursor.clone();
+                }
+                json!({"jsonrpc": "2.0", "id": n, "method": "tools/list", "params": p})
+            }
+        };
+        let mut r = client
+            .post(url)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", VERSION)
+            .body(body.to_string());
+        if let Some(t) = token {
+            r = r.bearer_auth(t);
+        }
+        if let Some(s) = &session {
+            r = r.header("mcp-session-id", s);
+        }
+        let resp = r.send().await?;
+        ensure!(
+            resp.status().is_success(),
+            "the MCP server answered {} when asked for its tools",
+            resp.status()
+        );
+        let head = |k: &str| {
+            resp.headers()
+                .get(k)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        if n == 0 {
+            session = head("mcp-session-id");
+        }
+        let ctype = head("content-type").unwrap_or_default();
+        let bytes = crate::outbound::read_capped(resp, MAX_ANSWER).await?;
+        if n < 2 {
+            continue;
+        }
+        let page = messages(&ctype, &bytes)
+            .into_iter()
+            .find(|m| m["result"]["tools"].is_array())
+            .context("the MCP server didn't list its tools")?;
+        tools.extend(
+            page["result"]["tools"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        );
+        cursor = page["result"]["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+    ensure!(cursor.is_null(), "the MCP server lists too many tools");
+    let names = mcp_changes::marked(&tools);
+    let (s2, id2, j) = (srv.clone(), id.to_string(), json!(names).to_string());
+    blocking(move || {
+        s2.with_store(|s| {
+            s.conn().execute(
+                "UPDATE srv_mcp SET marks = ?2, marks_at = ?3 WHERE id = ?1",
+                params![id2, j, now_ms()],
+            )?;
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| anyhow!(e.1))?;
+    Ok(names)
+}
+
+/// One `tools/call`, for the run's log.
+struct Called {
+    mcp: String,
+    space: String,
+    account: String,
+    run: Option<String>,
+    agent: Option<String>,
+    tool: String,
+}
+
+impl Called {
+    async fn note(self, srv: &Shared, ms: i64, err: Option<String>) -> Result<(), ApiError> {
+        let srv = srv.clone();
+        blocking(move || {
+            srv.with_store(|s| {
+                s.conn().execute(
+                    "INSERT INTO srv_mcp_calls(id, mcp, space, account, run, agent, tool, ok, ms, error, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    params![new_id("mc"), self.mcp, self.space, self.account, self.run, self.agent, self.tool.chars().take(200).collect::<String>(), err.is_none(), ms, err, now_ms()],
+                )?;
+                Ok(())
+            })
+        })
+        .await
+    }
 }
 
 #[derive(Deserialize)]
@@ -686,16 +862,17 @@ async fn rpc(
             .map(str::to_string)
     });
     let (srv2, id2, acct) = (srv.clone(), id.clone(), a.account.clone());
-    let (space, url, status, secret, agent, run) = blocking(move || {
+    let (space, name, url, status, secret, agent, run, rule) = blocking(move || {
         srv2.with_store(|s| {
             let (agent, run) = allowed(s, &acct, &id2, run.as_deref())?;
-            let (space, url, status, secret): (String, String, String, String) =
+            let (space, name, url, status, secret): (String, String, String, String, String) =
                 s.conn().query_row(
-                    "SELECT space, url, status, secret FROM srv_mcp WHERE id = ?1",
+                    "SELECT space, name, url, status, secret FROM srv_mcp WHERE id = ?1",
                     [&id2],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
                 )?;
-            Ok((space, url, status, secret, agent, run))
+            let (rule, _) = mcp_changes::of(s, &id2)?;
+            Ok((space, name, url, status, secret, agent, run, rule))
         })
     })
     .await?;
@@ -715,8 +892,63 @@ async fn rpc(
             token = Some(t);
         }
     }
-    let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let mut parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let tool = tool_of(&parsed);
+    let called = tool.map(|tool| Called {
+        mcp: id.clone(),
+        space,
+        account: a.account.clone(),
+        run: run.clone(),
+        agent,
+        tool,
+    });
+    let mut body = body;
+    let mut yes: Option<String> = None;
+    if rule != Rule::Allow {
+        let what = mcp_changes::look(&mut parsed)?;
+        // What was looked at is what goes on, not the bytes it came in.
+        body = parsed.to_string().into();
+        if let Message::Tool(tool) = what {
+            let reads = marks(&srv, &id, &url, token.as_deref())
+                .await
+                .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the MCP server: {e}")))?;
+            if !reads.contains(&tool) {
+                let step = match (rule, &run) {
+                    (Rule::Ask, Some(run)) => {
+                        let args = &parsed["params"]["arguments"];
+                        mcp_changes::permission(&srv, &id, &name, (&a.account, run), &tool, args)
+                            .await?
+                    }
+                    _ => Step::No(mcp_changes::read_only(&name, &tool)),
+                };
+                match step {
+                    Step::Go(ask) => {
+                        let (srv2, ask2) = (srv.clone(), ask.clone());
+                        let now = blocking(move || {
+                            srv2.with_store(|s| mcp_changes::secret_for(s, &ask2))
+                        })
+                        .await?;
+                        let now: Value = serde_json::from_str(&now).unwrap_or_default();
+                        token = now["access_token"].as_str().map(str::to_string);
+                        yes = Some(ask);
+                    }
+                    Step::No(why) => {
+                        if let Some(c) = called {
+                            c.note(&srv, 0, Some(why.chars().take(300).collect()))
+                                .await?;
+                        }
+                        return Ok(Json(mcp_changes::told(&parsed["id"], &why)).into_response());
+                    }
+                    Step::Wait => {
+                        return Err(ApiError(
+                            StatusCode::CONFLICT,
+                            "still waiting for a person".into(),
+                        ))
+                    }
+                }
+            }
+        }
+    }
     let started = std::time::Instant::now();
     let client = http(&srv, &url)
         .await
@@ -747,9 +979,18 @@ async fn rpc(
         }
         r.send()
     };
-    let mut resp = send(token.clone())
-        .await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the MCP server: {e}")))?;
+    let mut resp = match send(token.clone()).await {
+        Ok(r) => r,
+        Err(e) if yes.is_some() && !e.is_connect() => {
+            return lost(&srv, called, started, &parsed["id"], &e.to_string()).await
+        }
+        Err(e) => {
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("the MCP server: {e}"),
+            ))
+        }
+    };
     if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
         if let Some(t) = refresh(&srv, &id).await? {
             resp = send(Some(t))
@@ -769,9 +1010,33 @@ async fn rpc(
         .get("mcp-session-id")
         .and_then(|v| v.to_str().ok())
         .map(str::to_string);
-    let bytes = crate::outbound::read_capped(resp, MAX_ANSWER)
-        .await
-        .map_err(|e| ApiError(StatusCode::BAD_GATEWAY, format!("the MCP server: {e}")))?;
+    let mut ctype = ctype;
+    let mut bytes = match crate::outbound::read_capped(resp, MAX_ANSWER).await {
+        Ok(b) => b,
+        Err(e) if yes.is_some() => {
+            return lost(&srv, called, started, &parsed["id"], &e.to_string()).await
+        }
+        Err(e) => {
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("the MCP server: {e}"),
+            ))
+        }
+    };
+    if let Some(ask) = yes {
+        // Its own approval comes first: nothing has run, so the yes given
+        // here still counts for the same call after that.
+        let answers = messages(&ctype, &bytes);
+        let first = answers.iter().find_map(mcp_changes::owner_first);
+        if first.is_some() || answers.iter().any(mcp_changes::says_nothing_ran) {
+            let srv2 = srv.clone();
+            blocking(move || srv2.with_store(|s| mcp_changes::give_back(s, &ask))).await?;
+        }
+        if let Some(t) = first {
+            ctype = "application/json".into();
+            bytes = mcp_changes::told(&parsed["id"], &t).to_string().into();
+        }
+    }
     if code == reqwest::StatusCode::UNAUTHORIZED {
         let (srv2, id2) = (srv.clone(), id.clone());
         let _ = blocking(move || {
@@ -785,24 +1050,14 @@ async fn rpc(
         })
         .await;
     }
-    if let Some(tool) = tool {
+    if let Some(c) = called {
         let err = if code.is_success() {
             answer_error(&ctype, &bytes)
         } else {
             Some(format!("HTTP {}", code.as_u16()))
         };
-        let ms = started.elapsed().as_millis() as i64;
-        let (srv2, id2, acct) = (srv.clone(), id.clone(), a.account.clone());
-        blocking(move || {
-            srv2.with_store(|s| {
-                s.conn().execute(
-                    "INSERT INTO srv_mcp_calls(id, mcp, space, account, run, agent, tool, ok, ms, error, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                    params![new_id("mc"), id2, space, acct, run, agent, tool.chars().take(200).collect::<String>(), err.is_none(), ms, err, now_ms()],
-                )?;
-                Ok(())
-            })
-        })
-        .await?;
+        c.note(&srv, started.elapsed().as_millis() as i64, err)
+            .await?;
     }
     let mut out = (
         StatusCode::from_u16(code.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
@@ -816,6 +1071,23 @@ async fn rpc(
         out.headers_mut().insert("mcp-session-id", sid);
     }
     Ok(out)
+}
+
+/// A change someone said yes to was sent, and the answer never came.
+async fn lost(
+    srv: &Shared,
+    called: Option<Called>,
+    started: std::time::Instant,
+    id: &Value,
+    why: &str,
+) -> Result<Response, ApiError> {
+    let tool = called.as_ref().map(|c| c.tool.clone()).unwrap_or_default();
+    if let Some(c) = called {
+        let err = format!("no answer: {why}").chars().take(300).collect();
+        c.note(srv, started.elapsed().as_millis() as i64, Some(err))
+            .await?;
+    }
+    Ok(Json(mcp_changes::told(id, &mcp_changes::unknown(&tool))).into_response())
 }
 
 /// The tool calls of a run, or of a server (space admins).
@@ -1029,9 +1301,12 @@ async fn sign_in_route(
                 };
                 let (sec, _) = signin_code::take(s, "srv_mcp", &id, &a.account, code)?;
                 s.conn().execute(
-                    "UPDATE srv_mcp SET secret = ?2, status = 'connected' WHERE id = ?1",
-                    params![id, sec.to_string()],
+                    "UPDATE srv_mcp SET secret = ?2, status = 'connected', signed_by = ?3, marks_at = NULL WHERE id = ?1",
+                    params![id, sec.to_string(), a.account],
                 )?;
+                // It now acts as whoever signed in: what someone else said
+                // yes to isn't theirs.
+                mcp_changes::drop_asks(s, &id)?;
                 db::audit(s, &a.account, "mcp_signed_in", &id)?;
                 Ok(json!({"status": "connected"}))
             })
@@ -1089,7 +1364,11 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/mcp", get(list_route).post(add_route))
         .route("/v1/mcp/oauth", get(oauth_back))
         .route("/v1/mcp/calls", get(calls_route))
-        .route("/v1/mcp/{id}", axum::routing::delete(remove_route))
+        .route(
+            "/v1/mcp/{id}",
+            axum::routing::delete(remove_route).put(mcp_changes::set_route),
+        )
+        .route("/v1/mcp-asks/{id}", post(mcp_changes::answer_route))
         .route("/v1/mcp/{id}/sign_in", post(sign_in_route))
         .route("/v1/mcp/{id}/grants", put(grant_route))
         .route("/v1/mcp/{id}/rpc", post(rpc))

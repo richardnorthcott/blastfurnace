@@ -2954,6 +2954,96 @@
         },
         "type": "object"
       },
+      "jobs.Ai": {
+        "properties": {
+          "ai": {
+            "description": "`claude`.",
+            "type": "string"
+          },
+          "tag": {
+            "description": "Made from the account it is signed in as; the same on machines that share it. Never the address or id itself.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ai",
+          "tag"
+        ],
+        "type": "object"
+      },
+      "jobs.KeepB": {
+        "properties": {
+          "job": {
+            "description": "Rust type `Job`, not described here"
+          }
+        },
+        "required": [
+          "job"
+        ],
+        "type": "object"
+      },
+      "jobs.ListQ": {
+        "properties": {
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "jobs.MachineB": {
+        "properties": {
+          "ai": {
+            "items": {
+              "$ref": "#/components/schemas/jobs.Ai"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "runners": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "wait": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "jobs.ReportB": {
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "state": {
+            "description": "`sent`, `failed` or `review`.",
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "lib.AiReq": {
         "additionalProperties": true,
         "properties": {
@@ -3446,6 +3536,10 @@
       },
       "mcp.AddReq": {
         "properties": {
+          "changes": {
+            "description": "What agents may do with it: `read`, `ask` or `allow` (the default).",
+            "type": "string"
+          },
           "client_id": {
             "description": "For authorization servers that don't allow registration.",
             "type": "string"
@@ -3532,6 +3626,31 @@
         },
         "type": "object"
       },
+      "mcp_changes.AnswerB": {
+        "properties": {
+          "approve": {
+            "type": "boolean"
+          },
+          "post": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "approve"
+        ],
+        "type": "object"
+      },
+      "mcp_changes.SetB": {
+        "properties": {
+          "changes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "type": "object"
+      },
       "meetings.AddB": {
         "properties": {
           "api_key": {
@@ -3612,6 +3731,40 @@
         },
         "required": [
           "code"
+        ],
+        "type": "object"
+      },
+      "needs.Need": {
+        "properties": {
+          "feature": {
+            "type": "string"
+          },
+          "release": {
+            "description": "The first server release with it, when the app knows.",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "feature",
+          "version"
+        ],
+        "type": "object"
+      },
+      "needs.NeedsB": {
+        "properties": {
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/needs.Need"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "features"
         ],
         "type": "object"
       },
@@ -6339,7 +6492,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 755 operations on 604 paths. Of 349 request bodies, 212 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 147 query extractors, 134 are typed. Answers are built with `json!`, so 470 of 674 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 765 operations on 611 paths. Of 355 request bodies, 218 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 148 query extractors, 135 are typed. Answers are built with `json!`, so 477 of 684 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -27043,6 +27196,356 @@
         "x-blastfurnace-handler": "isolation::post_policy"
       }
     },
+    "/v1/jobs": {
+      "get": {
+        "externalDocs": {
+          "description": "Jobs to yourself (machines.jobs)",
+          "url": "../protocol/agents.md#jobs-to-yourself-machinesjobs"
+        },
+        "operationId": "get_v1_jobs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/jobs?state=`: your jobs and notes, latest first.",
+        "tags": [
+          "jobs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "jobs::r_list"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Jobs to yourself (machines.jobs)",
+          "url": "../protocol/agents.md#jobs-to-yourself-machinesjobs"
+        },
+        "operationId": "put_v1_jobs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/jobs.KeepB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`PUT /v1/jobs {job}`: keeps a signed job, or its next version.",
+        "tags": [
+          "jobs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "jobs::r_keep"
+      }
+    },
+    "/v1/jobs/machine": {
+      "delete": {
+        "description": "`DELETE /v1/jobs/machine` (the machine): takes no more jobs. Those waiting for it go back to the person.",
+        "externalDocs": {
+          "description": "Jobs to yourself (machines.jobs)",
+          "url": "../protocol/agents.md#jobs-to-yourself-machinesjobs"
+        },
+        "operationId": "delete_v1_jobs_machine",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`DELETE /v1/jobs/machine` (the machine): takes no more jobs.",
+        "tags": [
+          "jobs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "jobs::r_off"
+      },
+      "post": {
+        "description": "`POST /v1/jobs/machine {name, runners, ai, wait?}` (the machine): takes jobs, and answers `{jobs: [signed job], review}`; waits up to `wait` seconds (20 at most). `review` is how many wait for the person's look.",
+        "externalDocs": {
+          "description": "Jobs to yourself (machines.jobs)",
+          "url": "../protocol/agents.md#jobs-to-yourself-machinesjobs"
+        },
+        "operationId": "post_v1_jobs_machine",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/jobs.MachineB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "jobs": {},
+                    "review": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/jobs/machine {name, runners, ai, wait?}` (the machine): takes jobs, and answers `{jobs: [signed job], review}`; waits up to `wait` seconds (20 at most).",
+        "tags": [
+          "jobs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "jobs::r_machine"
+      }
+    },
+    "/v1/jobs/machines": {
+      "get": {
+        "externalDocs": {
+          "description": "Jobs to yourself (machines.jobs)",
+          "url": "../protocol/agents.md#jobs-to-yourself-machinesjobs"
+        },
+        "operationId": "get_v1_jobs_machines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/jobs/machines`: your machines that take jobs.",
+        "tags": [
+          "jobs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "jobs::r_machines"
+      }
+    },
+    "/v1/jobs/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Jobs to yourself (machines.jobs)",
+          "url": "../protocol/agents.md#jobs-to-yourself-machinesjobs"
+        },
+        "operationId": "delete_v1_jobs_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`DELETE /v1/jobs/{id}`: forgets one that isn't starting right now.",
+        "tags": [
+          "jobs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "jobs::r_drop"
+      }
+    },
+    "/v1/jobs/{id}/report": {
+      "post": {
+        "externalDocs": {
+          "description": "Jobs to yourself (machines.jobs)",
+          "url": "../protocol/agents.md#jobs-to-yourself-machinesjobs"
+        },
+        "operationId": "post_v1_jobs_id_report",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/jobs.ReportB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/jobs/{id}/report` (the machine that took it): what became of it.",
+        "tags": [
+          "jobs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "jobs::r_report"
+      }
+    },
     "/v1/keywords": {
       "get": {
         "externalDocs": {
@@ -28812,6 +29315,7 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "changes": {},
                     "id": {},
                     "sign_in": {},
                     "status": {}
@@ -28840,6 +29344,68 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "mcp::add_route"
+      }
+    },
+    "/v1/mcp-asks/{id}": {
+      "post": {
+        "externalDocs": {
+          "description": "Remote MCP servers (mcp)",
+          "url": "../protocol/ai-mcp.md#remote-mcp-servers-mcp"
+        },
+        "operationId": "post_v1_mcp_asks_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mcp_changes.AnswerB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "approved": {},
+                    "ask": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mcp"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mcp_changes::answer_route"
       }
     },
     "/v1/mcp/calls": {
@@ -29025,6 +29591,68 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "mcp::remove_route"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Remote MCP servers (mcp)",
+          "url": "../protocol/ai-mcp.md#remote-mcp-servers-mcp"
+        },
+        "operationId": "put_v1_mcp_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mcp_changes.SetB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "changes": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "mcp"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mcp_changes::set_route"
       }
     },
     "/v1/mcp/{id}/grants": {
@@ -30054,6 +30682,61 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "everyday::personal::mutes_put"
+      }
+    },
+    "/v1/needs": {
+      "post": {
+        "externalDocs": {
+          "description": "When one side is too old (needs)",
+          "url": "../protocol/basics.md#when-one-side-is-too-old-needs"
+        },
+        "operationId": "post_v1_needs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/needs.NeedsB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "new": {},
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/needs` {features: [{feature, version, release?}]} -> {ok, new}: a person's app says what this server is too old for.",
+        "tags": [
+          "needs"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "needs::needs_route"
       }
     },
     "/v1/noise": {
@@ -45484,6 +46167,9 @@
       "name": "isolation"
     },
     {
+      "name": "jobs"
+    },
+    {
       "name": "machines"
     },
     {
@@ -45500,6 +46186,9 @@
     },
     {
       "name": "mfa"
+    },
+    {
+      "name": "needs"
     },
     {
       "name": "onboarding"

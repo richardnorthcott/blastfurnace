@@ -18,7 +18,7 @@ use std::time::Duration;
 pub const ACTIONS: &[Action] = &[
     ("status", "Who is signed in, sync state, items that need a newer version, device fingerprint", &[Cap::ReadMessages]),
     ("server_info", "{server}: what a server is: its protocol versions, software version and features", &[Cap::ReadMessages]),
-    ("capabilities", "What this app and its server can use together: protocol version, shared features, and features only one side has", &[Cap::ReadMessages]),
+    ("capabilities", "What this app and its server can use together: protocol version, shared features, features only one side has, and `updates`: {app: [...], server: [...]}, what this app and the server are too old for, each {feature, version, title?, release?}", &[Cap::ReadMessages]),
     ("sign_in", "{server, handle?, password?, code?, passkey?, ticket?, link?}: handle may be left out with a ticket (email_verify, git_verify, sso_finish) that leads to one account; the password is needed (or pair the device), except with a ticket from single sign-on. code: the second factor's code (authenticator app or recovery code), after an error with code mfa_required; or passkey: the browser's answer to navigator.credentials.get for passkey_options. link: true links the ticket's address or Git account to the account", &[Cap::ManageAccount]),
     ("register", "{server, handle, name, password, invite?, ticket?, setup_token?}: an invite, or a ticket from email_verify or git_verify whose answer said may_register; the new account keeps the ticket's address or Git account and joins the spaces of its invites. On a server whose server_info says setup.needed, only setup_token (bfsetup_…, from the file setup-token in its data folder or its console) registers, and makes the first server admin; refused otherwise with code setup_required -> {account, handle, name, server, admin, spaces, session}", &[Cap::ManageAccount]),
     ("mfa_status", "Your second factor (feature signin.mfa): {totp, on_at, recovery_left, required}", &[Cap::ManageAccount]),
@@ -48,6 +48,12 @@ pub const ACTIONS: &[Action] = &[
     ("terminal_close", "{terminal}: end the program", &[Cap::ExecuteCommands]),
     ("terminal_allow", "{code}: on the machine itself, let the device that was shown this code open terminals here (codes work for 10 minutes)", &[Cap::ExecuteCommands]),
     ("terminal_revoke", "{device}: on the machine itself, stop a device opening terminals here", &[Cap::ExecuteCommands]),
+    ("jobs", "{state?: waiting|review|note|taken|sent|failed|held}: jobs you wrote to yourself, and your notes, latest first; only you see them (feature machines.jobs) -> [{id, state, why?: asleep|machine_off|too_old|unsure|refused, error?, text, title, agent, space, when, machine, written_on, run?, post?, started_in?, created_at, updated_at, on_device?}]; held: written offline, sent at the next sync. Offline: those, and the rest as last seen", &[Cap::PersonsDecision]),
+    ("job_add", "{text, when: wake|review|now|note, machine?, agent?: id or @handle, title?, space?, job?}: write a job for an agent to yourself. wake: machine (from job_machines) starts it as soon as it's awake; review: it starts nowhere until you answer it (job_answer); now: at once on a machine that is awake, else refused with asleep:; note: just kept. Without space its thread is your direct message with the agent. job: change that one, if it hasn't started", &[Cap::PersonsDecision]),
+    ("job_answer", "{job, do: run|now|note|drop, machine?, agent?, text?, title?, space?}: decide about a job that waits for you, or a note: run it on machine (left out: the one it named, else this one) once that is awake, or now on one that is; keep it as a note; or delete it", &[Cap::PersonsDecision]),
+    ("job_machines", "{}: your machines that take your jobs -> [{machine, name, online, seen_at, runners, this, claude: {signed_in, same_as: [other machines whose Claude Code is signed in to the same account]}}]; signed_in false: not known. Offline: as last seen, none online", &[Cap::PersonsDecision]),
+    ("jobs_here", "{on?, name?}: on the machine itself, whether it starts jobs you write on your other devices (off until turned on) -> {on, name, approved}; approved, on any device: whether your machines start what this one writes (false: your device log doesn't approve it, so it can write only review and note; null: not known, as offline)", &[Cap::ExecuteCommands, Cap::PersonsDecision]),
+    ("jobs_take", "{wait?}: (an app that runs agents here) wait for jobs written for this machine and start them -> {started: [{job, run, post, space}], failed: [{job, why}], review: how many wait for your look}. The runs then come with node_runs", &[Cap::ExecuteCommands, Cap::PersonsDecision]),
     ("machines", "{}: your machines that share their search (feature machines.search) -> [{machine, name, online, seen_at, jobs, this}]", &[Cap::ReadLocalFiles]),
     ("machine_search", "{query, kinds?, machines?, any?, limit?, wait?, device_name?, agent?}: search your other machines for what the server doesn't have: files in the folders they share (kind code) and your conversations with coding agents (kind conversation) -> {hits: [{machine, machine_name, kind, title, path, line?, snippet, at, score}], machines: [{machine, name, state: answered|asleep|no_answer|needs_approval|refused, code?, reason?, hits, partial?}]}. Try it when find has no answer; any: match most words of a sentence; agent: true when an agent asks (refused on a phone or tablet)", &[Cap::ReadLocalFiles]),
     ("machine_search_status", "{}: what this machine shares with your other machines' searches -> {on, name, folders, conversations, all_conversations, jobs, allowed: [{device, name, at}], pending: [{device, name, at, code}]}", &[Cap::ReadLocalFiles, Cap::PersonsDecision]),
@@ -451,10 +457,12 @@ pub const ACTIONS: &[Action] = &[
     ("server_ai", "The server's own AI (admins): {provider, model, endpoint, has_key}", &[Cap::ManageAdministrators]),
     ("set_server_ai", "{provider, model?, endpoint?, key?}: set the server's AI (admins). provider: off; a subscription with no API key: vibeproxy (VibeProxy on the server's machine, default http://127.0.0.1:8317/v1), claude-code or codex (the app signed in on the server's machine, used as a model with no tools); custom (any OpenAI-compatible endpoint, such as Ollama); or an API-key provider id from server_ai_providers (openai, anthropic, google, xai, …; endpoint overrides its address, say for a region). key \"\" forgets a stored key", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
     ("server_ai_models", "The models the server's AI provider offers: {provider, models}", &[Cap::ManageAdministrators]),
-    ("mcp_add", "{space, name, url, token?, client_id?, client_secret?}: add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server", &[Cap::ManageCredentials]),
-    ("mcp_servers", "{space?}: the MCP servers you can see: [{id, space, name, url, status: connected|needs sign-in, granted_to}]", &[Cap::ReadMessages]),
+    ("mcp_add", "{space, name, url, token?, client_id?, client_secret?, changes?: read|ask|allow}: add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). changes: as in mcp_changes, allow if not given. When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server", &[Cap::ManageCredentials]),
+    ("mcp_servers", "{space?}: the MCP servers you can see: [{id, space, name, url, status: connected|needs sign-in, granted_to, changes, signed_in_by}]", &[Cap::ReadMessages]),
     ("mcp_sign_in", "{mcp, code?}: a fresh sign-in link for an MCP server (space admins). When the browser comes back it shows a code: call again with code to finish ({status: connected}). Only the person who started the sign-in can", &[Cap::ManageCredentials]),
     ("mcp_grant", "{mcp, account, on?}: let an Apprentice (or person) use an MCP server, or stop (on=false). account is an id or @handle", &[Cap::ManageSpace]),
+    ("mcp_changes", "{mcp, changes: read|ask|allow}: what agents may do through an MCP server: read (only tools it marks as reading), ask (other tools too, each call once the person whose sign-in it uses says yes) or allow (everything). A space admin makes it stricter; only that person makes it looser", &[Cap::ManageSpace, Cap::PersonsDecision]),
+    ("mcp_answer", "{ask, approve: true|false}: let an agent's run make the one change it asked for through an MCP server, or not (the person whose sign-in it uses, once, within 10 minutes) -> {ask, approved}", &[Cap::PersonsDecision]),
     ("mcp_remove", "{mcp}: remove an MCP server (space admins)", &[Cap::ManageSpace]),
     ("mcp_tools", "{mcp, run?}: the tools an MCP server offers", &[Cap::ActOutside]),
     ("mcp_call", "{mcp, tool, arguments?, run?}: call one tool of an MCP server through the server, for the run's Apprentice when run is given; {content, structured?, is_error}. Recorded in the run's log", &[Cap::ActOutside]),
@@ -529,7 +537,7 @@ pub const ACTIONS: &[Action] = &[
     ("integration_token_revoke", "{id}: revoke an integration token (yours, one naming a space you're an admin of, or any as a server admin) or delete a space hook; its device is signed out at once", &[Cap::ManageCredentials]),
     ("integration_policy", "{space, who?: members|admins}: who may make integration tokens for the space, and the tokens and hooks that name it (space admins)", &[Cap::ManageSpace]),
     ("space_hooks", "{space}: the space's incoming hooks, without secrets (space admins): [{id, name, hook_kind, url, handle, created_at, last_used}]", &[Cap::ReadMessages]),
-    ("space_hook_create", "{space, name, kind: post|comment|card|dash0}: an incoming hook URL that posts JSON {title, body, fields, links, due, owner, thread} as you, via the hook; HMAC-SHA256 signed (space admins). A dash0 one takes the alerts of a Dash0 webhook, one post per issue, with the secret in a header: Authorization: Bearer <secret> (server feature space_hooks.dash0). The secret is shown once: {hook, secret}", &[Cap::ManageCredentials]),
+    ("space_hook_create", "{space, name, kind: post|comment|card|dash0|frontierstack}: an incoming hook URL that posts JSON {title, body, fields, links, due, owner, thread} as you, via the hook; HMAC-SHA256 signed (space admins). A dash0 one takes the alerts of a Dash0 webhook, one post per issue, and a frontierstack one the alerts of FrontierStack's webhook, one post per problem however many Macs see it; both with the secret in a header: Authorization: Bearer <secret> (server features space_hooks.dash0, space_hooks.frontierstack). The secret is shown once: {hook, secret}", &[Cap::ManageCredentials]),
     ("space_hook_delete", "{id}: delete a space hook", &[Cap::ManageSpace]),
     ("communities", "{server?}: the server's listed communities, for anyone (no sign-in needed with server): [{space, name, topic, description, members, verification, join_url?, counter?, forked_from?, moved_to?}]", &[Cap::ReadMessages]),
     ("community", "{space}: a community's settings and state; moderators also get settings, owner and open_posts", &[Cap::ReadMessages]),
@@ -1315,6 +1323,7 @@ fn dispatch_inner(c: &Client, r: &Value) -> Result<Value> {
     if c.is_server_side() {
         refuse_local(action, r)?;
     }
+    crate::needs::check_action(c, action)?;
     match action {
         "find_server" => {
             let known: Vec<String> = c.session()?.map(|s| vec![s.server]).unwrap_or_default();
@@ -3704,12 +3713,37 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         "mcp_add" => {
             let sess = c.require_session()?;
             let mut b = json!({"space": s(r, "space")?, "name": s(r, "name")?, "url": s(r, "url")?});
-            for k in ["token", "client_id", "client_secret"] {
+            for k in ["token", "client_id", "client_secret", "changes"] {
                 if let Some(v) = os(r, k) {
                     b[k] = json!(v);
                 }
             }
+            if b["changes"] == "ask" {
+                add_furnace(c, s(r, "space")?)?;
+            }
             c.post(&sess, "/v1/mcp", &b)
+        }
+        "mcp_changes" => {
+            let sess = c.require_session()?;
+            let id = s(r, "mcp")?;
+            if s(r, "changes")? == "ask" {
+                // @furnace asks on the post.
+                let list = c.get(&sess, "/v1/mcp", std::time::Duration::from_secs(20))?;
+                let space = list.as_array().into_iter().flatten().find(|m| m["id"] == id).and_then(|m| m["space"].as_str());
+                add_furnace(c, space.context("not found: no such MCP server")?)?;
+            }
+            c.put(&sess, &format!("/v1/mcp/{}", urlencoding(id)), &json!({"changes": s(r, "changes")?}))
+        }
+        "mcp_answer" => {
+            let sess = c.require_session()?;
+            let yes = r.get("approve").and_then(Value::as_bool).context("approve is true or false")?;
+            // From a card's button, the card's post goes too, as with
+            // `workflow_answer`.
+            let mut b = json!({"approve": yes});
+            if let Some(p) = os(r, "post") {
+                b["post"] = json!(p);
+            }
+            c.post(&sess, &format!("/v1/mcp-asks/{}", urlencoding(s(r, "ask")?)), &b)
         }
         "mcp_servers" => {
             let sess = c.require_session()?;
@@ -3740,7 +3774,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
             };
             let answer = mcp_request(c, &sess, mcp, run.as_deref(), method, params)?;
             if action == "mcp_tools" {
-                Ok(json!(answer["tools"].as_array().cloned().unwrap_or_default().iter().map(|t| json!({"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"]})).collect::<Vec<_>>()))
+                Ok(json!(answer["tools"].as_array().cloned().unwrap_or_default().iter().map(|t| json!({"name": t["name"], "description": t["description"], "input_schema": t["inputSchema"], "read_only": t["annotations"]["readOnlyHint"] == true})).collect::<Vec<_>>()))
             } else {
                 Ok(json!({"content": answer["content"], "structured": answer["structuredContent"], "is_error": answer["isError"].as_bool().unwrap_or(false)}))
             }
@@ -4816,6 +4850,7 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
         | "pair_reject" | "sso_providers" | "sso_start" | "sso_finish" | "sso_settings" | "scim_token_create"
         | "scim_tokens" | "scim_token_remove") => crate::onboarding::action(c, a, r),
         a @ ("access" | "access_members" | "access_set") => crate::access::action(c, a, r),
+        a @ ("jobs" | "job_add" | "job_answer" | "job_machines" | "jobs_here" | "jobs_take") => crate::jobs::action(c, a, r),
         a @ ("machines" | "machine_search" | "machine_search_status" | "machine_search_set" | "machine_search_allow"
         | "machine_search_revoke" | "machine_search_here" | "machine_search_next" | "machine_search_answer") => crate::machines::action(c, a, r),
         a @ ("secret_request" | "secret_status" | "secret_requests" | "secret_answer" | "secret_decline") => crate::secrets::action(c, a, r),

@@ -86,3 +86,54 @@ outcome, duration; not the arguments) and listed by `GET
 secrets; `POST /v1/mcp/{id}/sign_in` makes a fresh link; `DELETE /v1/mcp/{id}`
 removes one (space admins).
 
+**What agents may change (`mcp.changes`).** Each server has a rule,
+`changes`, given when it is added or with `PUT /v1/mcp/{id} {changes}`
+(`mcp_changes`):
+
+| `changes` | What passes |
+|---|---|
+| `read` | MCP's own reading methods, and tools the MCP server lists with `annotations.readOnlyHint: true` |
+| `ask` | The same, and any other tool once a person says yes to that call |
+| `allow` (the default) | Everything |
+
+A tool that says nothing about itself counts as one that changes things,
+and the server reads the marks from the MCP server itself, at most five
+minutes old. They are only as good as the MCP server's word. Under `read`
+and `ask` a message is one JSON-RPC object, not a batch; other methods are
+refused, and an agent can't answer a question the MCP server puts to its
+user. A call that isn't let through is answered as a tool error that says
+what to do.
+
+The connection acts with the rights of whoever signed in to it
+(`signed_in_by`). A space admin can make the rule stricter; only that
+person can make it looser, and only that person answers under `ask`. The
+question is a comment by @furnace on the run's post, with a card of kind
+`mcp_change` whose buttons run `mcp_answer` (`POST /v1/mcp-asks/{ask}
+{approve, post?}`). It shows the tool and its arguments in full, with
+known secrets blacked out. A yes is for the same tool and arguments, in
+that run, once, for ten minutes. The call waits up to 45 seconds for it,
+then tells the agent to call again. Without a run there is nowhere to ask,
+so the call is refused. Removing the server, taking it
+from the Apprentice, the run's end, a new sign-in or another rule ends what
+was asked or allowed. When nobody answers in ten minutes the question
+lapses, and the agent is told to leave the change for later.
+
+While that person's account is limited to areas (`access.areas`), nobody
+can use the server with their sign-in, reading included.
+
+The MCP server's own approvals come after this. When it answers that its
+owner has to open a page first and nothing has run yet
+(`URLElicitationRequiredError`, `input_required`, or a tool error that
+starts with "Nothing has run yet"), the yes still counts for the same call
+afterwards, and the agent gets the page's address as text. After any other
+answer, or none, it is used up, so nothing is done twice. When none came,
+the agent is told that the change may or may not have been made.
+
+**ACP agents.** A node gives an agent whose `initialize` answer has
+`mcpCapabilities.http` the servers granted to its Apprentice, in
+`session/new`. Each is an address on the node itself with a secret in its
+path, good while the run lasts; the node passes messages on to
+`/v1/mcp/{id}/rpc?run=` with its own session. The agent never has a token.
+A run held to a host filter reaches them through the filter's own port. A
+run whose policy has network `none` gets none.
+

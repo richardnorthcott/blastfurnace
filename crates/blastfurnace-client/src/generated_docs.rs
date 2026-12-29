@@ -104,6 +104,11 @@ const CARD_ACTION_DOCS: &[CardActionDoc] = &[
         asks: "no",
     },
     CardActionDoc {
+        action: "mcp_answer",
+        does: "let an agent's run make the one change the card shows through a remote MCP server, or not; servers MUST take it only from the person whose sign-in the MCP server uses, once (*feature `mcp.changes`*)",
+        asks: "every press whose `approve` isn't `false`",
+    },
+    CardActionDoc {
         action: "meeting_tasks",
         does: "make the meeting's action items to-dos on the post",
         asks: "no",
@@ -158,7 +163,7 @@ const CARD_ACTION_DOCS: &[CardActionDoc] = &[
 /// Presses of each card action, and whether each needs the person's yes.
 fn confirm_cases(action: &str) -> Vec<(Value, bool)> {
     match action {
-        "ai_borrow_answer" | "workflow_answer" => vec![
+        "ai_borrow_answer" | "mcp_answer" | "workflow_answer" => vec![
             (json!({"approve": true}), true),
             (json!({"approve": false}), false),
         ],
@@ -653,6 +658,11 @@ fn to_close(s: &str, at: usize) -> &str {
         i += 1;
     }
     &s[at..]
+}
+
+/// The paths of [`http_routes`], for `tests_needs`.
+pub(crate) fn route_paths() -> BTreeSet<String> {
+    http_routes().into_iter().map(|r| r.path).collect()
 }
 
 /// Every `.route("PATH", method(handler)…)` in the server's code (tests

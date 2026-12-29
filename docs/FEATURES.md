@@ -102,6 +102,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   outcome once the work is finished, or send results back with a note
   (`commission_review`). Agents can look, never accept. T3 Code's thread
   groups come in as commissions. Feature `commissions`.
+- **Jobs to yourself.** Write a job for an agent on your phone while your
+  laptop sleeps: the laptop starts it when it wakes, or once you have
+  looked at it again, or another machine of yours starts it at once. Or
+  keep it as a note. Private until it starts, and signed by the device that
+  wrote it. Feature `machines.jobs`.
 - **Agent isolation.** Every agent run is kept apart from the rest of its
   machine: macOS's sandbox (files outside the checkout, keychains, other
   processes and the network held off), a dedicated account, Linux
@@ -199,6 +204,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   admin can reword while it holds. It outlives a restart, and only a person
   lifts it; the paused runs then go on, or wait to be resumed one by one.
   `tools_down`, `tools_down_order`, `tools_down_notice`, `tools_down_lift`.
+- **Who needs updating** (`needs`). When an app is older than what the
+  server offers, it can say which features an update brings. When the
+  server is the older one, its admins get one message from @furnace with
+  what's missing and how to update, whoever ran into it first.
 - **Intake forms.** A space admin builds a form (in the server's form
   builder page, or with actions): title, description, up to 20 fields
   (short or long text, choice, multiple choice, email, date, number,
@@ -612,7 +621,8 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   to apps (`butter:`, `mailto:`; the admin's list), never to
   `javascript:`, `data:` or `file:`. Features `integrations`,
   `rest.writes`, `space_hooks`, `space_hooks.dash0` (Dash0 alerts, one
-  post per issue), `cards.links`; guide in
+  post per issue), `space_hooks.frontierstack` (FrontierStack alerts, one
+  post per problem from several Macs), `cards.links`; guide in
   [INTEGRATIONS.md](INTEGRATIONS.md).
 - **Automations with n8n and Zapier.** An integration token with the
   `events` scope hears of new posts, replies, tasks, finished tasks,
@@ -753,7 +763,10 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   Apprentices that may use it. Calls go through the server, which holds
   the tokens, and every tool call is in the run's log. `mcp_config` gives
   Claude Code or Codex workers a configuration that goes through
-  Blastfurnace. Feature `mcp`.
+  Blastfurnace. Feature `mcp`. Each server is read-only for agents, asks
+  the person whose sign-in it uses before each change, or allows
+  everything (`mcp_changes`, feature `mcp.changes`). ACP Apprentices get
+  the servers granted to them when a run starts.
 - **Jujutsu changes.** Posts link to a jj change rather than a commit, so
   the link survives every amend and rebase. `jj_publish` tells the server
   which commits belong to which change; a pull request's post then links

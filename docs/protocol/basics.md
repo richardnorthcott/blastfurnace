@@ -322,7 +322,71 @@ before anything else, a client or a peer server reads
   federation, Weld) it reads the peer's document and agrees on a version
   and features the same way. A peer it can't talk to is left out.
 
-The rules are implemented once, in `blastfurnace_proto::capabilities`,
+### When one side is too old (`needs`)
+
+Leaving a feature unused is right for the two programs, but the people
+using them should know what to update. The well-known document has two more
+members for that:
+
+```json
+{
+  "needs": { "reports.daily": { "version": 1, "title": "Daily work reports", "app": "1.1.0" } },
+  "off": ["signin.email"]
+}
+```
+
+- **`needs`**: features this server has that want something of an app: the
+  feature's version, what people call it, and the first client core
+  (`blastfurnace-client`) with it, when that is known. Only features newer
+  than 1.0.5 are in it, and only those an app has a part in. An app that
+  hasn't the feature at that version is **too old**: it says so, names the
+  feature, and offers its own way to update (its updater, or its store).
+- **`off`**: features this server has whose host left them switched off. An
+  app doesn't call a server old for lacking one of these. Servers up to
+  1.0.7 don't send it; there, `open_registration`, `signin.email`,
+  `signpost` and `signup.git` may be off, and so may `hosting` on a server
+  whose release in `software` is 1.0.7 or later.
+- Features an app has and the server lacks, less those in `off`, are what
+  the **server is too old** for. The app names what's missing where a person
+  meets it, and tells the server once:
+
+| Route | |
+| --- | --- |
+| `POST /v1/needs` | `{features: [{feature, version, release?}]}`: what this server is too old for; `release` is the first server release with it. A person on their own device (not an agent, a token or a community visitor) -> `{ok, new}` |
+
+The server sends each admin one direct message from `@furnace` with what is
+missing and how to update this install. Whoever asks next, for the same or
+for something else, changes that message at most: admins get one for each
+version of the server. Only names and release numbers are taken from an
+app, both checked, and a release an app gives never goes into a command.
+`GET /v1/admin/upkeep` lists them too (`needs`).
+
+A server from before the feature `needs` can't pass anything on, and its
+members can't see who its admins are. There the app of a signed-in **admin**
+says it on its own screen; other people's apps name the missing feature and
+let them write to an admin they know. No app sends a message by itself.
+
+In the client core: `capabilities` answers `updates` (`{app, server}`, each a
+list of `{feature, version, title?, release?}`); `sync` does the telling, once
+for each pair of versions; and an action of a feature the server lacks is
+refused before it is sent, with the code `server_too_old` and the feature in
+`needs`. With no protocol version in common the codes are `server_too_old`
+and `app_too_old`. A server MAY refuse a request with `code: app_too_old`.
+
+### New features say what they need
+
+A feature added, or raised to a new version, is declared in `NEEDS` in
+`crates/blastfurnace-proto/src/features.rs` in the same change: its title,
+the first server and client core release with it (`NEXT` until the release
+has its number), whether a host can switch it off, and its actions, ops and
+routes. The document above, the refusals and the messages all come from that
+table. The test `every_new_feature_says_what_it_needs` fails for a feature,
+action, op or route that isn't in
+[what 1.0.5 had](../reference/baseline-1.0.5.json) and isn't declared, and
+`scripts/release.sh` stops while a `NEXT` is left.
+
+The rules are implemented once, in `blastfurnace_proto::capabilities`
+and `blastfurnace_proto::features`,
 for every client and server. The `capabilities` action gives an app the
 server's document, its own, and what they agreed.
 

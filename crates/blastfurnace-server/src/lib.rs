@@ -61,20 +61,24 @@ pub mod forge_write;
 pub mod forms;
 pub mod guard;
 mod hook_dash0;
+mod hook_frontierstack;
 pub mod hosting;
 pub mod hub;
 pub mod integration_events;
 pub mod integrations;
 pub mod isolation;
+pub mod jobs;
 pub mod keys;
 pub mod library;
 pub mod logs;
 pub mod machines;
 pub mod mail;
 pub mod mcp;
+mod mcp_changes;
 pub mod meetings;
 pub mod mesh;
 pub mod mfa;
+pub mod needs;
 pub mod onboarding;
 pub mod outbound;
 pub mod outside;
@@ -588,12 +592,14 @@ pub fn router(srv: Shared) -> Router {
         .merge(quotas::routes())
         .merge(dashboard::routes())
         .merge(upkeep::routes())
+        .merge(needs::routes())
         .merge(meetings::routes())
         .merge(onboarding::routes())
         .merge(sso::routes())
         .merge(device_logs::routes())
         .merge(bookings::routes())
         .merge(terminals::routes())
+        .merge(jobs::routes())
         .merge(machines::routes())
         .merge(secrets::routes())
         .merge(portfolios::routes())
@@ -784,14 +790,17 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("machines.jobs", 1),
     ("machines.search", 1),
     ("mail", 2),
     ("mcp", 1),
+    ("mcp.changes", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
     ("memory", 1),
     ("moderation", 1),
     ("mute", 1),
+    ("needs", 1),
     ("nodes", 1),
     ("noise", 1),
     ("pairing", 1),
@@ -832,6 +841,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("space_export", 1),
     ("space_hooks", 1),
     ("space_hooks.dash0", 1),
+    ("space_hooks.frontierstack", 1),
     ("spend", 1),
     ("sprints", 1),
     ("sprints.schedule", 1),
@@ -907,7 +917,11 @@ fn capabilities_now(srv: &Server) -> Capabilities {
 }
 
 async fn well_known(State(srv): State<Shared>) -> Json<Value> {
-    let mut v = serde_json::to_value(capabilities_now(&srv)).unwrap_or_else(|_| json!({}));
+    let caps = capabilities_now(&srv);
+    let mut v = serde_json::to_value(&caps).unwrap_or_else(|_| json!({}));
+    // Outside the digest: both follow from the features and the software.
+    v["needs"] = blastfurnace_proto::features::for_apps(&caps);
+    v["off"] = json!(blastfurnace_proto::features::off(&caps));
     if let Ok(o) = srv.with_store(|s| onboarding::well_known(s)) {
         v["onboarding"] = o;
     }

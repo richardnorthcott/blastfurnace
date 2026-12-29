@@ -202,6 +202,10 @@ fn connectors_cannot_name_paths_on_the_servers_machine() {
         ("agent_transcripts", json!({})),
         // Your other machines are asked by your devices, never through a
         // server's connector.
+        // Nor are your jobs to yourself.
+        ("jobs", json!({})),
+        ("jobs_here", json!({"on": true})),
+        ("jobs_take", json!({"wait": 0})),
         ("machines", json!({})),
         ("machine_search", json!({"query": "x"})),
         (

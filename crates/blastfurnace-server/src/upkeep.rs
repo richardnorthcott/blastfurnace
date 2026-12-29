@@ -141,6 +141,23 @@ fn here() -> (Install, Option<&'static str>) {
     )
 }
 
+/// How this copy was installed.
+pub fn installed() -> Install {
+    here().0
+}
+
+/// A newer release this server has heard of from the project, if any.
+pub fn known_newer(s: &Store) -> Result<Option<String>> {
+    let known: Value = s
+        .meta_get("upkeep_latest")?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or(Value::Null);
+    Ok(known["version"]
+        .as_str()
+        .filter(|v| newer(v, version()))
+        .map(str::to_string))
+}
+
 /// How to restart by hand, where the server can't restart itself.
 fn restart_by_hand(install: Install) -> &'static str {
     match install {
@@ -335,6 +352,8 @@ pub fn state_for(s: &Store, install: Install, sup: Option<&str>) -> Result<Value
                 "by_hand": restart_by_hand(install),
             }),
         },
+        // What people's apps have that this server is too old for.
+        "needs": crate::needs::state(s)?,
         "update": {
             "check_on": check_on(s),
             "checked_at": known["checked_at"],

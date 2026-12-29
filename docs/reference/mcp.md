@@ -61,16 +61,16 @@ do what the connection may not do itself.
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
 | `outside` | Send mail to customers and change things in other connected tools | explicit grant | 14 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 117 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 118 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
-| `commands` | Let this computer run programs for others | denied | 10 |
+| `commands` | Let this computer run programs for others | denied | 12 |
 | `credentials` | Create, read or change tokens, keys and passwords | denied | 72 |
 | `administrators` | Change the server's settings, keys and administrators | denied | 90 |
 | `account` | Sign in or out, change devices and invite people | denied | 42 |
-| `person` | Answer in a person's place | denied | 51 |
+| `person` | Answer in a person's place | denied | 59 |
 <!-- generated:mcp-capabilities end -->
 
 ## Tools
@@ -84,7 +84,7 @@ don't edit by hand.
 | --- | --- | --- | --- | --- | --- | --- |
 | `status` |  | Who is signed in, sync state, items that need a newer version, device fingerprint |  | read-only | yes | yes |
 | `server_info` | `{server}` | what a server is: its protocol versions, software version and features |  | read-only | yes | yes |
-| `capabilities` |  | What this app and its server can use together: protocol version, shared features, and features only one side has |  | read-only | no | yes |
+| `capabilities` |  | What this app and its server can use together: protocol version, shared features, features only one side has, and `updates`: {app: [...], server: [...]}, what this app and the server are too old for, each {feature, version, title?, release?} |  | read-only | no | yes |
 | `session_info` |  | This device's session: {kind: web\|app\|agent\|internal, created_at, last_used, idle_minutes, expires_at, absolute_expires_at, reauth_at, fresh, fresh_until, rotate_after?, expires_soon?} |  | read-only | no | yes |
 | `machines` | `{}` | your machines that share their search (feature machines.search) -> [{machine, name, online, seen_at, jobs, this}] | `read_files` |  | no | no (this computer's) |
 | `machine_search` | `{query, kinds?, machines?, any?, limit?, wait?, device_name?, agent?}` | search your other machines for what the server doesn't have: files in the folders they share (kind code) and your conversations with coding agents (kind conversation) -> {hits: [{machine, machine_name, kind, title, path, line?, snippet, at, score}], machines: [{machine, name, state: answered\|asleep\|no_answer\|needs_approval\|refused, code?, reason?, hits, partial?}]}. Try it when find has no answer; any: match most words of a sentence; agent: true when an agent asks (refused on a phone or tablet) | `read_files` |  | no | no (this computer's) |
@@ -395,7 +395,7 @@ don't edit by hand.
 | `connect_radicle` | `{space, rid, httpd, web?}` | follow a Radicle repository (rid, rad:z…) through a seed node's radicle-httpd (https://…) in a space (space admins); patches become Change posts, issues Request posts, read every few minutes -> {hook, events, error?}. Writing back needs the server's host to set BLASTFURNACE_RAD_CLI | `manage_space` |  | yes | yes |
 | `radicle_connections` | `{space?}` | the Radicle repositories followed in your spaces: [{hook, space, rid, name, httpd, url, write, last_sync, error, can_manage}] | `read_code` | read-only | yes | yes |
 | `forge_sync` | `{hook}` | read a polled forge connection (Radicle) now -> {events} | `manage_space` |  | no | yes |
-| `mcp_servers` | `{space?}` | the MCP servers you can see: [{id, space, name, url, status: connected\|needs sign-in, granted_to}] |  | read-only | yes | yes |
+| `mcp_servers` | `{space?}` | the MCP servers you can see: [{id, space, name, url, status: connected\|needs sign-in, granted_to, changes, signed_in_by}] |  | read-only | yes | yes |
 | `mcp_grant` | `{mcp, account, on?}` | let an Apprentice (or person) use an MCP server, or stop (on=false). account is an id or @handle | `manage_space` |  | no | yes |
 | `mcp_remove` | `{mcp}` | remove an MCP server (space admins) | `manage_space` |  | no | yes |
 | `mcp_tools` | `{mcp, run?}` | the tools an MCP server offers | `outside` |  | yes | yes |
@@ -639,39 +639,41 @@ A `tools/call` for one answers "no tool called …".
 `hub_verify_domain`, `identity`, `identity_link`, `identity_unlink`,
 `integration_token_create`, `integration_token_revoke`,
 `integration_token_rotate`, `invite`, `invite_accept`, `invite_link`,
-`invite_revoke`, `invites`, `invites_send`, `isolation_set`,
+`invite_revoke`, `invites`, `invites_send`, `isolation_set`, `job_add`,
+`job_answer`, `job_machines`, `jobs`, `jobs_here`, `jobs_take`,
 `keys_accept`, `lock_remove`, `lock_settings`, `lock_setup`,
 `log_escrow`, `machine_search_allow`, `machine_search_answer`,
 `machine_search_next`, `machine_search_revoke`, `machine_search_set`,
-`machine_search_status`, `mail_settings`, `mcp_add`, `mcp_config`,
-`mcp_sign_in`, `member_verify`, `memory_folder`, `mfa_off`,
-`mfa_recovery_renew`, `mfa_status`, `mfa_totp_confirm`,
-`mfa_totp_start`, `noise_apply`, `noise_undo`, `offer_node`,
-`outside_agent_add`, `outside_agent_update`, `pair_approve`,
-`pair_claim`, `pair_reject`, `pair_start`, `pair_status`,
-`passkey_options`, `passkey_register`, `passkey_register_options`,
-`passkey_remove`, `passkeys`, `quota_set`, `reach_use`,
-`reauthenticate`, `register`, `remove_forge`, `revoke_admin_key`,
-`revoke_device`, `rotate_admin_key`, `run_permission`,
-`sandbox_connect`, `sandbox_disconnect`, `sandbox_update`,
-`scim_token_create`, `scim_token_remove`, `scim_tokens`,
-`secret_answer`, `secret_decline`, `secret_request`, `secret_requests`,
-`secret_status`, `self_serve_policy`, `server_ai`, `server_ai_models`,
-`server_emoji_add`, `server_restart`, `server_update_check`,
-`server_upkeep`, `set_admin_anchor`, `set_admin_settings`,
-`set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
-`settings_restore`, `sign_in`, `sign_out`, `signoff_answer`,
-`signoff_change`, `signup_settings`, `skill_pull`, `skills_sync`,
-`slack_confirm`, `slack_connect`, `slack_disconnect`, `slack_link_me`,
-`slack_people`, `space_hook_create`, `space_security`, `spend_price`,
-`sso_finish`, `sso_providers`, `sso_settings`, `sso_start`,
-`standing_set`, `standing_track`, `t3_sign_in`, `teams_confirm`,
-`teams_connect`, `teams_disconnect`, `teams_link_me`, `teams_manifest`,
-`teams_people`, `terminal_allow`, `terminal_close`, `terminal_devices`,
-`terminal_open`, `terminal_read`, `terminal_resize`, `terminal_revoke`,
-`terminal_write`, `terminals`, `tool_projects`, `tool_update`,
-`tools_down_lift`, `tools_down_notice`, `tools_down_order`, `unlock`,
-`verify_clear`, `verify_confirm`, `verify_scan`, `voice_settings`,
-`weld_accept`, `weld_decline`, `weld_gateway`, `weld_requests`,
-`workflow_answer` and `worktree_remove`.
+`machine_search_status`, `mail_settings`, `mcp_add`, `mcp_answer`,
+`mcp_changes`, `mcp_config`, `mcp_sign_in`, `member_verify`,
+`memory_folder`, `mfa_off`, `mfa_recovery_renew`, `mfa_status`,
+`mfa_totp_confirm`, `mfa_totp_start`, `noise_apply`, `noise_undo`,
+`offer_node`, `outside_agent_add`, `outside_agent_update`,
+`pair_approve`, `pair_claim`, `pair_reject`, `pair_start`,
+`pair_status`, `passkey_options`, `passkey_register`,
+`passkey_register_options`, `passkey_remove`, `passkeys`, `quota_set`,
+`reach_use`, `reauthenticate`, `register`, `remove_forge`,
+`revoke_admin_key`, `revoke_device`, `rotate_admin_key`,
+`run_permission`, `sandbox_connect`, `sandbox_disconnect`,
+`sandbox_update`, `scim_token_create`, `scim_token_remove`,
+`scim_tokens`, `secret_answer`, `secret_decline`, `secret_request`,
+`secret_requests`, `secret_status`, `self_serve_policy`, `server_ai`,
+`server_ai_models`, `server_emoji_add`, `server_restart`,
+`server_update_check`, `server_upkeep`, `set_admin_anchor`,
+`set_admin_settings`, `set_channel_adapter`, `set_firewall`,
+`set_maester`, `set_server_ai`, `settings_restore`, `sign_in`,
+`sign_out`, `signoff_answer`, `signoff_change`, `signup_settings`,
+`skill_pull`, `skills_sync`, `slack_confirm`, `slack_connect`,
+`slack_disconnect`, `slack_link_me`, `slack_people`,
+`space_hook_create`, `space_security`, `spend_price`, `sso_finish`,
+`sso_providers`, `sso_settings`, `sso_start`, `standing_set`,
+`standing_track`, `t3_sign_in`, `teams_confirm`, `teams_connect`,
+`teams_disconnect`, `teams_link_me`, `teams_manifest`, `teams_people`,
+`terminal_allow`, `terminal_close`, `terminal_devices`, `terminal_open`,
+`terminal_read`, `terminal_resize`, `terminal_revoke`, `terminal_write`,
+`terminals`, `tool_projects`, `tool_update`, `tools_down_lift`,
+`tools_down_notice`, `tools_down_order`, `unlock`, `verify_clear`,
+`verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
+`weld_decline`, `weld_gateway`, `weld_requests`, `workflow_answer` and
+`worktree_remove`.
 <!-- generated:mcp-person-only end -->

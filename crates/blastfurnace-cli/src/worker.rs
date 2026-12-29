@@ -146,6 +146,9 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
         && !once;
     // A machine only for terminals takes no runs.
     let takes_runs = command.is_some() || acp.is_some() || sandbox.is_some();
+    // Jobs its owner writes to themself on other devices (feature
+    // `machines.jobs`): on when `jobs_here` turned them on.
+    let takes_jobs = takes_runs && !once && blastfurnace_client::jobs::is_on(c);
     let offer = json!({"action": "offer_node", "name": name, "runners": runners, "accepting": takes_runs,
                        "terminals": blastfurnace_client::terminal::offer(terminals)});
     let offers: Vec<Value> = if spaces.is_empty() {
@@ -198,6 +201,16 @@ pub fn run(c: &Client, args: &Map<String, Value>) -> Result<()> {
             scope.spawn(|| {
                 if let Err(e) = blastfurnace_client::machines::serve(c) {
                     eprintln!("blastfurnace worker: searches stopped: {e:#}");
+                }
+            });
+        }
+        if takes_jobs {
+            eprintln!(
+                "blastfurnace worker: starts the jobs you write to yourself on your other devices"
+            );
+            scope.spawn(|| {
+                if let Err(e) = blastfurnace_client::jobs::serve(c) {
+                    eprintln!("blastfurnace worker: jobs to yourself stopped: {e:#}");
                 }
             });
         }

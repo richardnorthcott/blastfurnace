@@ -246,7 +246,7 @@ person out there). Lifting a limit doesn't put anyone back in a space.
 - Their own app deletes what it kept from the spaces they left the next
   time it reaches the server, which is at once when it is running.
 - Integration tokens, connectors (MCP), bot apps and workflows that act for
-  them stop until the limit is lifted. A calendar link works with
+  them, and MCP servers signed in to by them, stop until the limit is lifted. A calendar link works with
   `calendar`.
 - Nobody can add them to a space outside their areas, admins included; the
   database refuses it.

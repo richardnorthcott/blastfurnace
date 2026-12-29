@@ -129,6 +129,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::spend::SCHEMA)?;
     s.conn().execute_batch(crate::budgets::SCHEMA)?;
     s.conn().execute_batch(crate::ai_lend::SCHEMA)?;
+    s.conn().execute_batch(crate::jobs::SCHEMA)?;
     s.conn().execute_batch(crate::machines::SCHEMA)?;
     s.conn().execute_batch(crate::secrets::SCHEMA)?;
     s.conn().execute_batch(crate::workflow::SCHEMA)?;
@@ -158,6 +159,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::readstate::SCHEMA)?;
     s.conn().execute_batch(crate::changes::SCHEMA)?;
     s.conn().execute_batch(crate::mcp::SCHEMA)?;
+    s.conn().execute_batch(crate::mcp_changes::SCHEMA)?;
     s.conn().execute_batch(crate::basecamp::SCHEMA)?;
     s.conn().execute_batch(crate::tongs::SCHEMA)?;
     s.conn().execute_batch(crate::slack::SCHEMA)?;
@@ -169,6 +171,7 @@ pub fn migrate(s: &Store) -> Result<()> {
     s.conn().execute_batch(crate::integrations::SCHEMA)?;
     s.conn().execute_batch(crate::integration_events::SCHEMA)?;
     s.conn().execute_batch(crate::hook_dash0::SCHEMA)?;
+    s.conn().execute_batch(crate::hook_frontierstack::SCHEMA)?;
     s.conn().execute_batch(crate::admin::SCHEMA)?;
     s.conn().execute_batch(crate::meetings::SCHEMA)?;
     s.conn().execute_batch(crate::portfolios::SCHEMA)?;
@@ -227,6 +230,12 @@ pub fn migrate(s: &Store) -> Result<()> {
         // A person's own calendar link (calendar.personal): only they see it.
         ("srv_cal_feeds", "private", "INTEGER NOT NULL DEFAULT 0"),
         ("srv_cal_feeds", "person", "TEXT"),
+        // What agents may change through an MCP server, whose sign-in it
+        // uses, and which of its tools only read.
+        ("srv_mcp", "changes", "TEXT NOT NULL DEFAULT 'allow'"),
+        ("srv_mcp", "signed_by", "TEXT"),
+        ("srv_mcp", "marks", "TEXT"),
+        ("srv_mcp", "marks_at", "INTEGER"),
         // Why a workflow was turned off by the server, and when.
         ("srv_workflows", "paused_reason", "TEXT"),
         ("srv_workflows", "paused_at", "INTEGER"),

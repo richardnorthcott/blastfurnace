@@ -856,6 +856,7 @@ fn set(srv: &Server, s: &mut Store, by: &str, id: &str, b: &SetB) -> Result<Done
     )?;
     // From here on the limit holds, whatever happens below.
     publish(srv, s)?;
+    crate::jobs::close(s, &who.id)?;
     let left = take_out(srv, s, &who.id, &areas)?;
     Ok(Done::Set(
         json!({"id": who.id, "areas": areas, "left": left}),
@@ -1078,15 +1079,21 @@ const CLOSED: &[&str] = &[
     "/v1/isolation/",
     "/v1/library",
     "/v1/library/",
+    // Jobs to yourself run agents, which no area has.
+    "/v1/jobs",
+    "/v1/jobs/",
     "/v1/machines",
     "/v1/machines/",
     "/v1/mail/",
     "/v1/mcp",
     "/v1/mcp/",
+    "/v1/mcp-asks/",
     "/v1/meetings",
     "/v1/meetings/",
     "/v1/memory",
     "/v1/memory/",
+    // Full members and admins tell of an old server.
+    "/v1/needs",
     "/v1/outside-agents",
     "/v1/outside-agents/",
     "/v1/portfolios",

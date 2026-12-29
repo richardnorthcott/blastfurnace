@@ -124,7 +124,7 @@ doc comment, if it has one.
 | `/v1/admin/tools-down` | POST: `post_order`<br>PUT: `put_notice` | [Tools down (tools_down)](../protocol/admin.md#tools-down-tools_down)<br>[HTTP API](../protocol/basics.md#http-api) | [tools_down.rs](../../crates/blastfurnace-server/src/tools_down.rs) |
 | `/v1/admin/tools-down/lift` | POST: `post_lift` | [Tools down (tools_down)](../protocol/admin.md#tools-down-tools_down)<br>[HTTP API](../protocol/basics.md#http-api) | [tools_down.rs](../../crates/blastfurnace-server/src/tools_down.rs) |
 | `/v1/admin/update/check` | POST: `check_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [upkeep.rs](../../crates/blastfurnace-server/src/upkeep.rs) |
-| `/v1/admin/upkeep` | GET: `state_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin) | [upkeep.rs](../../crates/blastfurnace-server/src/upkeep.rs) |
+| `/v1/admin/upkeep` | GET: `state_route` | [Running the server from an app (admin.*)](../protocol/admin.md#running-the-server-from-an-app-admin)<br>[When one side is too old (needs)](../protocol/basics.md#when-one-side-is-too-old-needs) | [upkeep.rs](../../crates/blastfurnace-server/src/upkeep.rs) |
 | `/v1/admin/voice` | GET: `settings_route`<br>PUT: `set_settings_route` | [HTTP API](../protocol/basics.md#http-api)<br>[Settings](../protocol/voice.md#settings) | [voice/mod.rs](../../crates/blastfurnace-server/src/voice/mod.rs) |
 | `/v1/admin/weld/gateway` | GET: `gateway_get`<br>PUT: `gateway_put` | [15.7 Admin API](../spec/blastfurnace-protocol-1.0.md#157-admin-api)<br>[Weld (weld)](../protocol/federation.md#weld-weld) | [weld/routes.rs](../../crates/blastfurnace-server/src/weld/routes.rs) |
 | `/v1/admin/weld/gateway/installs` | POST: `gateway_install` | [15.7 Admin API](../spec/blastfurnace-protocol-1.0.md#157-admin-api)<br>[Weld (weld)](../protocol/federation.md#weld-weld) | [weld/routes.rs](../../crates/blastfurnace-server/src/weld/routes.rs) |
@@ -352,6 +352,12 @@ doc comment, if it has one.
 | `/v1/invites/{id}` | DELETE: `r_revoke` | [Invites (invites 2)](../protocol/onboarding.md#invites-invites-2) | [onboarding/invites.rs](../../crates/blastfurnace-server/src/onboarding/invites.rs) |
 | `/v1/isolation` | GET: `get_settings`<br>POST: `post_settings` |  | [isolation.rs](../../crates/blastfurnace-server/src/isolation.rs) |
 | `/v1/isolation/policy` | GET: `get_policy`<br>POST: `post_policy` |  | [isolation.rs](../../crates/blastfurnace-server/src/isolation.rs) |
+| `/v1/jobs` | GET: `r_list` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs` | PUT: `r_keep` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/machine` | POST: `r_machine`<br>DELETE: `r_off` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/machines` | GET: `r_machines` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/{id}` | DELETE: `r_drop` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
+| `/v1/jobs/{id}/report` | POST: `r_report` | [Jobs to yourself (machines.jobs)](../protocol/agents.md#jobs-to-yourself-machinesjobs) | [jobs.rs](../../crates/blastfurnace-server/src/jobs.rs) |
 | `/v1/keywords` | GET: `keywords_get`<br>PUT: `keywords_put` | [Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) | [chat.rs](../../crates/blastfurnace-server/src/chat.rs) |
 | `/v1/library` | GET: `library_list` | [HTTP API](../protocol/basics.md#http-api)<br>[The Library (library)](../protocol/library.md#the-library-library) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
 | `/v1/library/doc` | GET: `library_read`<br>PUT: `library_write`<br>DELETE: `library_delete` | [HTTP API](../protocol/basics.md#http-api)<br>[The Library (library)](../protocol/library.md#the-library-library) | [lib.rs](../../crates/blastfurnace-server/src/lib.rs) |
@@ -377,9 +383,10 @@ doc comment, if it has one.
 | `/v1/mail/status` | POST: `status_route` | [9.4 Project mail and email replies](../spec/blastfurnace-protocol-1.0.md#94-project-mail-and-email-replies)<br>[Project mail (mail)](../protocol/mail.md#project-mail-mail) | [mail/delivery.rs](../../crates/blastfurnace-server/src/mail/delivery.rs) |
 | `/v1/mail/unsubscribe/{token}` | GET: `unsub_page`<br>POST: `unsub_post` | [Project mail (mail)](../protocol/mail.md#project-mail-mail) | [mail/unsubscribe.rs](../../crates/blastfurnace-server/src/mail/unsubscribe.rs) |
 | `/v1/mcp` | GET: `list_route`<br>POST: `add_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
+| `/v1/mcp-asks/{id}` | POST: `answer_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/calls` | GET: `calls_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/oauth` | GET: `oauth_back` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
-| `/v1/mcp/{id}` | DELETE: `remove_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
+| `/v1/mcp/{id}` | DELETE: `remove_route`<br>PUT: `set_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/grants` | PUT: `grant_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/rpc` | POST: `rpc` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
 | `/v1/mcp/{id}/sign_in` | POST: `sign_in_route` | [Remote MCP servers (mcp)](../protocol/ai-mcp.md#remote-mcp-servers-mcp) | [mcp.rs](../../crates/blastfurnace-server/src/mcp.rs) |
@@ -396,6 +403,7 @@ doc comment, if it has one.
 | `/v1/mfa/totp/confirm` | POST: `totp_confirm` | [A second factor (signin.mfa)](../protocol/onboarding.md#a-second-factor-signinmfa) | [mfa.rs](../../crates/blastfurnace-server/src/mfa.rs) |
 | `/v1/mfa/totp/start` | POST: `totp_start` | [A second factor (signin.mfa)](../protocol/onboarding.md#a-second-factor-signinmfa) | [mfa.rs](../../crates/blastfurnace-server/src/mfa.rs) |
 | `/v1/mutes` | GET: `mutes_get`<br>PUT: `mutes_put` | [More everyday chat (mute, folders, categories, receipts, translate, space_export, saved 2, scheduled 2, search 2)](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) | [everyday/personal.rs](../../crates/blastfurnace-server/src/everyday/personal.rs) |
+| `/v1/needs` | POST: `needs_route` | [When one side is too old (needs)](../protocol/basics.md#when-one-side-is-too-old-needs) | [needs.rs](../../crates/blastfurnace-server/src/needs.rs) |
 | `/v1/noise` | GET: `noise_get`<br>PUT: `noise_put` | [Reduce noise (noise)](../protocol/chat.md#reduce-noise-noise) | [everyday/noise.rs](../../crates/blastfurnace-server/src/everyday/noise.rs) |
 | `/v1/noise/apply` | POST: `apply_post` | [Reduce noise (noise)](../protocol/chat.md#reduce-noise-noise) | [everyday/noise.rs](../../crates/blastfurnace-server/src/everyday/noise.rs) |
 | `/v1/noise/digest` | GET: `digest_get` | [Reduce noise (noise)](../protocol/chat.md#reduce-noise-noise) | [everyday/noise.rs](../../crates/blastfurnace-server/src/everyday/noise.rs) |

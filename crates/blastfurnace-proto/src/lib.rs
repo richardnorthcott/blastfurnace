@@ -23,11 +23,13 @@ pub mod checks;
 pub mod devicelog;
 pub mod dht;
 pub mod e2ee;
+pub mod features;
 pub mod federation;
 pub mod files;
 pub mod firewall;
 pub mod httpsig;
 pub mod hub;
+pub mod jobs;
 pub mod keys;
 pub mod links;
 pub mod machines;
@@ -1552,6 +1554,7 @@ pub const CARD_ACTIONS: &[&str] = &[
     "event_rsvp",
     "forge_action",
     "form_submissions",
+    "mcp_answer",
     "meeting_tasks",
     "poll_vote",
     "react",

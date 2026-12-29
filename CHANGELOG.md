@@ -7,6 +7,37 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **Apps and servers say which of them needs updating** (feature `needs`):
+  every feature after 1.0.5 declares the first server and app release with
+  it. A server lists what its new features need of an app, so an older app
+  can say which update brings what. An app tells a server that is too old
+  once, and each admin gets one message from @furnace with what is missing
+  and the steps to update; it changes when more is asked for and never
+  repeats for the same server version. Actions a server is too old for are
+  refused before they are sent (`server_too_old`). A test fails when a new
+  feature, action, op or route doesn't declare its versions.
+- **What agents may change through an MCP server** (`mcp.changes`): each
+  remote MCP server has a rule, set with `mcp_changes` or when it is added.
+  `read` passes only tools the MCP server marks as reading, `ask` also
+  others, each call once the person whose sign-in it uses allows it on the
+  post, and `allow` everything, as before. Servers added earlier stay on
+  `allow`.
+- **MCP servers reach ACP Apprentices**: an agent that takes MCP servers
+  over HTTP gets the ones granted to its Apprentice when a run starts,
+  through an address on the node that is good for that run. It is given no
+  token, and a run whose policy allows no network gets none.
+- **Alerts from FrontierStack** (`space_hooks.frontierstack`): a space hook
+  of kind `frontierstack` keeps one post per problem, however many Macs
+  report it, and resolves it when none does any more.
+- **Jobs to yourself**: write a job for an agent on your phone while your
+  laptop sleeps. The laptop starts it when it wakes, or after you have
+  looked at it again (then run it, keep it as a note or delete it), or
+  another machine of yours that is awake starts it at once. A machine takes
+  jobs only once turned on there (`jobs_here`), and only ones a device of
+  yours signed for it. `job_add`, `jobs`, `job_answer`, `job_machines`;
+  feature `machines.jobs`.
+
 ## [1.0.7] - 2026-12-29
 
 ### Added

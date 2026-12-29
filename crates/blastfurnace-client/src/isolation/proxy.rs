@@ -6,6 +6,9 @@
 //! sandbox lets the agent connect to this port and nothing else, so a
 //! program that ignores the proxy setting reaches nothing (it fails
 //! closed). Name lookups happen here, outside the sandbox.
+//!
+//! The same port can answer for the run itself ([`Relay`]): the MCP servers
+//! granted to its agent are reached this way, since it can reach no other.
 
 use anyhow::Result;
 use std::io::{Read, Write};
@@ -17,7 +20,67 @@ use std::time::Duration;
 /// The most a request's head may be.
 const MAX_HEAD: usize = 8192;
 
+/// A request to the port itself, not to a host through it.
+pub struct Asked {
+    pub method: String,
+    pub path: String,
+    headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Asked {
+    /// A header by its name in small letters.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// The answer to one.
+pub struct Told {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Told {
+    pub fn plain(status: u16) -> Self {
+        Told {
+            status,
+            headers: vec![],
+            body: vec![],
+        }
+    }
+}
+
+type Answer = dyn Fn(&Asked) -> Option<Told> + Send + Sync;
+
+/// What answers requests to the port itself; `None` for an address it
+/// doesn't know.
+#[derive(Clone)]
+pub struct Relay {
+    max_body: usize,
+    answer: Arc<Answer>,
+}
+
+impl Relay {
+    pub fn new(
+        max_body: usize,
+        answer: impl Fn(&Asked) -> Option<Told> + Send + Sync + 'static,
+    ) -> Self {
+        Relay {
+            max_body,
+            answer: Arc::new(answer),
+        }
+    }
+}
+
+type Slot = Arc<Mutex<Option<Relay>>>;
+
 pub struct Proxy {
+    relay: Slot,
     port: u16,
     stop: Arc<AtomicBool>,
     refused: Refused,
@@ -37,6 +100,8 @@ impl Proxy {
         let hosts = Arc::new(hosts);
         let refused = Refused::default();
         let r2 = refused.clone();
+        let relay = Slot::default();
+        let slot = relay.clone();
         std::thread::spawn(move || {
             for conn in l.incoming() {
                 if s2.load(Ordering::SeqCst) {
@@ -45,12 +110,14 @@ impl Proxy {
                 let Ok(conn) = conn else { continue };
                 let hosts = hosts.clone();
                 let refused = r2.clone();
+                let slot = slot.clone();
                 std::thread::spawn(move || {
-                    let _ = serve(conn, &hosts, &refused);
+                    let _ = serve(conn, &hosts, &refused, &slot, port);
                 });
             }
         });
         Ok(Self {
+            relay,
             port,
             stop,
             refused,
@@ -59,6 +126,11 @@ impl Proxy {
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Has the port answer for the run too, until the proxy is dropped.
+    pub fn relay(&self, r: Relay) {
+        *self.relay.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
     }
 
     /// The hosts it refused, for whoever wonders why the agent failed.
@@ -73,6 +145,8 @@ impl Proxy {
 impl Drop for Proxy {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Connections still open have nothing to ask any more.
+        *self.relay.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // Wake the accept loop so it sees the stop.
         let _ = TcpStream::connect(("127.0.0.1", self.port));
     }
@@ -114,7 +188,118 @@ fn note(refused: &Refused, target: &str) {
     }
 }
 
-fn serve(mut c: TcpStream, hosts: &[String], refused: &Refused) -> Result<()> {
+/// The path of a request to the port itself: named alone, or in full by a
+/// program that uses the port as its proxy.
+fn own_path(target: &str, port: u16) -> Option<&str> {
+    if target.starts_with('/') {
+        return Some(target);
+    }
+    let rest = target.strip_prefix("http://")?;
+    let (host, _) = rest.split_once('/')?;
+    let ours = host == format!("127.0.0.1:{port}") || host == format!("localhost:{port}");
+    ours.then(|| &rest[host.len()..])
+}
+
+/// A request's body, by its length or in chunks; `None` when it is longer
+/// than `max` or isn't as it says.
+fn read_body(c: &mut TcpStream, headers: &[(String, String)], max: usize) -> Option<Vec<u8>> {
+    let get = |k: &str| {
+        headers
+            .iter()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+    };
+    let mut out = vec![];
+    if let Some(te) = get("transfer-encoding") {
+        if !te.eq_ignore_ascii_case("chunked") {
+            return None;
+        }
+        let line = |c: &mut TcpStream| -> Option<String> {
+            let (mut l, mut b) = (vec![], [0u8; 1]);
+            while !l.ends_with(b"\r\n") {
+                if l.len() > 200 || c.read(&mut b).ok()? == 0 {
+                    return None;
+                }
+                l.push(b[0]);
+            }
+            Some(String::from_utf8_lossy(&l).trim().to_string())
+        };
+        loop {
+            let l = line(c)?;
+            let n = usize::from_str_radix(l.split(';').next()?.trim(), 16).ok()?;
+            if n == 0 {
+                // Trailers, if any, up to the empty line.
+                while !line(c)?.is_empty() {}
+                return Some(out);
+            }
+            if n > max - out.len() {
+                return None;
+            }
+            let at = out.len();
+            out.resize(at + n, 0);
+            c.read_exact(&mut out[at..]).ok()?;
+            if !line(c)?.is_empty() {
+                return None;
+            }
+        }
+    }
+    let n: usize = match get("content-length") {
+        Some(n) => n.trim().parse().ok()?,
+        None => 0,
+    };
+    if n > max {
+        return None;
+    }
+    out.resize(n, 0);
+    c.read_exact(&mut out).ok()?;
+    Some(out)
+}
+
+/// Answers one request to the port itself.
+fn own(c: &mut TcpStream, head: &str, method: &str, path: &str, r: &Relay) -> Result<()> {
+    let headers: Vec<(String, String)> = head
+        .lines()
+        .skip(1)
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+    // curl and others wait to be told before they send a longer one.
+    if headers
+        .iter()
+        .any(|(k, v)| k == "expect" && v.eq_ignore_ascii_case("100-continue"))
+    {
+        c.write_all(b"HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    let told = match read_body(c, &headers, r.max_body) {
+        None => Told::plain(400),
+        Some(body) => (r.answer)(&Asked {
+            method: method.to_string(),
+            path: path.split('?').next().unwrap_or("").to_string(),
+            headers,
+            body,
+        })
+        .unwrap_or_else(|| Told::plain(404)),
+    };
+    let mut out = format!("HTTP/1.1 {} -\r\n", told.status);
+    for (k, v) in &told.headers {
+        out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    out.push_str(&format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        told.body.len()
+    ));
+    c.write_all(out.as_bytes())?;
+    c.write_all(&told.body)?;
+    Ok(())
+}
+
+fn serve(
+    mut c: TcpStream,
+    hosts: &[String],
+    refused: &Refused,
+    relay: &Slot,
+    own_port: u16,
+) -> Result<()> {
     c.set_read_timeout(Some(Duration::from_secs(30)))?;
     let mut head = Vec::new();
     let mut b = [0u8; 1];
@@ -128,6 +313,10 @@ fn serve(mut c: TcpStream, hosts: &[String], refused: &Refused) -> Result<()> {
     let first = line.lines().next().unwrap_or("");
     let mut parts = first.split(' ');
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let r = relay.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let (Some(r), Some(path), true) = (r, own_path(target, own_port), method != "CONNECT") {
+        return own(&mut c, &line, method, path, &r);
+    }
     let ok = target
         .rsplit_once(':')
         .and_then(|(h, p)| Some((h.trim_matches(['[', ']']), p.parse::<u16>().ok()?)))

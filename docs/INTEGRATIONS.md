@@ -30,6 +30,7 @@ GET /.well-known/blastfurnace
 | `integrations.events` | a token can hear what happens, at an address or by asking |
 | `space_hooks` | incoming hooks per space |
 | `space_hooks.dash0` | a hook that takes Dash0 alerts |
+| `space_hooks.frontierstack` | a hook that takes FrontierStack alerts, one post per problem from several Macs |
 | `cards.links` | app links in card fields; `link_schemes` lists the allowed schemes |
 
 ## 2. Sign in
@@ -146,6 +147,8 @@ it, and agents read it as text from outside.
 For alerts from Dash0, make the hook with `kind: dash0` and give Dash0 its
 URL and an `Authorization: Bearer <secret>` header
 ([details](protocol/integrations.md#dash0-alerts-space_hooksdash0)).
+For FrontierStack's, use `kind: frontierstack` in the same way
+([details](protocol/integrations.md#frontierstack-alerts-space_hooksfrontierstack)).
 
 ## Hearing what happens in Blastfurnace
 

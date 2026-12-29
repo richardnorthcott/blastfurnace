@@ -862,6 +862,44 @@ The answer is `{post, link, did: posted|updated|nothing, why?}`. Not
 tried against a live Dash0 account yet; its page doesn't say what it does
 with an error or whether an issue's id stays the same between reminders.
 
+### FrontierStack alerts (`space_hooks.frontierstack`)
+
+A hook of kind `frontierstack` takes what FrontierStack's alert webhook
+sends. Set the webhook's URL to the hook's `url`, and its secret header to
+`Authorization: Bearer <secret>`. Several Macs can use the same hook.
+
+```json
+{"event": "frontierstack.alert", "status": "problem", "title": "Server down",
+ "body": "…", "severity": "critical", "host": "Air", "mac": "3f…",
+ "id": "host:…", "name": "db1", "area": "Services",
+ "subject": "services|db1.example.com|db1", "reminder": false}
+```
+
+`host` is the Mac's name and `mac` tells it from another of the same name.
+`subject` names the problem in the same way on every Mac that sees it; one
+without a `subject` is that Mac's own, by its `id`. Two places that use the
+same private address and name for different machines give the same
+`subject`, so the post would name Macs of both.
+
+A FrontierStack from before these fields (its alert has `source`
+`FrontierStack` and no `event`) gets one post for its Mac, which asks for
+the update and shows the latest alert. The first alert with the fields
+resolves it.
+
+| `status` | What happens |
+|---|---|
+| `problem` | A post the first time. From another Mac, that post says that it reports it too |
+| `recovered` | That Mac no longer reports it. The post is resolved once none does |
+| `test` | A post |
+| anything else | Nothing |
+
+A Mac that goes offline before it says `recovered` keeps the post open. A
+`reminder` changes nothing. A problem that comes back within a day reopens
+its post; later it gets a new one. A post someone deleted stays away until
+the problem is over and happens again.
+
+The answer is `{post, link, did: posted|updated|nothing, why?}`.
+
 ## File stores: OneDrive and SharePoint (`files.browse`)
 
 A file store of provider `microsoft` signs in as one person and only reads.

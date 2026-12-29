@@ -843,6 +843,12 @@ impl Drop for Gone<'_> {
 }
 
 impl Wrapper {
+    /// The port a sandboxed run reaches this machine on, when it reaches
+    /// only that.
+    pub(crate) fn own_port(&self) -> Option<&proxy::Proxy> {
+        self._proxy.as_ref()
+    }
+
     /// Hosts the agent asked for and the policy doesn't allow.
     pub fn refused_hosts(&self) -> Vec<String> {
         self._proxy

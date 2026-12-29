@@ -75,6 +75,7 @@ fn stand_in() {
         backlog: vec![],
     };
     let mut cwd = String::new();
+    let mut mcp = Value::Null;
     while let Some(m) = a.read() {
         let id = m["id"].clone();
         match m["method"].as_str().unwrap_or("") {
@@ -87,11 +88,12 @@ fn stand_in() {
                 // As Docker Agent names itself, when it stands in for that.
                 let name = std::env::var("ACP_NAME").unwrap_or("stand-in".into());
                 a.send(json!({"jsonrpc": "2.0", "id": id, "result": {
-                    "protocolVersion": 1, "agentCapabilities": {"loadSession": false},
+                    "protocolVersion": 1, "agentCapabilities": {"loadSession": false, "mcpCapabilities": {"http": true}},
                     "agentInfo": {"name": name, "version": "1.0.0"}, "authMethods": []}}));
             }
             "session/new" => {
                 cwd = m["params"]["cwd"].as_str().unwrap().to_string();
+                mcp = m["params"]["mcpServers"].clone();
                 a.send(json!({"jsonrpc": "2.0", "id": id, "result": {"sessionId": "sess_1"}}));
             }
             "session/prompt" => {
@@ -122,6 +124,9 @@ fn stand_in() {
                     "end_turn"
                 } else if text.contains("SCENARIO:secret") {
                     secret_scenario(&mut a, &cwd, &text)
+                } else if text.contains("SCENARIO:mcp") {
+                    a.say(&crate::tests_frontierstack::agent(&mcp));
+                    "end_turn"
                 } else if text.contains("SCENARIO:wait") {
                     wait_scenario(&mut a, &cwd)
                 } else {

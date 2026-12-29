@@ -36,12 +36,14 @@ pub mod git_server;
 pub mod imessage;
 pub mod isolation;
 pub mod jj;
+pub mod jobs;
 mod keys;
 pub mod locks;
 pub mod logs;
 pub mod machines;
 pub mod mcp;
 mod moderation;
+mod needs;
 mod net;
 mod newer;
 mod onboarding;
@@ -191,14 +193,17 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("library", 1),
     ("lists", 1),
     ("logs", 1),
+    ("machines.jobs", 1),
     ("machines.search", 1),
     ("mail", 2),
     ("mcp", 1),
+    ("mcp.changes", 1),
     ("mcp.remote", 1),
     ("meetings", 1),
     ("memory", 1),
     ("moderation", 1),
     ("mute", 1),
+    ("needs", 1),
     ("nodes", 1),
     ("noise", 1),
     ("pairing", 1),
@@ -239,6 +244,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("space_export", 1),
     ("space_hooks", 1),
     ("space_hooks.dash0", 1),
+    ("space_hooks.frontierstack", 1),
     ("spend", 1),
     ("sprints", 1),
     ("sprints.schedule", 1),
@@ -307,6 +313,8 @@ pub struct Client {
     /// Searches from other machines that this one took (feature
     /// `machines.search`).
     pub(crate) machine_asks: Mutex<machines::Held>,
+    /// Which Claude account this machine uses, as a tag, and when asked.
+    pub(crate) claude_tag: Mutex<Option<(std::time::Instant, Option<String>)>>,
     /// Values given to agents' runs here, taken out of whatever leaves this
     /// device, and the requests this person was shown (feature
     /// `agents.secret_requests`).
@@ -391,6 +399,7 @@ impl Client {
             mls: Mutex::new(None),
             good_leaves: Default::default(),
             machine_asks: Default::default(),
+            claude_tag: Default::default(),
             route: Default::default(),
             secrets: Default::default(),
             server_side: std::sync::atomic::AtomicBool::new(false),
@@ -607,7 +616,8 @@ impl Client {
     /// `{"ok": false, "error": "…", "code": "…"}`. Error codes: signed_out,
     /// offline, locked, forbidden, not_found, invalid, reauth_required
     /// (call `reauthenticate`, then retry), setup_required (the server
-    /// needs its setup token).
+    /// needs its setup token), server_too_old and app_too_old (one side
+    /// needs updating; `needs` names the feature where there is one).
     pub fn call_json(&self, input: &str) -> String {
         let out = match serde_json::from_str::<Value>(input) {
             Ok(req) => match self.call(&req) {
@@ -698,6 +708,15 @@ pub fn error_json(e: &anyhow::Error) -> Value {
     } else if let Some(rest) = msg.strip_prefix("confirm: ") {
         // A card button that needs the person's yes first (cards.rs).
         ("confirm", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("server_too_old: ") {
+        ("server_too_old", rest.to_string())
+    } else if let Some(rest) = msg.strip_prefix("app_too_old: ") {
+        ("app_too_old", rest.to_string())
+    } else if msg.starts_with("too old: ") {
+        // No protocol version in common (`capabilities::negotiate`).
+        ("server_too_old", msg.clone())
+    } else if msg.starts_with("too new: ") {
+        ("app_too_old", msg.clone())
     } else if msg.starts_with("forbidden") {
         (
             "forbidden",
@@ -712,6 +731,10 @@ pub fn error_json(e: &anyhow::Error) -> Value {
     // Exactly what `worktree_remove` would lose.
     if let Some(w) = e.downcast_ref::<worktree::WouldLose>() {
         out["lost"] = w.lost.clone();
+    }
+    // Which feature the server is too old for.
+    if let Some(t) = e.downcast_ref::<needs::ServerTooOld>() {
+        out["needs"] = json!(t.missing);
     }
     out
 }
@@ -795,19 +818,25 @@ mod tests_floor;
 #[cfg(test)]
 mod tests_flux;
 #[cfg(test)]
+mod tests_frontierstack;
+#[cfg(test)]
 mod tests_gitcafe;
 #[cfg(test)]
 mod tests_imessage;
 #[cfg(test)]
 mod tests_integration_events;
+#[cfg(all(test, unix))]
+mod tests_jobs;
 #[cfg(test)]
 mod tests_kintone;
 #[cfg(test)]
 mod tests_linear;
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests_machines;
 #[cfg(test)]
 mod tests_mail;
+#[cfg(test)]
+mod tests_needs;
 #[cfg(test)]
 mod tests_newer;
 #[cfg(test)]
