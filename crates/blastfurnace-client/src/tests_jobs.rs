@@ -246,6 +246,30 @@ fn tools_down_holds_jobs() {
 }
 
 #[test]
+fn a_machine_that_stopped_running_agents_leaves_the_job_waiting() {
+    let d = desk();
+    let offer = |on: bool| {
+        ok(
+            &d.mac,
+            json!({"action": "offer_node", "name": "Laptop", "runners": ["acp:claude"], "accepting": on}),
+        )
+    };
+    // Smithy opened another team while its last question was still open.
+    offer(false);
+    let id = d.write("wake", "Fix the kiln timer");
+    let t = d.take();
+    assert_eq!(t["started"], json!([]), "{t}");
+    assert_eq!(t["failed"][0]["job"], id.as_str(), "{t}");
+    assert_eq!(d.job(&id)["state"], "taken", "nothing to answer");
+    // Offered again a minute later, when the machine is back.
+    offer(true);
+    d.tamper("UPDATE srv_jobs SET claimed_at = claimed_at - 61000");
+    assert_eq!(d.take()["started"][0]["job"], id.as_str());
+    assert_eq!(d.job(&id)["state"], "sent");
+    assert_eq!(d.runs().len(), 1);
+}
+
+#[test]
 fn a_machine_starts_only_what_its_owner_signed_for_it() {
     let d = desk();
     let refused = |what: &str| {
