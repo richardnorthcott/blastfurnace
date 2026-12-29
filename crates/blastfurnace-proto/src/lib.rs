@@ -38,6 +38,7 @@ pub mod mesh;
 pub mod netaddr;
 pub mod newer;
 pub mod noise;
+pub mod origin;
 pub mod pairing;
 pub mod perms;
 pub mod policy;
@@ -830,6 +831,13 @@ pub enum Op {
         /// Names joined by `/`; empty is the shelf itself.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         folder: String,
+        /// The post it is talked about on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        /// Whose it was and when, when an integration brings it from another
+        /// tool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
     },
     /// A new version of a file on Docs & Files. The latest one not deleted
     /// is the file as it is now. Bringing an earlier one back is a new
@@ -843,6 +851,10 @@ pub enum Op {
         note: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         restores: Option<String>,
+        /// Whose it was and when, when an integration brings it from another
+        /// tool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
     },
     /// Create, change, archive or remove a custom task field of the space
     /// (feature `fields`). Removing one drops its values from every task.
@@ -1729,9 +1741,21 @@ impl Op {
             Op::SprintSet { name, goal, .. } => vec![name, goal],
             Op::VersionSet { name, note, .. } => vec![name, note],
             Op::DocSet {
-                name, note, folder, ..
-            } => vec![name, note, folder],
-            Op::DocVersion { file, note, .. } => vec![&mut file.name, note],
+                name,
+                note,
+                folder,
+                from,
+                ..
+            } => [name, note, folder]
+                .into_iter()
+                .chain(from.iter_mut().map(|f| &mut f.name))
+                .collect(),
+            Op::DocVersion {
+                file, note, from, ..
+            } => [&mut file.name, note]
+                .into_iter()
+                .chain(from.iter_mut().map(|f| &mut f.name))
+                .collect(),
             Op::FieldDefSet { name, options, .. } => {
                 std::iter::once(name).chain(options.iter_mut()).collect()
             }
@@ -2217,14 +2241,22 @@ impl Op {
                 url,
                 note,
                 folder,
-            } => docs::check_doc(doc, *doc_kind, name, url.as_deref(), note, folder),
+                post,
+                from,
+            } => {
+                post.as_deref().map(check_id).transpose()?;
+                from.iter().try_for_each(origin::Origin::validate)?;
+                docs::check_doc(doc, *doc_kind, name, url.as_deref(), note, folder)
+            }
             Op::DocVersion {
                 doc,
                 version,
                 file,
                 note,
                 restores,
+                from,
             } => {
+                from.iter().try_for_each(origin::Origin::validate)?;
                 check_id(doc)?;
                 check_id(version)?;
                 ensure!(

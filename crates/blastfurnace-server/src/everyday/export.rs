@@ -363,7 +363,7 @@ fn build(srv: &Shared, id: &str) -> Result<(u64, String)> {
             let mut vs = vec![];
             for v in versions {
                 let file = files_of(&v.id, &mut zip)?.pop();
-                vs.push(json!({"id": v.id, "n": v.n, "note": v.note, "by": person(s, &v.by.id),
+                vs.push(json!({"id": v.id, "n": v.n, "note": v.note, "by": v.by, "brought": v.brought,
                                "at": v.at, "restores": v.restores, "file": file}));
             }
             let title = match d.folder.as_str() {
@@ -386,7 +386,7 @@ fn build(srv: &Shared, id: &str) -> Result<(u64, String)> {
             }
             out_docs.push(json!({
                 "id": d.id, "kind": d.kind, "name": d.name, "note": d.note, "folder": d.folder,
-                "url": d.url, "created_by": person(s, &d.created_by.id), "created_at": d.created_at,
+                "url": d.url, "post": d.post, "brought": d.brought, "created_by": d.created_by, "created_at": d.created_at,
                 "versions": vs,
             }));
         }

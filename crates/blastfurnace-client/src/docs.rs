@@ -94,6 +94,7 @@ fn new_version(
             file,
             note,
             restores,
+            from: None,
         })?,
     )?;
     Ok((version, sent))
@@ -148,6 +149,8 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                     url,
                     note: text(r, "note").unwrap_or_default(),
                     folder: folder(r).unwrap_or_default(),
+                    post: os(r, "post"),
+                    from: None,
                 })
             };
             let name = text(r, "name").filter(|n| !n.is_empty());
@@ -205,6 +208,11 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                     url,
                     note: text(r, "note").unwrap_or(d.note),
                     folder: folder(r).unwrap_or(d.folder),
+                    post: match r.get("post") {
+                        Some(_) => os(r, "post"),
+                        None => d.post,
+                    },
+                    from: None,
                 })?,
             )?;
             answer(c, id, &sent)

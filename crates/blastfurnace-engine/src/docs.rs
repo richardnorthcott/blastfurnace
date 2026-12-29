@@ -11,10 +11,12 @@
 //! opened, or brought back as a new version, at any time.
 
 use crate::apply::REDACTED;
+use crate::origin::{brought, origin_json, whose, Brought};
 use crate::{Attached, Person, Store};
 use anyhow::{anyhow, ensure, Result};
 use blastfurnace_proto::docs::{service, DocKind, Service, MAX_VERSIONS};
 use blastfurnace_proto::e2ee::{SEALED_URL, UNREADABLE};
+use blastfurnace_proto::origin::Origin;
 use blastfurnace_proto::FileRef;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -34,6 +36,19 @@ pub(crate) struct DocSet<'a> {
     pub url: Option<&'a str>,
     pub note: &'a str,
     pub folder: &'a str,
+    pub post: Option<&'a str>,
+    pub from: Option<&'a Origin>,
+}
+
+/// Whether a doc may say it is talked about on `post`: one of its space, or
+/// the one it named already, which may have been deleted since.
+pub(crate) fn may_point_at(c: &Connection, space: &str, doc: &str, post: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM posts WHERE id = ?1 AND space = ?2 AND deleted = 0)
+             OR EXISTS(SELECT 1 FROM docs WHERE id = ?3 AND post = ?1)",
+        [post, space, doc],
+        |r| r.get(0),
+    )?)
 }
 
 pub(crate) fn apply_doc(
@@ -61,10 +76,10 @@ pub(crate) fn apply_doc(
     }
     c.execute(
         "INSERT INTO docs(id, space, kind, name, url, note, folder, created_by, created_at,
-                          updated_by, updated_at, first_seq, seq)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?9, ?10, ?10)
+                          updated_by, updated_at, first_seq, seq, post, brought)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?8, ?9, ?10, ?10, ?11, ?12)
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, url = excluded.url, note = excluded.note,
-           folder = excluded.folder, updated_by = excluded.updated_by,
+           folder = excluded.folder, post = excluded.post, updated_by = excluded.updated_by,
            updated_at = excluded.updated_at, seq = excluded.seq",
         params![
             d.doc,
@@ -74,9 +89,11 @@ pub(crate) fn apply_doc(
             d.url,
             d.note,
             d.folder,
-            me,
-            ts,
-            seq
+            whose(me, d.from),
+            d.from.map_or(ts, |f| f.at),
+            seq,
+            d.post,
+            origin_json(me, d.from)
         ],
     )?;
     Ok(())
@@ -89,6 +106,7 @@ pub(crate) struct DocVersionSet<'a> {
     pub file: &'a FileRef,
     pub note: &'a str,
     pub restores: Option<&'a str>,
+    pub from: Option<&'a Origin>,
     /// This store is the host, which holds everything it checks against.
     pub host: bool,
 }
@@ -151,8 +169,8 @@ pub(crate) fn apply_doc_version(
         }
     }
     c.execute(
-        "INSERT INTO doc_versions(id, doc, space, n, file, record, note, restores, by, at, seq)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        "INSERT INTO doc_versions(id, doc, space, n, file, record, note, restores, by, at, seq, brought)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             v.version,
             v.doc,
@@ -162,9 +180,10 @@ pub(crate) fn apply_doc_version(
             serde_json::to_string(v.file)?,
             v.note,
             v.restores,
-            me,
-            ts,
-            seq
+            whose(me, v.from),
+            v.from.map_or(ts, |f| f.at),
+            seq,
+            origin_json(me, v.from)
         ],
     )?;
     Ok(())
@@ -173,6 +192,7 @@ pub(crate) fn apply_doc_version(
 /// What a `delete` may name here: a doc, or one version of a file.
 pub(crate) struct Deletable {
     pub space: String,
+    /// Who signed it: for something brought here, the integration.
     pub author: String,
     /// A file's only version left.
     pub only_one: bool,
@@ -180,9 +200,9 @@ pub(crate) struct Deletable {
 
 pub(crate) fn deletable(c: &Connection, id: &str) -> Result<Option<Deletable>> {
     Ok(c.query_row(
-        "SELECT space, created_by, 0 FROM docs WHERE id = ?1
+        "SELECT space, coalesce(json_extract(brought, '$.by'), created_by), 0 FROM docs WHERE id = ?1
          UNION ALL
-         SELECT v.space, v.by, v.deleted = 0 AND d.deleted = 0 AND NOT EXISTS (
+         SELECT v.space, coalesce(json_extract(v.brought, '$.by'), v.by), v.deleted = 0 AND d.deleted = 0 AND NOT EXISTS (
                     SELECT 1 FROM doc_versions o WHERE o.doc = v.doc AND o.id != v.id AND o.deleted = 0)
            FROM doc_versions v JOIN docs d ON d.id = v.doc WHERE v.id = ?1",
         [id],
@@ -203,23 +223,25 @@ pub(crate) fn erase(c: &Connection, space: &str, id: &str, by: &str) -> Result<(
     c.execute(
         "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
              json = json_remove(json_replace(json, '$.event.op.name', ?3, '$.event.op.url', ?5),
-                                '$.event.op.note', '$.event.op.folder', '$.event.e2ee')
+                                '$.event.op.note', '$.event.op.folder', '$.event.op.from', '$.event.e2ee')
          WHERE kind = 'doc_set' AND json_extract(json, '$.event.op.doc') = ?1 AND space = ?4",
         params![id, by, REDACTED, space, SEALED_URL],
     )?;
     c.execute(
         "UPDATE events SET redacted = 1, redacted_by = coalesce(redacted_by, ?2),
-             json = json_remove(json_replace(json, '$.event.op.file.name', ?3), '$.event.op.note')
+             json = json_remove(json_replace(json, '$.event.op.file.name', ?3), '$.event.op.note', '$.event.op.from')
          WHERE kind = 'doc_version' AND space = ?4
            AND ?1 IN (json_extract(json, '$.event.op.doc'), json_extract(json, '$.event.op.version'))",
         params![id, by, REDACTED, space],
     )?;
     c.execute(
-        "UPDATE docs SET deleted = 1, name = '', note = '', folder = '', url = NULL WHERE id = ?1",
+        "UPDATE docs SET deleted = 1, name = '', note = '', folder = '', url = NULL,
+             brought = json_remove(brought, '$.url') WHERE id = ?1",
         [id],
     )?;
     c.execute(
-        "UPDATE doc_versions SET deleted = 1, note = '', record = json_replace(record, '$.name', ?2)
+        "UPDATE doc_versions SET deleted = 1, note = '', record = json_replace(record, '$.name', ?2),
+             brought = json_remove(brought, '$.url')
          WHERE ?1 IN (id, doc)",
         [id, REDACTED],
     )?;
@@ -241,6 +263,9 @@ pub struct DocVersionRow {
     /// The number of the version this one brought back.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restores: Option<i64>,
+    /// Brought from another tool: `by` and `at` are what that tool said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brought: Option<Brought>,
 }
 
 /// A file or a link on Docs & Files, as apps show it.
@@ -270,6 +295,13 @@ pub struct DocRow {
     /// same file under two versions counts once.
     pub versions: i64,
     pub bytes: i64,
+    /// The post it is talked about on, while that is there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post: Option<String>,
+    /// Brought from another tool: `created_by` and `created_at` are what
+    /// that tool said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brought: Option<Brought>,
     /// Whether whoever asks may delete it.
     pub can_delete: bool,
 }
@@ -277,11 +309,20 @@ pub struct DocRow {
 impl Store {
     /// A file's versions, newest first.
     pub fn doc_versions(&self, doc: &str) -> Result<Vec<DocVersionRow>> {
-        type R = (String, i64, String, String, Option<String>, String, i64);
+        type R = (
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            String,
+            i64,
+            Option<String>,
+        );
         let rows: Vec<R> = self
             .conn()
             .prepare_cached(
-                "SELECT id, n, record, note, restores, by, at FROM doc_versions
+                "SELECT id, n, record, note, restores, by, at, brought FROM doc_versions
                  WHERE doc = ?1 AND deleted = 0 ORDER BY n DESC",
             )?
             .query_map([doc], |r| {
@@ -293,11 +334,13 @@ impl Store {
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
         let mut out = vec![];
-        for (i, (id, n, record, note, restores, by, at)) in rows.into_iter().enumerate() {
+        for (i, (id, n, record, note, restores, by, at, from_there)) in rows.into_iter().enumerate()
+        {
             let from = match restores {
                 Some(r) => self
                     .conn()
@@ -316,6 +359,7 @@ impl Store {
                 at,
                 current: i == 0,
                 restores: from,
+                brought: brought(from_there),
             });
         }
         Ok(out)
@@ -334,11 +378,14 @@ impl Store {
             i64,
             String,
             i64,
+            Option<String>,
+            Option<String>,
         );
         let rows: Vec<R> = self
             .conn()
             .prepare_cached(
-                "SELECT id, kind, name, url, note, folder, created_by, created_at, updated_by, updated_at
+                "SELECT id, kind, name, url, note, folder, created_by, created_at, updated_by, updated_at,
+                        (SELECT p.id FROM posts p WHERE p.id = docs.post AND p.deleted = 0), brought
                  FROM docs WHERE space = ?1 AND deleted = 0 AND (?2 IS NULL OR id = ?2)",
             )?
             .query_map(params![space, only], |r| {
@@ -353,12 +400,15 @@ impl Store {
                     r.get(7)?,
                     r.get(8)?,
                     r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
         let admin = self.can(viewer, space, "manage.posts")?;
         let mut out = vec![];
-        for (id, kind, name, url, note, folder, by, at, up_by, up_at) in rows {
+        for (id, kind, name, url, note, folder, by, at, up_by, up_at, post, from_there) in rows {
+            let from_there = brought(from_there);
             let versions = if kind == "file" {
                 self.doc_versions(&id)?
             } else {
@@ -385,7 +435,9 @@ impl Store {
             out.push(DocRow {
                 space: space.to_string(),
                 service: url.as_deref().map(service),
-                can_delete: admin || by == viewer,
+                can_delete: admin || from_there.as_ref().map_or(&by, |b| &b.by) == viewer,
+                post,
+                brought: from_there,
                 created_by: self.person(&by)?,
                 created_at: at,
                 updated_by: up_by,
@@ -444,7 +496,7 @@ impl Store {
         let rows: Vec<(String, String, String, String, i64, i64)> = self
             .conn()
             .prepare_cached(
-                "SELECT v.space, v.doc, v.record, v.by, v.at, v.seq
+                "SELECT v.space, v.doc, v.record, coalesce(json_extract(v.brought, '$.by'), v.by), v.at, v.seq
                  FROM doc_versions v JOIN docs d ON d.id = v.doc AND d.deleted = 0
                  WHERE v.file = ?1 AND v.deleted = 0 AND (?2 IS NULL OR v.space = ?2) ORDER BY v.seq",
             )?

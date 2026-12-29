@@ -6,6 +6,7 @@
 
 use super::*;
 use blastfurnace_proto::docs::DocKind;
+use blastfurnace_proto::origin::Origin;
 use blastfurnace_proto::FileRef;
 
 const SP: &str = "s_t";
@@ -30,6 +31,8 @@ fn set(doc: &str, kind: DocKind, name: &str, url: Option<&str>) -> Op {
         url: url.map(str::to_string),
         note: "hushnote".into(),
         folder: "hushfolder".into(),
+        post: None,
+        from: None,
     }
 }
 
@@ -40,6 +43,7 @@ fn ver(doc: &str, id: &str, f: &str, restores: Option<&str>) -> Op {
         file: file(f, "hushfile.txt"),
         note: "hushwhy".into(),
         restores: restores.map(str::to_string),
+        from: None,
     }
 }
 
@@ -235,4 +239,96 @@ fn a_delete_takes_the_words_out_everywhere() {
         r.replica_apply(e).unwrap();
     }
     assert!(r.replica_apply(&forged).is_err());
+}
+
+#[test]
+fn what_an_integration_brings_keeps_its_people_and_dates() {
+    let (mut s, [aiko, ken, yuki, ..]) = team();
+    let bot = User::new(&s, "bot");
+    yes(
+        &mut s,
+        &aiko,
+        Op::MemberSet {
+            account: bot.id.clone(),
+            role: Role::Agent,
+        },
+    );
+    yes(&mut s, &ken, post("p_1", "The plan"));
+    let from = |person: Option<&User>, at: i64| {
+        Some(Origin {
+            person: person.map(|u| u.id.clone()),
+            name: "hushperson".into(),
+            at,
+            url: Some("https://3.basecamp.example/hushurl".into()),
+        })
+    };
+    let doc = |p: Option<&str>, f: Option<Origin>| {
+        let mut o = set("dc_1", DocKind::File, "Plan", None);
+        if let Op::DocSet { post, from, .. } = &mut o {
+            *post = p.map(str::to_string);
+            *from = f;
+        }
+        o
+    };
+    let version = |id: &str, file: &str, f: Option<Origin>| {
+        let mut o = ver("dc_1", id, file, None);
+        if let Op::DocVersion { from, .. } = &mut o {
+            *from = f;
+        }
+        o
+    };
+    no(&mut s, &ken, doc(None, from(None, 5)), "integration");
+    no(
+        &mut s,
+        &bot,
+        doc(Some("p_9"), from(None, 5)),
+        "no such post",
+    );
+    yes(&mut s, &bot, doc(Some("p_1"), from(None, 5)));
+    yes(&mut s, &bot, version("dv_1", "f_1", from(None, 5)));
+    yes(&mut s, &bot, version("dv_2", "f_2", from(Some(&ken), 9)));
+    no(
+        &mut s,
+        &yuki,
+        version("dv_3", "f_3", from(None, 5)),
+        "integration",
+    );
+
+    let (d, v) = s.doc(&ken.id, "dc_1").unwrap();
+    assert_eq!(
+        (d.created_by.name.as_str(), d.created_at),
+        ("hushperson", 5)
+    );
+    assert_eq!(
+        (d.updated_by.id.as_str(), d.updated_at),
+        (ken.id.as_str(), 9)
+    );
+    assert_eq!(d.post.as_deref(), Some("p_1"));
+    assert_eq!(v[1].by.name, "hushperson");
+    assert_eq!(v[0].brought.as_ref().unwrap().by, bot.id);
+    // An integration's word doesn't make Ken the one who may delete it.
+    assert!(!d.can_delete);
+    no(&mut s, &ken, del("dv_2"), "whoever added it");
+
+    // Changed by someone here, it still says where it came from.
+    yes(&mut s, &yuki, doc(Some("p_1"), None));
+    let (d, _) = s.doc(&ken.id, "dc_1").unwrap();
+    assert_eq!(
+        (d.created_at, d.updated_by.id.as_str()),
+        (5, yuki.id.as_str())
+    );
+    assert!(d.brought.is_some());
+    // Its post gone, the file stays and can still be changed.
+    yes(&mut s, &ken, del("p_1"));
+    yes(&mut s, &yuki, doc(Some("p_1"), None));
+    assert_eq!(s.doc(&ken.id, "dc_1").unwrap().0.post, None);
+
+    yes(&mut s, &bot, del("dc_1"));
+    let log = s.space_events(SP, 0, 100).unwrap();
+    assert!(!serde_json::to_string(&log).unwrap().contains("hush"));
+    let mut new = replica_of(&s);
+    for e in &log {
+        new.replica_apply(e).unwrap();
+    }
+    assert!(new.docs(&ken.id, SP).unwrap().is_empty());
 }

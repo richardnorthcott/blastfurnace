@@ -547,10 +547,12 @@ impl Store {
                 url,
                 note,
                 folder,
+                from,
                 ..
             } => {
                 ensure!(
                     name == REDACTED
+                        && from.is_none()
                         && note.is_empty()
                         && folder.is_empty()
                         && url.as_deref().is_none_or(|u| u == SEALED_URL),
@@ -564,10 +566,11 @@ impl Store {
                 version,
                 file,
                 note,
+                from,
                 ..
             } => {
                 ensure!(
-                    file.name == REDACTED && note.is_empty(),
+                    file.name == REDACTED && note.is_empty() && from.is_none(),
                     "unverified: redacted entry {} still has words",
                     s.id
                 );
@@ -1668,7 +1671,20 @@ fn apply(
             url,
             note,
             folder,
+            post,
+            from,
         } => {
+            crate::origin::may_bring(from.as_ref(), my_role == Some(Role::Agent), host || enabled)?;
+            ensure!(
+                !e2ee || from.is_none(),
+                "e2ee: nothing is brought into an end-to-end encrypted space"
+            );
+            if let (true, Some(p)) = (host, post) {
+                ensure!(
+                    crate::docs::may_point_at(c, space, doc, p)?,
+                    "not found: no such post in this space"
+                );
+            }
             ensure!(
                 !e2ee || *doc_kind == blastfurnace_proto::docs::DocKind::Link,
                 "e2ee: an end-to-end encrypted space keeps links, not files yet (the server would hold them readable)"
@@ -1689,6 +1705,8 @@ fn apply(
                     url: url.as_deref(),
                     note,
                     folder,
+                    post: post.as_deref(),
+                    from: from.as_ref(),
                 },
             )?;
         }
@@ -1698,7 +1716,9 @@ fn apply(
             file,
             note,
             restores,
+            from,
         } => {
+            crate::origin::may_bring(from.as_ref(), my_role == Some(Role::Agent), host || enabled)?;
             ensure!(
                 !e2ee,
                 "e2ee: files can't be kept in an end-to-end encrypted space yet (the server would hold them readable)"
@@ -1718,6 +1738,7 @@ fn apply(
                     file,
                     note,
                     restores: restores.as_deref(),
+                    from: from.as_ref(),
                     host,
                 },
             )?;

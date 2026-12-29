@@ -164,11 +164,18 @@ in the signed log, so every member's copy has it.
   never used twice, and a file has at most 500. `restores` names an
   earlier version, and then `file` is that version's: bringing one back
   makes a new version and loses none.
+- `post` on `doc_set` names a post of the space where the file or link is
+  talked about. A client leaves it out once that post is gone.
+- `from {person?, name?, at, url?}` on either op says whose it was and when
+  before an integration brought it from another tool: an account here or a
+  name, a time, and where it still is. Only an `agent` may sign it. A
+  client shows that person and time, and that they are the other tool's
+  word; who may delete goes by the signer. Encrypted spaces refuse it.
 - `delete {target}` with a doc's id deletes a link, or a file with all its
   versions; with a version's id only that version, unless it is the last
   one left. The words leave the log as a deleted post's do: the name
-  becomes `[deleted]`, the address `https://sealed.invalid/`, and note and
-  folder go. Files that nothing else holds go from the server at its next
+  becomes `[deleted]`, the address `https://sealed.invalid/`, and note,
+  folder and `from` go. Files that nothing else holds go from the server at its next
   sweep.
 
 A client shows no file entry before its first version arrives.

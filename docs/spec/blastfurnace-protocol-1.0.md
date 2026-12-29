@@ -431,8 +431,8 @@ of its comments, or that comment, replacing `op.file.name` with
 ([§5.21](#521-docs--files)), the host redacts the doc's `doc_set` and
 `doc_version` entries, or that version's `doc_version`: it replaces
 `op.name` and `op.file.name` with `"[deleted]"` and `op.url` (where
-present) with `"https://sealed.invalid/"`, and removes `op.note` and
-`op.folder`. Everything else stays as
+present) with `"https://sealed.invalid/"`, and removes `op.note`,
+`op.folder` and `op.from`. Everything else stays as
 signed: the id, `v`, `space`, `author`, `device`, `ts`, the rest of the op
 and `sig`. A host MUST NOT redact entries of any other kind.
 
@@ -1272,6 +1272,8 @@ of one.
 | `url` | string | a link always, a file never | `https`, at most 2048 bytes, a plain ASCII host name with a dot, no user name or password, no white space, quotes or hidden characters |
 | `note` | string | omit when empty | at most 2000 bytes |
 | `folder` | string | omit when empty | names joined by `/`, none empty, at most 255 bytes and 8 deep |
+| `post` | id | omit when absent | where it is talked about; the host checks that a newly named one is in the space and not deleted |
+| `from` | object | omit when absent | an origin, below |
 
 **`doc_version`**: give a doc of kind `file` its next version.
 
@@ -1282,6 +1284,16 @@ of one.
 | `file` | object | always | a file reference ([§5.14](#514-attachments)), checked by the host as for `attach` |
 | `note` | string | omit when empty | at most 2000 bytes |
 | `restores` | id | omit when absent | an earlier version of the same doc, not deleted, whose file `file` is |
+| `from` | object | omit when absent | an origin, below |
+
+An **origin** says whose something was, and when, before an integration
+brought it from another tool: `{person?, name?, at, url?}`. `person` is an
+account id; `name` is at most 200 bytes and MUST be there without `person`;
+`at` is a time in milliseconds, above 0; `url` starts with `https://`, has
+no white space and is at most 500 bytes. A host MUST refuse one whose author
+hasn't the role `agent` in the space, and any in an end-to-end encrypted
+space. Readers show that person and time in place of the author's and `ts`,
+and MUST say that they come from another tool. Permissions go by the author.
 
 A version's number is one more than the highest the doc has had, deleted
 versions included; a host MUST refuse one past 500. The current version is
@@ -1914,7 +1926,7 @@ These features are specified, for now, only in the protocol reference
 `community.templates`, `counter`, `counter.mail`, `counter.reports`,
 `counter.sdk`, `counter.sla`, `counter.widget`, `daily_reports`,
 `daily_reports.basecamp`, `dashboard`, `devices.log`, `devices.verify`,
-`docs`, `e2ee.high_security`, `epics`, `events.rsvp`, `fields`, `files`,
+`e2ee.high_security`, `epics`, `events.rsvp`, `fields`, `files`,
 `files.browse`, `folders`, `forecourt`, `forge.auto_merge`,
 `forge.gitcafe`, `forge.merge`, `forge.priority`, `forge.queue`,
 `forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,

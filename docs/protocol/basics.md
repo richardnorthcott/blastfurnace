@@ -68,8 +68,8 @@ Part of the [protocol reference](README.md).
 | `delete` | target (post or comment, or a doc or one version of it) |
 | `mls_commit` | epoch, commit, welcome?, add?, remove? (encrypted spaces only) |
 | `attach` | target (post or comment), file {id, name, mime, size, sha256, width?, height?}, on (see [File attachments](chat.md#file-attachments-filesattachments)) |
-| `doc_set` | doc, doc_kind (file, link), name, url? (links only), note?, folder? (see [Docs & Files](chat.md#docs--files-docs)) |
-| `doc_version` | doc, version, file {as in `attach`}, note?, restores? |
+| `doc_set` | doc, doc_kind (file, link), name, url? (links only), note?, folder?, post?, from? (see [Docs & Files](chat.md#docs--files-docs)) |
+| `doc_version` | doc, version, file {as in `attach`}, note?, restores?, from? |
 | `role_set` | role, name?, color?, position?, mentionable?, allow?, deny?, removed? (see [Roles](roles.md#roles-moderation-auto-mod-emoji-polls-and-events-roles-moderation-automod-emoji-polls-eventsrsvp)) |
 | `role_assign` | account, role, on |
 | `moderate` | action (timeout, untimeout, kick, ban, unban, warn, slow_mode), account?, until?, seconds?, reason?, delete_hours? |
