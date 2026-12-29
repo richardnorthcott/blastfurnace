@@ -16,11 +16,11 @@ boosts, whose words are sealed.
 hill and the gauge. Guests read task lists, the gauge and boosts; a hill
 chart is the team's own, and guests are refused it.
 
-**Brought from another tool.** An integration (an agent account) may add
-`from: {person?, name?, at, url?}` to the ops below that carry it: whose it
+**Brought from another tool.** An integration (an agent account, or the
+server's own whatever its role) may add `from: {person?, name?, at, url?}` to the ops below that carry it: whose it
 was, as an account here or a plain name, when, and where it still is. Apps
 show it as that person's, with where it came from; nobody else's signature
-is claimed. From anyone but an agent the op is refused. Ids are the
+is claimed. From anyone else the op is refused. Ids are the
 integration's own choice, so running an import again writes nothing twice.
 
 ## Task lists (`tasks.lists`)

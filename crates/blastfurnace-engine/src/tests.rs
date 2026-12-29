@@ -2352,6 +2352,12 @@ fn progress_follows_the_rules_on_every_replica() {
         ("Yui", then, "name:Yui")
     );
     assert_eq!(old.brought.unwrap().by, bot.id);
+    // An owner can't, unless it is the server's own account.
+    let theirs = || mv("hu_4", &[("hi_1", 2)], "", None, origin("Yui", then + 1));
+    no(&mut s, aiko.ev("s_a", theirs()), "only an integration");
+    s.meta_set(INTEGRATION_KEY, &aiko.id).unwrap();
+    s.host_apply(&aiko.ev("s_a", theirs())).unwrap();
+    s.meta_set(INTEGRATION_KEY, &bot.id).unwrap();
     // Guests don't see hills.
     assert!(s.hill(&guest.id, "s_a", now_ms()).is_err());
     assert!(s.hills(&guest.id, now_ms()).unwrap().is_empty());
