@@ -886,12 +886,15 @@ fn apply(
     } else {
         (false, 0)
     };
+    // The server's own account brings things too, whatever its role: it owns
+    // the spaces an import makes.
+    let brings = my_role == Some(Role::Agent) || crate::commissions::is_integration(c, me)?;
     let author_of_progress = || crate::progress::Author {
         me,
         host,
         strict: host || enabled,
         write: can_write,
-        agent: my_role == Some(Role::Agent),
+        agent: brings,
         posts: may("manage.posts"),
         space: may("manage.space"),
         e2ee,
@@ -3205,7 +3208,8 @@ fn apply(
                 (None, None) => String::new(),
                 _ => time_post(c, space, task.as_deref(), post.as_deref())?,
             };
-            let old: Option<(String, String, Option<String>, Option<i64>, bool)> = c
+            type Old = (String, String, Option<String>, Option<i64>, bool);
+            let old: Option<Old> = c
                 .query_row(
                     "SELECT space, person, sent_by, minutes, deleted FROM time_entries WHERE id = ?1",
                     [entry],

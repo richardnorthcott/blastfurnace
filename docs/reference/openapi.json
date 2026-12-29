@@ -7474,6 +7474,10 @@
     },
     "/approve": {
       "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
         "operationId": "get_approve",
         "responses": {
           "200": {
@@ -18008,6 +18012,10 @@
     },
     "/v1/client-approvals": {
       "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
         "operationId": "get_v1_client_approvals",
         "parameters": [
           {
@@ -18071,6 +18079,10 @@
         "x-blastfurnace-handler": "client_approvals::r_list"
       },
       "post": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
         "operationId": "post_v1_client_approvals",
         "requestBody": {
           "content": {
@@ -18116,6 +18128,10 @@
     },
     "/v1/client-approvals/{id}": {
       "post": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
         "operationId": "post_v1_client_approvals_id",
         "parameters": [
           {
@@ -33744,6 +33760,10 @@
     },
     "/v1/public/approval": {
       "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
         "operationId": "get_v1_public_approval",
         "responses": {
           "200": {
@@ -33773,6 +33793,10 @@
         "x-blastfurnace-handler": "client_approvals::r_seen"
       },
       "post": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
         "operationId": "post_v1_public_approval",
         "requestBody": {
           "content": {
@@ -33814,6 +33838,10 @@
     },
     "/v1/public/approval/file/{id}": {
       "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
         "operationId": "get_v1_public_approval_file_id",
         "parameters": [
           {
