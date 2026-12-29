@@ -649,6 +649,11 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
         let err = clean(&out.stderr);
         text = format!("{text}\n\n```\n{}\n```", err.trim());
     }
+    // Before the text is cut: a sign-in the run couldn't use.
+    let signed_out = !out.status.success() && claude_signed_out(&text);
+    if signed_out {
+        text = SIGN_IN_NOTE.into();
+    }
     if text.len() > MAX_OUTPUT {
         let mut cut = MAX_OUTPUT;
         while !text.is_char_boundary(cut) {
@@ -699,11 +704,23 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
             "Ran past its time limit"
         } else if ok {
             "Done"
+        } else if signed_out {
+            "Claude Code couldn't use a sign-in"
         } else {
             "The command failed"
         }),
         posted["comment"].as_str(),
     )
+}
+
+/// What the thread gets instead of Claude Code's own "run /login", which
+/// would be wrong advice: its person may well be signed in on the machine.
+const SIGN_IN_NOTE: &str = "Claude Code had no sign-in it could use in this run. Runs are kept apart from this machine's home folder and keychain, so a sign-in there doesn't reach them, even if Claude Code works in a terminal.\n\nTo let runs use your account, run `claude setup-token` on this machine and put the token it shows in `CLAUDE_CODE_OAUTH_TOKEN` where the worker starts. Start the worker with `credentials=CLAUDE_CODE_OAUTH_TOKEN`, and name the same variable in the agent's policy (`agent_policy_set`).\n\nA worker with `whole_machine=on` uses the normal sign-in instead, where the server and the policy allow runs that aren't kept apart. Such a run can read and change everything on the machine.";
+
+/// Whether this is all a failed Claude Code had to say: it isn't signed in.
+/// Only a short answer counts, so an agent writing about it isn't replaced.
+fn claude_signed_out(text: &str) -> bool {
+    text.len() < 400 && text.contains("Not logged in") && text.contains("/login")
 }
 
 /// Says that the run is under way, or waits for a secret its agent asked
@@ -862,4 +879,19 @@ fn watch(
         stderr: err.join().unwrap_or_default(),
         timed_out,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::claude_signed_out;
+
+    #[test]
+    fn only_claude_codes_own_words_count_as_signed_out() {
+        assert!(claude_signed_out(
+            "Not logged in · Please run /login\n\n```\n\n```"
+        ));
+        assert!(!claude_signed_out("The tests fail: 2 of 14."));
+        let long = format!("{} Not logged in, so I ran /login.", "Report. ".repeat(80));
+        assert!(!claude_signed_out(&long));
+    }
 }

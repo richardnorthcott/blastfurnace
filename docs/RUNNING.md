@@ -393,7 +393,11 @@ server or a space's admin asks:
 
 - `credentials=ANTHROPIC_API_KEY,GITHUB_TOKEN`: the variables of this
   machine an agent's policy may name. None otherwise, except those an ACP
-  agent's own `env` lists.
+  agent's own `env` lists. A run can't see the sign-in in this machine's
+  keychain or home folder. For Claude Code on a Claude plan, make a token
+  with `claude setup-token` (it lasts a year), put it in
+  `CLAUDE_CODE_OAUTH_TOKEN` where the worker starts, and name that variable
+  here and in the agent's policy. The run holds the token while it works.
 - `min_isolation=none|account|process|container|vm`: the weakest isolation
   it accepts (`account` otherwise). A machine that can't keep runs apart
   needs `min_isolation=none` here as well as the server's `allow_none`.

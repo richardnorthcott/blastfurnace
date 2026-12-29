@@ -38,6 +38,9 @@ All notable changes are recorded here. The format follows
 - **Alerts from FrontierStack** (`space_hooks.frontierstack`): a space hook
   of kind `frontierstack` keeps one post per problem, however many Macs
   report it, and resolves it when none does any more.
+- **A run that Claude Code couldn't sign in to says why**: a worker's runs
+  don't reach the machine's own sign-in, and the thread now says so and how to
+  give runs one, instead of "Please run /login".
 - **Jobs to yourself**: write a job for an agent on your phone while your
   laptop sleeps. The laptop starts it when it wakes, or after you have
   looked at it again (then run it, keep it as a note or delete it), or
