@@ -566,6 +566,8 @@ fn check(c: &Client, sess: &Session, v: &Value) -> Result<Job> {
     Ok(job)
 }
 
+const NOT_OFFERED: &str = "invalid: this machine isn't running agents now";
+
 /// The direct message with the agent, or the space the job names, with this
 /// machine offering work there.
 fn place(c: &Client, sess: &Session, job: &Job, agent: &str) -> Result<String> {
@@ -589,9 +591,7 @@ fn place(c: &Client, sess: &Session, job: &Job, agent: &str) -> Result<String> {
         .collect();
     if !mine.iter().any(|n| n.space == space) {
         // A space made since this machine offered its work.
-        let n = mine
-            .first()
-            .context("invalid: this machine isn't running agents now")?;
+        let n = mine.first().context(NOT_OFFERED)?;
         c.call(
             &json!({"action": "offer_node", "space": space, "name": n.name, "runners": n.runners,
                        "accepting": true, "isolation": n.isolation, "terminals": n.terminals}),
@@ -602,13 +602,33 @@ fn place(c: &Client, sess: &Session, job: &Job, agent: &str) -> Result<String> {
 
 fn start(c: &Client, sess: &Session, job: &Job) -> Result<Value> {
     let agent = job.agent.clone().context("invalid: it names no agent")?;
+    // Whether this machine still runs agents, as the server knows it.
+    let _ = c.sync_if_idle();
     let space = place(c, sess, job, &agent)?;
     // From here on a second try could start it twice.
     mark(c, &job.id, Some(json!({"at": now_ms(), "job_at": job.at})))?;
-    let r = c.call(
-        &json!({"action": "agent_start", "space": space, "ask": job.text, "agents": [agent],
-                           "node": sess.device, "title": job.title}),
-    );
+    // As `agent_start`, but its post doesn't stay behind when the server
+    // refuses the run: the next try writes it again.
+    let plan = c.with_store(|s| {
+        s.plan_agent_start(
+            &sess.account,
+            &space,
+            &job.text,
+            &[agent],
+            Some(&sess.device),
+            job.title.as_deref(),
+            None,
+            None,
+        )
+    });
+    let r = plan.and_then(|plan| {
+        let post = plan.out["post"].as_str().map(str::to_string);
+        c.submit_plan(plan).inspect_err(|_| {
+            if let Some(post) = post {
+                let _ = c.call(&json!({"action": "delete", "target": post}));
+            }
+        })
+    });
     match r {
         Ok(v) => {
             let done = json!({"at": now_ms(), "job_at": job.at, "run": v["runs"][0], "post": v["post"], "space": space});
@@ -704,8 +724,14 @@ fn take(c: &Client, wait: u64) -> Result<Value> {
                 let why = format!("{e:#}");
                 let body = if why.starts_with("too old:") {
                     json!({"state": "review", "why": "too_old"})
-                } else if why.contains("tools down") || why.starts_with("offline:") {
-                    // It is offered again once tools are up or the server answers.
+                } else if why.contains("tools down")
+                    || why.starts_with("offline:")
+                    || why == NOT_OFFERED
+                    || why.contains("that node isn't taking work in this space")
+                {
+                    // It is offered again once tools are up, the server answers,
+                    // or this machine runs agents again (an app that opened
+                    // another team while it waited for a job, say).
                     failed.push(json!({"job": id, "why": why}));
                     continue;
                 } else {
