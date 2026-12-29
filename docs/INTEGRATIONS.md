@@ -27,6 +27,7 @@ GET /.well-known/blastfurnace
 | `integrations` | integration tokens (`bfit_…`) |
 | `rest.writes` | the REST writes below |
 | `files.attachments` ≥ 1 | uploads in pieces; ≥ 2: also in one request, and with integration and connector tokens |
+| `mail.asks` | emails asked for on posts, for a mail app |
 | `integrations.events` | a token can hear what happens, at an address or by asking |
 | `space_hooks` | incoming hooks per space |
 | `space_hooks.dash0` | a hook that takes Dash0 alerts |
@@ -149,6 +150,16 @@ URL and an `Authorization: Bearer <secret>` header
 ([details](protocol/integrations.md#dash0-alerts-space_hooksdash0)).
 For FrontierStack's, use `kind: frontierstack` in the same way
 ([details](protocol/integrations.md#frontierstack-alerts-space_hooksfrontierstack)).
+
+## For a mail app: emails asked for on posts
+
+Where `features` has `mail.asks`, a person can ask on a post for an email
+from their own mail app. With the `mail` scope (or a connector sign-in that
+may act outside), read them about once a minute with `GET
+/v1/integration/mail?device=<your id for this computer>&by=<its name>` and
+report each with `POST /v1/integration/mail/{id}`. Make a draft at once if
+you like, but send only after the person says so in your app, whoever wrote
+it. Details in [protocol/mail.md](protocol/mail.md).
 
 ## Hearing what happens in Blastfurnace
 

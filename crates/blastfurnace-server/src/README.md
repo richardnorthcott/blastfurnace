@@ -25,6 +25,7 @@ Flat files, by area (folders have their own README):
   `machines.rs` (searches between a person's machines),
   `jobs.rs` (jobs a person writes to their own machines),
   `secrets.rs` (an agent's run asking a person for a secret),
+  `mail_asks.rs` (emails asked of a person's own mail app),
   `t3code.rs`, `t3_groups.rs`,
   `skills.rs`, `isolation.rs` (the isolation setting and agents' floors),
   `tools.rs`, `mcp.rs` (remote MCP servers), `connect.rs`

@@ -8,6 +8,15 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Email through your own mail app** (feature `mail.asks`): from a post or
+  task, ask your mail app (Butter) for a draft, or for an email to send now
+  or at a set time. An agent's run can ask the person it works for. The
+  server passes the request on and shows what became of it; nothing is sent
+  until the person approves it in the mail app. Only the asker and that
+  person see the addresses and the text, which are erased a week after the
+  request closes. Actions `mail_ask`, `mail_asks` and `mail_ask_withdraw`;
+  the mail app reads them with an integration token's new `mail` scope, or a
+  connector sign-in allowed to act outside. Not in encrypted spaces.
 - **Hidden admins** (feature `accounts.hidden`): a server admin can hide
   their own account from the rest of the team. It leaves the lists of people
   and members, and its online status, and what it wrote is shown as written

@@ -3717,6 +3717,94 @@
         },
         "type": "object"
       },
+      "mail_asks.AskB": {
+        "additionalProperties": true,
+        "properties": {
+          "by_agent": {
+            "description": "An AI wrote it with the person's own sign-in.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "`ma_` and 24 hex digits, made by the app, so a retry asks once.",
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "send": {
+            "type": "boolean"
+          },
+          "send_at": {
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "post"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "mail_asks.InboxQ": {
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mail_asks.ListQ": {
+        "properties": {
+          "open": {
+            "type": "boolean"
+          },
+          "post": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mail_asks.ReportB": {
+        "properties": {
+          "at": {
+            "description": "For `scheduled`: when it goes out.",
+            "type": "integer"
+          },
+          "by": {
+            "type": "string"
+          },
+          "device": {
+            "description": "The copy of the app: an id that stays, and a name people know.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why it failed or was declined, in the person's or the app's words.",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "take": {
+            "description": "Take it from another copy of the app: a person's choice there.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "type": "object"
+      },
       "mcp.AddReq": {
         "properties": {
           "changes": {
@@ -4786,7 +4874,7 @@
       "secrets.AskB": {
         "properties": {
           "request": {
-            "$ref": "#/components/schemas/standing.Ask"
+            "description": "Rust type `Ask`, not described here"
           }
         },
         "required": [
@@ -5403,59 +5491,6 @@
           "approve"
         ],
         "type": "object"
-      },
-      "standing.Ask": {
-        "description": "One step that waits for a yes.",
-        "properties": {
-          "ev": {},
-          "head": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "owner": {
-            "type": "string"
-          },
-          "run": {
-            "type": "string"
-          },
-          "space": {
-            "type": "string"
-          },
-          "step": {
-            "description": "Counted from 0.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "text": {
-            "description": "The step's settings with the event filled in: what is approved.",
-            "type": "string"
-          },
-          "w": {
-            "$ref": "#/components/schemas/workflow.Workflow"
-          },
-          "workflow": {
-            "type": "string"
-          },
-          "would": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ev",
-          "name",
-          "owner",
-          "run",
-          "space",
-          "step",
-          "text",
-          "w",
-          "workflow",
-          "would"
-        ],
-        "type": "object",
-        "x-blastfurnace-shape": "partly-loose"
       },
       "standing.MaybeSpaceQ": {
         "properties": {
@@ -6675,7 +6710,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 779 operations on 620 paths. Of 364 request bodies, 227 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 152 query extractors, 137 are typed. Answers are built with `json!`, so 485 of 698 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 784 operations on 624 paths. Of 366 request bodies, 229 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 154 query extractors, 139 are typed. Answers are built with `json!`, so 486 of 703 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -26970,6 +27005,117 @@
         "x-blastfurnace-handler": "integration_events::r_ask"
       }
     },
+    "/v1/integration/mail": {
+      "get": {
+        "operationId": "get_v1_integration_mail",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "by",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "device",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asks": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/integration/mail?device=&by=`: the mail app fetches its person's.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "mail_asks::r_inbox"
+      }
+    },
+    "/v1/integration/mail/{id}": {
+      "post": {
+        "operationId": "post_v1_integration_mail_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mail_asks.ReportB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/integration/mail/{id} {state, device?, by?, at?, note?, take?}`: the mail app says what became of one.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "mail_asks::r_report"
+      }
+    },
     "/v1/integration/rotate": {
       "post": {
         "operationId": "post_v1_integration_rotate",
@@ -29363,6 +29509,155 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "mail::post_approval"
+      }
+    },
+    "/v1/mail/asks": {
+      "get": {
+        "operationId": "get_v1_mail_asks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "open",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "post",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/mail/asks?post=&open=`: those on a post, or your own.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mail_asks::r_list"
+      },
+      "post": {
+        "operationId": "post_v1_mail_asks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mail_asks.AskB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/mail/asks`: ask for a draft, a send, or a send later.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mail_asks::r_ask"
+      }
+    },
+    "/v1/mail/asks/{id}/withdraw": {
+      "post": {
+        "operationId": "post_v1_mail_asks_id_withdraw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/mail/asks/{id}/withdraw`.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mail_asks::r_withdraw"
       }
     },
     "/v1/mail/held/{id}": {
@@ -47120,6 +47415,9 @@
     },
     {
       "name": "mail"
+    },
+    {
+      "name": "mail_asks"
     },
     {
       "name": "mcp"
