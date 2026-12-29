@@ -400,7 +400,7 @@ unchanged; channels come on top.
 | `GET /v1/channels/prefs`, `PUT /v1/channels/prefs` | `{channels: [kind…], fallback, kinds: {nudges, reminders, digests, mentions}, quiet_start, quiet_end, tz_offset, digest_hour}`; the quiet hours and digest hour are the person's Bellows settings |
 | `GET /v1/channels/receipts?limit` | `[{id, kind, purpose, status, reason, space, post, nudge, attempts, fallback_from, at, updated_at}]`, newest first (50, at most 500) |
 | `GET/POST /v1/channels/hook/{kind}/{key}` | the platforms' webhooks (unauthenticated; see below) |
-| `POST /v1/channels/sms/messages {to, body, from?, rcs?, buttons?, card?, cards?, urgent?}` | a text from an app (feature `sms.send`; see below): `201 {id, provider_id, status, channel, provider, parts}` |
+| `POST /v1/channels/sms/messages {to, body, from?, provider?, rcs?, buttons?, card?, cards?, urgent?}` | a text from an app (feature `sms.send`; see below): `201 {id, provider_id, status, channel, provider, parts}` |
 
 `kind` is `telegram`, `discord`, `matrix`, `whatsapp`, `line`, `sms`,
 `ntt_cpaas` or `email`. Their settings (secrets marked *):
@@ -465,15 +465,49 @@ settings, choose HTTP Basic with user `blastfurnace` and the
 needs an integration token with the `sms` scope, which only a server
 admin can make (and which stops working if they stop being one);
 connector tokens never have it. `to` is E.164, `body` 1 to 1600
-characters, `buttons` at most 11 (cut to 25 characters, RCS only). The
-server picks the provider:
+characters, `buttons` at most 11 (cut to 25 characters, RCS only).
+
+A number that texted STOP to any SMS channel is refused first (403),
+whatever the provider; see **STOP** below. Then the server picks the
+provider:
 
 1. `urgent: true`, NTT CPaaS on, and `to` is a number someone linked to
    `ntt_cpaas`: NTT CPaaS, within the cap (429 `{error}` past it);
-2. otherwise Twilio, only when the `sms` channel has `api_send: true`
-   (`channel` is `rcs` when `rcs` was asked for and the channel has RCS;
-   Twilio falls back to SMS by itself);
-3. otherwise 404, saying why.
+2. otherwise `provider`, when the app names one (`twilio`, `vonage`,
+   `plivo`, `aws_sms`, `solapi`, `ntt_cpaas`; 400 for any other);
+3. otherwise, of the channels with `api_send: true`, the one whose
+   `countries` (calling codes, such as `["+1"]` or `["+82"]`) match `to`
+   best, by the longest code. A channel without `countries` takes any
+   number. Ties go to Twilio, then Vonage, Plivo, Amazon, SOLAPI and
+   NTT CPaaS. SOLAPI only sends to `+82` numbers and NTT CPaaS only to
+   `+81`, within its cap;
+4. otherwise 404, saying why.
+
+`channel` is `rcs` when `rcs` was asked for and Twilio has RCS (Twilio
+falls back to SMS by itself); `provider` names the provider that took
+it.
+
+**Providers that only send.** Each uses the customer's own account; its
+keys are kept with the other channels' in the server's encrypted
+database and never shown again. They take no webhooks and nobody links
+to them, so Blastfurnace's own reminders never go through them.
+
+| `kind` | Settings | How it sends |
+| --- | --- | --- |
+| `vonage` | `api_key`, `api_secret`, `from` | Messages API, `POST /v1/messages`, Basic auth |
+| `plivo` | `auth_id`, `auth_token`, `from` | `POST /v1/Account/{auth_id}/Message/`, Basic auth; setting up reads the account |
+| `aws_sms` | `access_key_id`, `secret_access_key`, `region`, `from?`, `configuration_set?` | AWS End User Messaging SMS `SendTextMessage`, Signature Version 4; give a key that may only send texts |
+| `solapi` | `api_key`, `api_secret`, `from` | `POST /messages/v4/send-many/detail`, HMAC-SHA256; `from` is a sender number registered on the account (Korea requires it), in E.164 |
+
+All of them, and `sms` and `ntt_cpaas`, take `api_send`, `countries`,
+`from` and `numbers`.
+
+**STOP.** A text that is only STOP, STOPALL, UNSUBSCRIBE, CANCEL, END,
+QUIT, OPTOUT, REVOKE, 停止, 配信停止, 送信停止 or 수신거부, to the
+`sms` or `ntt_cpaas` channel from any number, records that number; START,
+UNSTOP, 再開, 配信再開 or 수신동의 forgets it. Each is audited
+(`sms_opt_out`, `sms_opt_in`) without the number. Apps should still keep
+their own consent records; the server's list is the floor.
 
 **RCS rich cards** (Twilio, with `rcs: true` on a channel that has RCS):
 `card: {title?, body?, media?, actions?}` sends one rich card (title up

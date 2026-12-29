@@ -190,6 +190,18 @@ pub const NEEDS: &[Needs] = &[
         routes: &["/v1/needs"],
     },
     Needs {
+        feature: "sms.send",
+        version: 2,
+        title: "Texts through Vonage, Plivo, Amazon and SOLAPI, and STOP",
+        server: NEXT,
+        // The same route; apps may name a provider.
+        app: None,
+        can_be_off: false,
+        actions: &[],
+        ops: &[],
+        routes: &[],
+    },
+    Needs {
         feature: "space_hooks.frontierstack",
         version: 1,
         title: "FrontierStack alerts as posts",

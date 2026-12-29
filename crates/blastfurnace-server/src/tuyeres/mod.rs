@@ -52,13 +52,18 @@ use std::pin::Pin;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+pub mod aws_sms;
 pub mod discord;
 pub mod email;
 pub mod line;
 pub mod matrix;
 pub mod ntt;
+pub mod plivo;
+pub mod solapi;
 pub mod telegram;
+pub mod textsend;
 pub mod twilio;
+pub mod vonage;
 pub mod whatsapp;
 
 pub const SCHEMA: &str = r#"
@@ -140,6 +145,12 @@ CREATE TABLE IF NOT EXISTS srv_sms_events(
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS srv_sms_events_due ON srv_sms_events(next_at);
+CREATE TABLE IF NOT EXISTS srv_sms_optouts(
+    number TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    word TEXT NOT NULL,
+    at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS srv_tuyere_seen(
     kind TEXT NOT NULL,
     id TEXT NOT NULL,
@@ -162,27 +173,62 @@ const MAX_IN: usize = 4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
+    AwsSms,
     Discord,
     Email,
     Line,
     Matrix,
     NttCpaas,
+    Plivo,
     Sms,
+    Solapi,
     Telegram,
+    Vonage,
     WhatsApp,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 12] = [
+        Kind::AwsSms,
         Kind::Discord,
         Kind::Email,
         Kind::Line,
         Kind::Matrix,
         Kind::NttCpaas,
+        Kind::Plivo,
         Kind::Sms,
+        Kind::Solapi,
         Kind::Telegram,
+        Kind::Vonage,
         Kind::WhatsApp,
     ];
+
+    /// Providers an app's texts can go through, in the order they are
+    /// tried when more than one fits a number equally well.
+    pub const TEXTS: [Kind; 6] = [
+        Kind::Sms,
+        Kind::Vonage,
+        Kind::Plivo,
+        Kind::AwsSms,
+        Kind::Solapi,
+        Kind::NttCpaas,
+    ];
+
+    /// Channels that only carry texts from apps: no webhooks, no links.
+    pub fn sends_only(self) -> bool {
+        matches!(
+            self,
+            Kind::AwsSms | Kind::Plivo | Kind::Solapi | Kind::Vonage
+        )
+    }
+
+    /// The name an app's text says it went by (`provider`).
+    pub fn provider(self) -> &'static str {
+        match self {
+            Kind::Sms => "twilio",
+            k => k.id(),
+        }
+    }
 
     pub fn parse(s: &str) -> Option<Kind> {
         let s = s.trim().to_ascii_lowercase();
@@ -190,6 +236,8 @@ impl Kind {
             "twilio" => "sms",
             "mail" => "email",
             "ntt" => "ntt_cpaas",
+            "aws" | "amazon" | "amazon_sms" => "aws_sms",
+            "nexmo" => "vonage",
             other => other,
         };
         Kind::ALL.into_iter().find(|k| k.id() == s)
@@ -197,26 +245,34 @@ impl Kind {
 
     pub fn id(self) -> &'static str {
         match self {
+            Kind::AwsSms => "aws_sms",
             Kind::Discord => "discord",
             Kind::Email => "email",
             Kind::Line => "line",
             Kind::Matrix => "matrix",
             Kind::NttCpaas => "ntt_cpaas",
+            Kind::Plivo => "plivo",
             Kind::Sms => "sms",
+            Kind::Solapi => "solapi",
             Kind::Telegram => "telegram",
+            Kind::Vonage => "vonage",
             Kind::WhatsApp => "whatsapp",
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
+            Kind::AwsSms => "SMS (Amazon, texts from apps)",
             Kind::Discord => "Discord",
             Kind::Email => "Email",
             Kind::Line => "LINE",
             Kind::Matrix => "Matrix",
             Kind::NttCpaas => "SMS (NTT CPaaS, urgent alerts)",
+            Kind::Plivo => "SMS (Plivo, texts from apps)",
             Kind::Sms => "SMS",
+            Kind::Solapi => "SMS (SOLAPI, Korea, texts from apps)",
             Kind::Telegram => "Telegram",
+            Kind::Vonage => "SMS (Vonage, texts from apps)",
             Kind::WhatsApp => "WhatsApp",
         }
     }
@@ -232,6 +288,9 @@ impl Kind {
             Kind::Sms => &["auth_token", "events_secret"],
             Kind::NttCpaas => &["api_key", "webhook_password", "events_secret"],
             Kind::Email => &["send_token", "inbound_secret"],
+            Kind::Vonage | Kind::Solapi => &["api_secret"],
+            Kind::Plivo => &["auth_token"],
+            Kind::AwsSms => &["secret_access_key"],
         }
     }
 
@@ -257,6 +316,7 @@ impl Kind {
                 "api_send",
                 "events_url",
                 "numbers",
+                "countries",
             ],
             Kind::NttCpaas => &[
                 "api_host",
@@ -264,8 +324,21 @@ impl Kind {
                 "monthly_cap_yen",
                 "yen_per_message",
                 "events_url",
+                "api_send",
+                "countries",
             ],
             Kind::Email => &["send_url", "from", "inbound_address"],
+            Kind::Vonage | Kind::Solapi => &["api_key", "from", "numbers", "api_send", "countries"],
+            Kind::Plivo => &["auth_id", "from", "numbers", "api_send", "countries"],
+            Kind::AwsSms => &[
+                "access_key_id",
+                "region",
+                "configuration_set",
+                "from",
+                "numbers",
+                "api_send",
+                "countries",
+            ],
         }
     }
 
@@ -291,6 +364,9 @@ impl Kind {
             Kind::Sms => &["auth_token", "account_sid"],
             Kind::NttCpaas => &["api_key", "api_host", "sender"],
             Kind::Email => &["send_url", "from"],
+            Kind::Vonage | Kind::Solapi => &["api_key", "api_secret", "from"],
+            Kind::Plivo => &["auth_id", "auth_token", "from"],
+            Kind::AwsSms => &["access_key_id", "secret_access_key", "region"],
         }
     }
 }
@@ -600,6 +676,37 @@ pub fn adapter(kind: Kind, cfg: Value, sec: Value, webhook_url: &str) -> Box<dyn
         Kind::Email => {
             let u = cfg["send_url"].as_str().unwrap_or("").to_string();
             Box::new(email::Email(Conf::new(kind, cfg, sec, &u, webhook_url)))
+        }
+        Kind::Vonage => Box::new(vonage::Vonage(Conf::new(
+            kind,
+            cfg,
+            sec,
+            vonage::BASE,
+            webhook_url,
+        ))),
+        Kind::Plivo => Box::new(plivo::Plivo(Conf::new(
+            kind,
+            cfg,
+            sec,
+            plivo::BASE,
+            webhook_url,
+        ))),
+        Kind::Solapi => Box::new(solapi::Solapi(Conf::new(
+            kind,
+            cfg,
+            sec,
+            solapi::BASE,
+            webhook_url,
+        ))),
+        Kind::AwsSms => {
+            let base = aws_sms::base_for(cfg["region"].as_str().unwrap_or("us-east-1"));
+            Box::new(aws_sms::AwsSms(Conf::new(
+                kind,
+                cfg,
+                sec,
+                &base,
+                webhook_url,
+            )))
         }
     }
 }
@@ -1199,6 +1306,40 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
             "invalid: numbers is a list of up to 50 E.164 numbers the channel sends from"
         );
     }
+    if let Some(v) = cfg.get("countries") {
+        let ok = v.as_array().is_some_and(|a| {
+            a.len() <= 50
+                && a.iter()
+                    .all(|p| p.as_str().is_some_and(textsend::good_prefix))
+        });
+        ensure!(
+            ok,
+            "invalid: countries is a list of up to 50 calling codes the channel takes texts for, such as [\"+82\"]"
+        );
+    }
+    if let Some(v) = cfg.get("api_send") {
+        ensure!(v.is_boolean(), "invalid: api_send is true or false");
+    }
+    if let Some(r) = cfg["region"].as_str() {
+        ensure!(
+            aws_sms::good_region(r),
+            "invalid: region is an AWS region, such as ap-northeast-1"
+        );
+    }
+    if let Some(id) = cfg["auth_id"].as_str() {
+        ensure!(
+            plivo::good_id(id),
+            "invalid: auth_id is the Plivo account's Auth ID"
+        );
+    }
+    if kind == Kind::Solapi {
+        if let Some(f) = cfg["from"].as_str() {
+            ensure!(
+                solapi::domestic(f).is_some(),
+                "invalid: from is a Korean number registered on the SOLAPI account, in E.164 (+8221234567)"
+            );
+        }
+    }
     for k in ["monthly_cap_yen", "yen_per_message"] {
         if let Some(v) = cfg.get(k) {
             ensure!(
@@ -1238,9 +1379,11 @@ pub async fn set_adapter(srv: &Shared, actor: &str, b: &Value) -> Result<Value> 
             .map(|r| r.enabled)
             .unwrap_or(kind != Kind::NttCpaas),
     );
-    let inbound = given["inbound"]
-        .as_bool()
-        .unwrap_or(existing.as_ref().map(|r| r.inbound).unwrap_or(true));
+    // Providers that only send take nothing in, so nobody links to them.
+    let inbound = !kind.sends_only()
+        && given["inbound"]
+            .as_bool()
+            .unwrap_or(existing.as_ref().map(|r| r.inbound).unwrap_or(true));
     if enabled && changed {
         for k in kind.required() {
             ensure!(
@@ -2460,6 +2603,10 @@ pub struct SmsSend {
     /// An RCS carousel: 2 to 10 cards, each `{title?, body, media, actions}`.
     #[serde(default)]
     pub cards: Option<Vec<Value>>,
+    /// Which provider carries it (`twilio`, `vonage`, `plivo`, `aws_sms`,
+    /// `solapi`, `ntt_cpaas`); left out, the server picks by the number.
+    #[serde(default)]
+    pub provider: Option<String>,
 }
 
 /// What sending one app text needs, worked out under the store's lock.
@@ -2471,6 +2618,68 @@ struct SmsPlan {
     parts: i64,
 }
 
+/// Whether a text is a request to get no more texts (`Some(true)`), to
+/// get them again (`Some(false)`), or neither: the usual words in English
+/// (as carriers in the US and Canada take them), Japanese and Korean, on
+/// their own.
+pub fn optout_word(body: &str) -> Option<bool> {
+    let w: String = body
+        .trim()
+        .trim_end_matches(['.', '!', '。', '！'])
+        .to_uppercase();
+    match w.as_str() {
+        "STOP" | "STOPALL" | "UNSUBSCRIBE" | "CANCEL" | "END" | "QUIT" | "OPTOUT" | "OPT OUT"
+        | "REVOKE" | "停止" | "配信停止" | "送信停止" | "수신거부" | "수신 거부" => {
+            Some(true)
+        }
+        "START" | "UNSTOP" | "再開" | "配信再開" | "수신동의" => Some(false),
+        _ => None,
+    }
+}
+
+/// Keeps the numbers that texted STOP (and forgets those that texted
+/// START), from the texts in a webhook.
+fn note_optouts(s: &Store, kind: Kind, events: &[Value]) -> Result<()> {
+    for e in events {
+        let (from, body) = (
+            e["data"]["from"].as_str().unwrap_or(""),
+            e["data"]["body"].as_str().unwrap_or(""),
+        );
+        if !e164(from) {
+            continue;
+        }
+        match optout_word(body) {
+            Some(true) => {
+                s.conn().execute(
+                    "INSERT INTO srv_sms_optouts(number, kind, word, at) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(number) DO UPDATE SET kind = excluded.kind, word = excluded.word, at = excluded.at",
+                    params![from, kind.id(), body.trim().chars().take(20).collect::<String>(), now_ms()],
+                )?;
+                db::audit(s, "server", "sms_opt_out", kind.id())?;
+            }
+            Some(false) => {
+                if s.conn()
+                    .execute("DELETE FROM srv_sms_optouts WHERE number = ?1", [from])?
+                    > 0
+                {
+                    db::audit(s, "server", "sms_opt_in", kind.id())?;
+                }
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether a number texted STOP and hasn't texted START since.
+pub fn opted_out(s: &Store, number: &str) -> Result<bool> {
+    Ok(s.conn().query_row(
+        "SELECT count(*) > 0 FROM srv_sms_optouts WHERE number = ?1",
+        [number],
+        |r| r.get(0),
+    )?)
+}
+
 /// An E.164 number: `+`, then 8 to 15 digits, not starting with 0.
 fn e164(n: &str) -> bool {
     n.strip_prefix('+').is_some_and(|d| {
@@ -2478,9 +2687,11 @@ fn e164(n: &str) -> bool {
     })
 }
 
-/// Picks the provider for an app's text and checks every limit: NTT
-/// CPaaS only for an urgent text to someone who linked that number, within
-/// the cap; Twilio only when the admin let apps send (`api_send`).
+/// Picks the provider for an app's text and checks every limit: nothing
+/// to a number that texted STOP; NTT CPaaS for an urgent text to someone
+/// who linked that number, within the cap; otherwise the provider asked
+/// for or the best fit by country ([`pick_provider`]), only among those
+/// the admin let apps send through (`api_send`).
 fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPlan> {
     ensure!(
         db::is_admin(s, account)?,
@@ -2510,6 +2721,28 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
     if let Some(f) = &from {
         ensure!(e164(f), "invalid: from is a number in E.164");
     }
+    ensure!(
+        !opted_out(s, &to)?,
+        "forbidden: that number texted STOP; it gets no texts until it texts START"
+    );
+    let asked = match b
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        None => None,
+        Some(p) => Some(
+            Kind::parse(if p == "twilio" { "sms" } else { p })
+                .filter(|k| Kind::TEXTS.contains(k))
+                .with_context(|| {
+                    format!(
+                        "invalid: provider is one of {}",
+                        Kind::TEXTS.map(|k| k.provider()).join(", ")
+                    )
+                })?,
+        ),
+    };
     let text = crate::guard::outbound(s, &b.body);
     let id = new_id("sm");
     let mut out = Outgoing {
@@ -2519,7 +2752,7 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
         subject: "Blastfurnace".into(),
         ..Default::default()
     };
-    if b.urgent {
+    if b.urgent && asked.is_none_or(|k| k == Kind::NttCpaas) {
         if let Some(row) = load(s, Kind::NttCpaas)?.filter(|r| r.enabled) {
             let opted_in: bool = s.conn().query_row(
                 "SELECT count(*) > 0 FROM srv_tuyere_identities WHERE kind = 'ntt_cpaas' AND address = ?1",
@@ -2551,32 +2784,39 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
             }
         }
     }
-    let row = load(s, Kind::Sms)?
-        .filter(|r| r.enabled && r.cfg["api_send"].as_bool() == Some(true))
-        .with_context(|| {
-            if b.urgent {
-                "not found: no way to text that number now: NTT CPaaS is off or the person hasn't opted in by texting their link code, and the sms channel doesn't take texts from apps (an admin sets api_send)"
-            } else {
-                "not found: the sms channel doesn't take texts from apps; an admin sets api_send on it"
-            }
-        })?;
+    let row = pick_provider(s, &to, asked)?.with_context(|| {
+        if let Some(k) = asked {
+            format!("not found: {} isn't set up to take texts from apps (an admin sets api_send on it), or doesn't send to that number", k.provider())
+        } else if b.urgent {
+            "not found: no way to text that number now: NTT CPaaS is off or the person hasn't opted in by texting their link code, and no provider takes texts from apps for that number (an admin sets api_send, and countries)".into()
+        } else {
+            "not found: no provider takes texts from apps for that number; an admin sets api_send on one (and countries, to choose by country)".into()
+        }
+    })?;
+    let kind = row.kind;
     if let Some(f) = &from {
+        let sender = row.cfg["sender"].as_str().unwrap_or("");
         let own = row.cfg["from"].as_str() == Some(f.as_str())
             || row.cfg["numbers"]
                 .as_array()
-                .is_some_and(|a| a.iter().any(|n| n.as_str() == Some(f.as_str())));
+                .is_some_and(|a| a.iter().any(|n| n.as_str() == Some(f.as_str())))
+            || (kind == Kind::NttCpaas
+                && (f == sender
+                    || f.strip_prefix("+81")
+                        .is_some_and(|d| format!("0{d}") == sender)));
         ensure!(
             own,
-            "invalid: from isn't one of the sms channel's numbers (its from, or numbers)"
+            "invalid: from isn't one of the {} channel's numbers (its from, or numbers)",
+            kind.id()
         );
         out.from = Some(f.clone());
     }
     let a = row.adapter(srv);
-    let rcs = b.rcs && a.caps().buttons;
+    let rcs = kind == Kind::Sms && b.rcs && a.caps().buttons;
     if b.card.is_some() || b.cards.is_some() {
         ensure!(
             rcs,
-            "invalid: cards go by RCS: send rcs: true, on an sms channel with rcs set up"
+            "invalid: cards go by RCS: send rcs: true, through Twilio (the sms channel) with rcs set up"
         );
         ensure!(
             b.buttons.is_empty(),
@@ -2596,14 +2836,56 @@ fn plan_sms(srv: &Server, s: &Store, account: &str, b: &SmsSend) -> Result<SmsPl
             .map(|l| (l.clone(), l))
             .collect();
     }
-    db::audit(s, account, "sms_send", "twilio")?;
+    ensure!(
+        n <= a.caps().max_len,
+        "invalid: {} takes at most {} characters",
+        kind.provider(),
+        a.caps().max_len
+    );
+    let parts = if kind == Kind::NttCpaas {
+        spend(s, &row.cfg, &id, &text)?
+    } else {
+        ntt::parts(&text)
+    };
+    db::audit(s, account, "sms_send", kind.provider())?;
     Ok(SmsPlan {
         adapter: a,
         out,
-        provider: "twilio",
+        provider: kind.provider(),
         channel: if rcs { "rcs" } else { "sms" },
-        parts: ntt::parts(&text),
+        parts,
     })
+}
+
+/// The provider for an app's text to `to`: the one asked for, or of the
+/// channels that take texts from apps (`api_send`), the one whose
+/// `countries` fit the number best; a channel without `countries` takes
+/// any number. Ties go in [`Kind::TEXTS`] order, so Twilio first.
+fn pick_provider(s: &Store, to: &str, asked: Option<Kind>) -> Result<Option<Row>> {
+    let mut best: Option<(usize, Row)> = None;
+    for k in Kind::TEXTS {
+        if asked.is_some_and(|a| a != k) {
+            continue;
+        }
+        let Some(row) =
+            load(s, k)?.filter(|r| r.enabled && r.cfg["api_send"].as_bool() == Some(true))
+        else {
+            continue;
+        };
+        // These send to their own country only.
+        let home = match k {
+            Kind::NttCpaas => ntt::japanese(to),
+            Kind::Solapi => solapi::domestic(to).is_some(),
+            _ => true,
+        };
+        let Some(fit) = textsend::fit(&row.cfg, to).filter(|_| home) else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(f, _)| fit > *f) {
+            best = Some((fit, row));
+        }
+    }
+    Ok(best.map(|(_, r)| r))
 }
 
 async fn send_sms(
@@ -2817,6 +3099,13 @@ async fn hook(
     if let Some(r) = got.immediate.clone() {
         return reply(r);
     }
+    // STOP and START, from anyone, whatever else happens to the text.
+    if matches!(kind, Kind::Sms | Kind::NttCpaas) {
+        let events = text_events(kind, &h);
+        if let Err(e) = srv.with_store(|s| note_optouts(s, kind, &events)) {
+            crate::report!("tuyeres: noting an opt-out: {e:#}");
+        }
+    }
     // Texts handed on to an app (Syrup), as they came.
     if row.inbound && matches!(kind, Kind::Sms | Kind::NttCpaas) {
         let url = row.cfg["events_url"].as_str().unwrap_or("");
@@ -2857,6 +3146,27 @@ async fn hook(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stop_and_start_words_are_known_in_three_languages() {
+        for w in [
+            "STOP",
+            "stop",
+            " Stop. ",
+            "UNSUBSCRIBE",
+            "停止",
+            "配信停止",
+            "수신거부",
+        ] {
+            assert_eq!(optout_word(w), Some(true), "{w}");
+        }
+        for w in ["START", "unstop", "再開"] {
+            assert_eq!(optout_word(w), Some(false), "{w}");
+        }
+        for w in ["please stop by later", "stopping", "hello", ""] {
+            assert_eq!(optout_word(w), None, "{w}");
+        }
+    }
+
     use super::*;
 
     #[test]

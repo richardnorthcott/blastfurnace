@@ -5032,6 +5032,198 @@ fn apps_send_rcs_cards_through_twilio_only_when_the_admin_lets_them() {
 }
 
 #[test]
+fn apps_text_through_the_provider_for_the_country_and_never_to_a_number_that_said_stop() {
+    let (url, _sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, space, _post) = tuyere_setup(&url, &dir);
+
+    // Twilio, Plivo and SOLAPI, stood in for by one server.
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Default::default();
+    let s2 = seen.clone();
+    let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
+        let mut v = s2.lock().unwrap();
+        match (method, path) {
+            ("GET", p) if p.starts_with("/2010-04-01/Accounts/AC1") => {
+                (200, vec![], json!({"sid": "AC1"}).to_string())
+            }
+            ("POST", "/2010-04-01/Accounts/AC1/Messages.json") => {
+                v.push(json!({"by": "twilio", "to": form_of(body)["To"]}));
+                (201, vec![], json!({"sid": "SM1"}).to_string())
+            }
+            ("GET", "/v1/Account/MAPLIVOTEST0001/") => (
+                200,
+                vec![],
+                json!({"auth_id": "MAPLIVOTEST0001"}).to_string(),
+            ),
+            ("POST", "/v1/Account/MAPLIVOTEST0001/Message/") => {
+                let b: serde_json::Value = serde_json::from_slice(body).unwrap();
+                let auth = h.get("authorization").cloned();
+                v.push(json!({"by": "plivo", "body": b, "auth": auth}));
+                (202, vec![], json!({"message_uuid": ["pl-1"]}).to_string())
+            }
+            ("POST", "/messages/v4/send-many/detail") => {
+                let b: serde_json::Value = serde_json::from_slice(body).unwrap();
+                let auth = h.get("authorization").cloned();
+                v.push(json!({"by": "solapi", "body": b, "auth": auth}));
+                (
+                    200,
+                    vec![],
+                    json!({"messageList": [{"messageId": "so-1"}], "failedMessageList": []})
+                        .to_string(),
+                )
+            }
+            _ => (404, vec![], json!({"message": "no"}).to_string()),
+        }
+    });
+    let fake = tiny_server(handler);
+    let tw = ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "sms", "account_sid": "AC1", "auth_token": "test-twilio-token",
+            "from": "+15550002222", "api_send": true, "base": fake}),
+    );
+    // Plivo for the US, SOLAPI for Korea; Twilio takes the rest.
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "plivo", "auth_id": "MAPLIVOTEST0001", "auth_token": "test-plivo-token",
+            "from": "+15550004444", "api_send": true, "countries": ["+1"], "base": fake}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "solapi", "api_key": "K", "api_secret": "S",
+            "from": "+15550004444", "api_send": true, "base": fake}),
+    );
+    let so = ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "solapi", "api_key": "TESTKEY", "api_secret": "test-solapi-secret",
+            "from": "+8221234567", "api_send": true, "countries": ["+82"], "base": fake}),
+    );
+    assert_eq!(
+        (&so["inbound"], &so["capabilities"]["inbound"]),
+        (&json!(false), &json!("none")),
+        "{so}"
+    );
+    err(
+        &aiko,
+        json!({"action": "channel_link_code", "kind": "solapi"}),
+    );
+    err(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "plivo", "countries": ["82"]}),
+    );
+    let listed = ok(&aiko, json!({"action": "channel_adapters"})).to_string();
+    for secret in [
+        "test-twilio-token",
+        "test-plivo-token",
+        "test-solapi-secret",
+    ] {
+        assert!(!listed.contains(secret), "{secret}");
+    }
+
+    let token = ok(
+        &aiko,
+        json!({"action": "integration_token_create", "name": "Syrup", "spaces": [space], "scopes": ["sms"]}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let http = crate::tests::http();
+    let send = |b: serde_json::Value| {
+        let r = http
+            .post(format!("{url}/v1/channels/sms/messages"))
+            .bearer_auth(&token)
+            .json(&b)
+            .send()
+            .unwrap();
+        (
+            r.status().as_u16(),
+            r.json::<serde_json::Value>().unwrap_or_default(),
+        )
+    };
+    let by = |v: &serde_json::Value| {
+        (
+            v["provider"].as_str().map(str::to_string),
+            v["provider_id"].as_str().map(str::to_string),
+        )
+    };
+    let (st, v) = send(json!({"to": "+14155550123", "body": "Your order shipped"}));
+    assert_eq!(st, 201, "{v}");
+    assert_eq!(by(&v), (Some("plivo".into()), Some("pl-1".into())));
+    let (st, v) = send(json!({"to": "+821012345678", "body": "배송되었습니다"}));
+    assert_eq!(st, 201, "{v}");
+    assert_eq!(by(&v), (Some("solapi".into()), Some("so-1".into())));
+    let (st, v) = send(json!({"to": "+819012345678", "body": "発送しました"}));
+    assert_eq!(st, 201, "{v}");
+    assert_eq!(v["provider"], "twilio");
+    // The app may name the provider.
+    let (st, v) = send(json!({"to": "+14155550123", "body": "Again", "provider": "twilio"}));
+    assert_eq!((st, v["provider"].as_str()), (201, Some("twilio")), "{v}");
+    let (st, v) = send(json!({"to": "+819012345678", "body": "No", "provider": "solapi"}));
+    assert_eq!(st, 404, "{v}");
+    let (st, _) = send(json!({"to": "+14155550123", "body": "No", "provider": "carrier-pigeon"}));
+    assert_eq!(st, 400);
+    {
+        let s = seen.lock().unwrap();
+        let p = s.iter().find(|x| x["by"] == "plivo").unwrap();
+        assert_eq!(
+            p["body"],
+            json!({"src": "+15550004444", "dst": "+14155550123", "text": "Your order shipped"})
+        );
+        assert!(p["auth"].as_str().unwrap().starts_with("Basic "));
+        let k = s.iter().find(|x| x["by"] == "solapi").unwrap();
+        assert_eq!(
+            k["body"]["messages"][0],
+            json!({"to": "01012345678", "from": "021234567", "text": "배송되었습니다"})
+        );
+        assert!(k["auth"]
+            .as_str()
+            .unwrap()
+            .starts_with("HMAC-SHA256 apiKey=TESTKEY, date="));
+    }
+
+    // Someone texts STOP to the Twilio number: no app texts to them by
+    // any provider, until they text START.
+    let hook = format!("{url}{}", hook_path(&tw["webhook_url"]));
+    let public = tw["webhook_url"].as_str().unwrap().to_string();
+    let text_in = |body: &str| {
+        let f: Vec<(String, String)> = [
+            ("From", "+14155550123"),
+            ("To", "+15550002222"),
+            ("Body", body),
+            ("MessageSid", &format!("SMin{body}")),
+        ]
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let sig = blastfurnace_server::tuyeres::twilio::signature("test-twilio-token", &public, &f);
+        let r = http
+            .post(&hook)
+            .header("x-twilio-signature", sig)
+            .form(&f)
+            .send()
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    };
+    text_in("STOP");
+    let before = seen.lock().unwrap().len();
+    for provider in [None, Some("twilio"), Some("plivo")] {
+        let mut b = json!({"to": "+14155550123", "body": "Sale today"});
+        if let Some(p) = provider {
+            b["provider"] = json!(p);
+        }
+        let (st, v) = send(b);
+        assert_eq!(st, 403, "{v}");
+        assert!(v["error"].as_str().unwrap().contains("STOP"), "{v}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), before);
+    // Others still get theirs.
+    let (st, _) = send(json!({"to": "+14155550999", "body": "Sale today"}));
+    assert_eq!(st, 201);
+    text_in("START");
+    let (st, v) = send(json!({"to": "+14155550123", "body": "Welcome back"}));
+    assert_eq!(st, 201, "{v}");
+}
+
+#[test]
 fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
     let (url, _sd) = start_server();
     let dir = tempfile::tempdir().unwrap();
