@@ -715,7 +715,7 @@ fn work(c: &Client, r: &Value, command: &str, lent: Option<&Value>) -> Result<()
 
 /// What the thread gets instead of Claude Code's own "run /login", which
 /// would be wrong advice: its person may well be signed in on the machine.
-const SIGN_IN_NOTE: &str = "Claude Code had no sign-in it could use in this run. Runs are kept apart from this machine's home folder and keychain, so a sign-in there doesn't reach them, even if Claude Code works in a terminal.\n\nTo let runs use your account, run `claude setup-token` on this machine and put the token it shows in `CLAUDE_CODE_OAUTH_TOKEN` where the worker starts. Start the worker with `credentials=CLAUDE_CODE_OAUTH_TOKEN`, and name the same variable in the agent's policy (`agent_policy_set`).\n\nA worker with `whole_machine=on` uses the normal sign-in instead, where the server and the policy allow runs that aren't kept apart. Such a run can read and change everything on the machine.";
+const SIGN_IN_NOTE: &str = "Claude Code had no sign-in it could use in this run. Runs are kept apart from this machine's home folder and keychain, so a sign-in there doesn't reach them, even if Claude Code works in a terminal.\n\nTo let runs use your account, run `claude setup-token` on this machine and put the token it shows in `CLAUDE_CODE_OAUTH_TOKEN` where the worker starts. Start the worker with `credentials=CLAUDE_CODE_OAUTH_TOKEN`, and name the same variable in the agent's policy (`agent_policy_set`).";
 
 /// Whether this is all a failed Claude Code had to say: it isn't signed in.
 /// Only a short answer counts, so an agent writing about it isn't replaced.
