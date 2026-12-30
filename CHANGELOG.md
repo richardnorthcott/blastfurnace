@@ -47,7 +47,7 @@ All notable changes are recorded here. The format follows
 - **Work brought from another tool** says whose it was and when (`from`),
   on time, boosts, hill and gauge updates, signed by the integration.
 - **Email through your own mail app** (feature `mail.asks`): from a post or
-  task, ask your mail app (Butter) for a draft, or for an email to send now
+  task, ask your mail app for a draft, or for an email to send now
   or at a set time. An agent's run can ask the person it works for. The
   server passes the request on and shows what became of it; nothing is sent
   until the person approves it in the mail app. Only the asker and that
