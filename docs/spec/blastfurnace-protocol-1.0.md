@@ -268,6 +268,7 @@ half over *ctx* ‖ `0x00` ‖ *m* and the ML-DSA-65 half over *m* with context
 | `blastfurnace-community-bundle-v1` | the canonical bytes of a community bundle, by the exporting server's bot key | [protocol/communities.md](../protocol/communities.md) |
 | `blastfurnace-space-bundle-v1` | the canonical bytes of a space export's bundle of signed events, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
 | `blastfurnace-space-export-v1` | the canonical bytes of a space export's manifest, by the server's bot key | [protocol/chat.md](../protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2) |
+| `blastfurnace-message-series-v1` | the canonical bytes of a repeating message with `sig` empty, by its author's device | [protocol/chat.md](../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl) |
 | `blastfurnace-machine-offer-v1` | the canonical bytes of a machine's search offer with `sig` empty, by that device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-machine-ask-v1` | the canonical bytes of a question to another of your machines with `sig` empty, by the asking device | [protocol/agents.md](../protocol/agents.md#searching-your-other-machines-machinessearch) |
 | `blastfurnace-machine-job-v1` | the canonical bytes of a job you wrote to yourself with `sig` empty, by the device that wrote it | [protocol/agents.md](../protocol/agents.md#jobs-to-yourself-machinesjobs) |
@@ -282,7 +283,8 @@ specification. It also derives keys and names for its own storage with
 labels nobody else checks (`blastfurnace-file-key-v1`,
 `blastfurnace-file-blob-v1`, `blastfurnace-index-file-v1`,
 `blastfurnace-search-index-v1`, `blastfurnace-counter-customer-v1`,
-`blastfurnace-file-url-v1` for the HMAC key of short-lived file links);
+`blastfurnace-file-url-v1` for the HMAC key of short-lived file links,
+`blastfurnace-client-approval-v1` for that of the links clients approve by);
 they are not part of the protocol either.
 
 These strings separate domains but are not signature contexts. The
@@ -1844,8 +1846,8 @@ docs/protocol/, for features this version doesn't specify) describes works.
 <!-- generated:feature-versions begin -->
 All features are at version 1, except `community.directory`,
 `federation`, `files.attachments`, `forge.merge`, `hub`, `invites`,
-`mail`, `saved`, `scheduled`, `search`, `smelter`, `translate`, `view`,
-`voice` and `workflows` (version 2).
+`mail`, `reminders`, `saved`, `search`, `smelter`, `time`, `translate`,
+`view`, `voice` and `workflows` (version 2) and `scheduled` (version 3).
 <!-- generated:feature-versions end -->
 
 The **core features** are `posts`, `comments` and `tasks`; a server
@@ -1917,9 +1919,10 @@ These features are specified, for now, only in the protocol reference
 `access.areas`, `accounts.hidden`, `acp`, `admin.health`, `admin.keys`,
 `admin.logs`, `admin.settings`, `admin.upkeep`, `agent_transcripts`,
 `agents.outside`, `agents.secret_requests`, `ai.complete`, `ai.lend`,
-`ai.providers`, `apps.mentions`, `apps.queue`, `automod`, `avatars`,
-`basecamp`, `bellows`, `bellows.digest`, `bellows.when_build`,
-`budgets`, `calendar`, `calendar.bookings`, `calendar.free`,
+`ai.providers`, `approvals.clients`, `apps.mentions`, `apps.queue`,
+`automod`, `avatars`, `basecamp`, `bellows`, `bellows.digest`,
+`bellows.when_build`, `boosts`, `budgets`, `calendar`,
+`calendar.bookings`, `calendar.events`, `calendar.free`,
 `calendar.resources`, `calendar.subjects`, `categories`, `changes`,
 `channels`, `channels.inbound`, `code_workspace`, `coderabbit`,
 `coderabbit.cli`, `community`, `community.directory`,
@@ -1930,16 +1933,17 @@ These features are specified, for now, only in the protocol reference
 `files.browse`, `folders`, `forecourt`, `forge.auto_merge`,
 `forge.gitcafe`, `forge.merge`, `forge.priority`, `forge.queue`,
 `forge.radicle`, `forge.releases`, `forge.review`, `forge.stacks`,
-`forge.swarms`, `forge.tasks`, `forge.write`, `forms`, `hosting`,
-`integrations`, `integrations.events`, `keywords`, `library`, `logs`,
-`machines.jobs`, `machines.search`, `mail.asks`, `mcp`, `mcp.changes`,
-`mcp.remote`, `meetings`, `memory`, `mute`, `needs`, `noise`, `pairing`,
-`pins`, `pins.mine`, `portfolios`, `quotas`, `reach`, `receipts`,
-`recurring`, `reminders`, `routing`, `run.chat`, `saved`, `scheduled`,
-`scim`, `search`, `signin.code`, `signin.email`, `signin.mfa`,
-`signin.passkey`, `signin.sso`, `signup.git`, `slack`, `smelter`,
-`sms.send`, `space_export`, `space_hooks.frontierstack`, `spend`,
-`sprints`, `sprints.schedule`, `status`, `t3code`, `tasks.numbers`,
+`forge.swarms`, `forge.tasks`, `forge.write`, `forms`, `gauges`,
+`hills`, `hosting`, `integrations`, `integrations.events`, `keywords`,
+`library`, `logs`, `machines.jobs`, `machines.search`, `mail.asks`,
+`mcp`, `mcp.changes`, `mcp.remote`, `meetings`, `memory`, `mute`,
+`needs`, `noise`, `pairing`, `pins`, `pins.mine`, `portfolios`,
+`quotas`, `reach`, `receipts`, `recurring`, `reminders`, `routing`,
+`run.chat`, `saved`, `scheduled`, `scheduled.repeat`, `scim`, `search`,
+`signin.code`, `signin.email`, `signin.mfa`, `signin.passkey`,
+`signin.sso`, `signup.git`, `slack`, `smelter`, `sms.send`,
+`space_export`, `space_hooks.frontierstack`, `spend`, `sprints`,
+`sprints.schedule`, `status`, `t3code`, `tasks.lists`, `tasks.numbers`,
 `tasks.subtask_rules`, `tasks.triage`, `tasks.versions`, `tasks.views`,
 `teams`, `terminals`, `time`, `tongs`, `tongs.kintone`, `tools`,
 `tools_down`, `translate`, `unfurl`, `usergroups`, `workflows.bellows`,

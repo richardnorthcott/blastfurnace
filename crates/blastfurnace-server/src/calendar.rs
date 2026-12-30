@@ -13,6 +13,7 @@ use crate::{db, library, Server, Shared};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use blastfurnace_engine::ical::{self, Civil, Occurrence};
 use blastfurnace_engine::Store;
+use blastfurnace_proto::repeat::Repeat;
 use blastfurnace_proto::{new_id, now_ms};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
@@ -41,7 +42,7 @@ fn visible(s: &Store, account: &str, space: &str) -> Result<bool> {
     Ok(space.is_empty() || library::member(s, space, account)? || db::is_admin(s, account)?)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct NewEvent {
     #[serde(default)]
     pub space: String,
@@ -58,6 +59,17 @@ pub struct NewEvent {
     pub location: String,
     #[serde(default)]
     pub notes: String,
+    /// When it happens again (feature `calendar.events`): a
+    /// [`Repeat`](blastfurnace_proto::repeat::Repeat) without `time`,
+    /// `time_zone` and `from`, which are the event's own.
+    #[serde(default)]
+    pub repeat: Option<Value>,
+    /// Who it is for: account ids or handles.
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// The post it is talked about on.
+    #[serde(default)]
+    pub post: Option<String>,
 }
 
 fn event_kind() -> String {
@@ -75,7 +87,18 @@ fn check_tz(tz: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn add(s: &Store, account: &str, e: NewEvent) -> Result<Value> {
+/// An event as it is kept, checked.
+struct Kept {
+    title: String,
+    location: String,
+    notes: String,
+    start: Civil,
+    end: Civil,
+    repeat: String,
+    people: String,
+}
+
+fn checked(s: &Store, account: &str, e: &NewEvent) -> Result<Kept> {
     ensure!(
         KINDS.contains(&e.kind.as_str()),
         "invalid: kind is one of {}",
@@ -86,7 +109,7 @@ pub fn add(s: &Store, account: &str, e: NewEvent) -> Result<Value> {
         crate::guard::clean(s, &e.location)?,
         crate::guard::clean(s, &e.notes)?,
     );
-    let title = title.trim();
+    let title = title.trim().to_string();
     ensure!(
         !title.is_empty() && title.chars().count() <= 200,
         "invalid: a title of up to 200 characters"
@@ -116,17 +139,238 @@ pub fn add(s: &Store, account: &str, e: NewEvent) -> Result<Value> {
         },
     };
     ensure!(end >= start, "invalid: it ends before it starts");
+    let repeat = match e.repeat.as_ref().filter(|r| !r.is_null()) {
+        None => String::new(),
+        Some(r) => {
+            let mut r = r.clone();
+            let o = r.as_object_mut().context("invalid: repeat")?;
+            let at = start.text(false);
+            let tz = if e.tz.is_empty() { "UTC" } else { &e.tz };
+            o.insert(
+                "time".into(),
+                json!(if e.all_day { "00:00" } else { &at[11..16] }),
+            );
+            o.insert("time_zone".into(), json!(tz));
+            o.insert("from".into(), json!(at[..10]));
+            let r: Repeat =
+                serde_json::from_value(r).map_err(|e| anyhow!("invalid: repeat: {e}"))?;
+            r.check()?;
+            ensure!(
+                times(&r, start, start.day + 4 * 366, 1)?.first() == Some(&start),
+                "invalid: it starts on a day the repeat leaves out"
+            );
+            serde_json::to_string(&r)?
+        }
+    };
+    ensure!(e.people.len() <= 200, "invalid: at most 200 people");
+    let mut people: Vec<String> = vec![];
+    for p in &e.people {
+        let a = match s.account(p)? {
+            Some(a) => a,
+            None => s
+                .account_by_handle(p.trim_start_matches('@'))?
+                .with_context(|| format!("not found: nobody here is called {p}"))?,
+        };
+        ensure!(
+            e.space.is_empty() || s.role(&e.space, &a.id)?.is_some(),
+            "invalid: @{} isn't in that space",
+            a.handle
+        );
+        if !people.contains(&a.id) {
+            people.push(a.id);
+        }
+    }
+    if let Some(p) = &e.post {
+        in_space(s, p, &e.space)?;
+    }
+    Ok(Kept {
+        title,
+        location,
+        notes,
+        start,
+        end,
+        repeat,
+        people: serde_json::to_string(&people)?,
+    })
+}
+
+fn in_space(s: &Store, post: &str, space: &str) -> Result<()> {
+    let sp: Option<String> = s
+        .conn()
+        .query_row("SELECT space FROM posts WHERE id = ?1", [post], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    ensure!(
+        sp.as_deref() == Some(space),
+        "invalid: that post isn't in the space"
+    );
+    Ok(())
+}
+
+/// When a rule comes round, from `from` to the day `to`, on the wall clock.
+/// The zone doesn't matter to that: it is worked out as if in UTC.
+fn times(r: &Repeat, from: Civil, to: i64, max: usize) -> Result<Vec<Civil>> {
+    let mut r = r.clone();
+    r.time_zone = "UTC".into();
+    let ms = |c: Civil| (c.day * 86_400 + c.secs) * 1000;
+    let all = r.times(ms(from) - 1, (to + 1) * 86_400_000, max)?;
+    Ok(all.into_iter().map(civil_utc).collect())
+}
+
+pub fn add(s: &Store, account: &str, e: NewEvent) -> Result<Value> {
     let id = new_id("ev");
-    s.conn().execute(
-        "INSERT INTO srv_cal_events(id, space, kind, title, start, end, tz, all_day, location, notes, created_by, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-        params![id, e.space, e.kind, title, start.text(e.all_day), end.text(e.all_day), e.tz, e.all_day, location, notes, account, now_ms()],
-    )?;
+    put(s, account, &id, &e, None)?;
     db::audit(s, account, "event_added", &id)?;
     Ok(json!({ "id": id }))
 }
 
-pub fn delete(s: &Store, account: &str, id: &str) -> Result<()> {
+fn put(s: &Store, account: &str, id: &str, e: &NewEvent, origin: Option<&Value>) -> Result<()> {
+    let k = checked(s, account, e)?;
+    s.conn().execute(
+        "INSERT INTO srv_cal_events(id, space, kind, title, start, end, tz, all_day, location, notes, created_by, updated_at, repeat, people, post, origin)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        params![
+            id, e.space, e.kind, k.title, k.start.text(e.all_day), k.end.text(e.all_day), e.tz, e.all_day, k.location,
+            k.notes, account, now_ms(), k.repeat, k.people, e.post, origin.map(Value::to_string)
+        ],
+    )?;
+    Ok(())
+}
+
+/// An event brought from another tool by `account`, an integration in its
+/// space, under an id of its own choice: kept once, nobody is told. `origin`
+/// is `{url?, name?}`, whose it was and where it still is; `skips` are the
+/// days (`YYYY-MM-DD`) a repeating one leaves out.
+pub fn bring(
+    s: &Store,
+    account: &str,
+    id: &str,
+    e: &NewEvent,
+    skips: &[String],
+    origin: &Value,
+) -> Result<bool> {
+    let known: i64 = s.conn().query_row(
+        "SELECT count(*) FROM srv_cal_events WHERE id = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    if known > 0 {
+        return Ok(false);
+    }
+    put(s, account, id, e, Some(origin))?;
+    s.conn().execute(
+        "UPDATE srv_cal_events SET skips = ?2 WHERE id = ?1",
+        params![id, serde_json::to_string(skips)?],
+    )?;
+    Ok(true)
+}
+
+/// An event's id and, for one time of a repeating event, its day.
+fn split_id(id: &str) -> (&str, Option<&str>) {
+    match id.split_once('@') {
+        Some((i, at)) => (i, at.get(..10)),
+        None => (id, None),
+    }
+}
+
+/// Whether the event repeats on that day.
+fn skip(s: &Store, id: &str, day: &str) -> Result<()> {
+    let (repeat, skips): (String, String) = s.conn().query_row(
+        "SELECT repeat, skips FROM srv_cal_events WHERE id = ?1",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let rule: Repeat = serde_json::from_str(&repeat).context("invalid: it doesn't repeat")?;
+    let on = Civil::parse(day).context("invalid: day")?;
+    ensure!(
+        times(
+            &rule,
+            Civil {
+                day: on.day,
+                secs: 0
+            },
+            on.day,
+            2
+        )?
+        .iter()
+        .any(|t| t.day == on.day),
+        "not found: it isn't on {day}"
+    );
+    let mut skips: Vec<String> = serde_json::from_str(&skips).unwrap_or_default();
+    ensure!(
+        !skips.iter().any(|d| d == day),
+        "not found: it isn't on {day}"
+    );
+    skips.push(day.into());
+    s.conn().execute(
+        "UPDATE srv_cal_events SET skips = ?2, updated_at = ?3 WHERE id = ?1",
+        params![id, serde_json::to_string(&skips)?, now_ms()],
+    )?;
+    Ok(())
+}
+
+/// Changes an event: the whole of it, as for [`add`]. With `only`, one time
+/// of a repeating event becomes an event of its own.
+pub fn change(s: &Store, account: &str, id: &str, only: bool, e: &NewEvent) -> Result<Value> {
+    let (id, day) = split_id(id);
+    let space = may_change(s, account, id)?;
+    ensure!(
+        e.space == space,
+        "invalid: an event stays in its space; add it there instead"
+    );
+    if only {
+        let day = day.context("invalid: only goes with one time of a repeating event")?;
+        ensure!(
+            e.repeat.as_ref().is_none_or(Value::is_null),
+            "invalid: one time of an event doesn't repeat"
+        );
+        let new = new_id("ev");
+        put(s, account, &new, e, None)?;
+        skip(s, id, day)?;
+        db::audit(s, account, "event_changed", id)?;
+        return Ok(json!({ "id": new }));
+    }
+    let own: i64 = s.conn().query_row(
+        "SELECT count(*) FROM srv_cal_community WHERE event = ?1",
+        [id],
+        |r| r.get(0),
+    )?;
+    ensure!(
+        own == 0,
+        "invalid: an event people answer can't be changed; cancel it and make a new one"
+    );
+    let k = checked(s, account, e)?;
+    s.conn().execute(
+        "UPDATE srv_cal_events SET kind = ?2, title = ?3, start = ?4, end = ?5, tz = ?6, all_day = ?7, location = ?8,
+                notes = ?9, updated_at = ?10, skips = iif(repeat = ?11, skips, '[]'), repeat = ?11, people = ?12,
+                post = coalesce(?13, post)
+         WHERE id = ?1",
+        params![
+            id, e.kind, k.title, k.start.text(e.all_day), k.end.text(e.all_day), e.tz, e.all_day, k.location, k.notes,
+            now_ms(), k.repeat, k.people, e.post
+        ],
+    )?;
+    db::audit(s, account, "event_changed", id)?;
+    Ok(json!({ "id": id }))
+}
+
+pub fn delete(s: &Store, account: &str, id: &str, only: bool) -> Result<()> {
+    let (id, day) = split_id(id);
+    may_change(s, account, id)?;
+    if only {
+        let day = day.context("invalid: only goes with one time of a repeating event")?;
+        skip(s, id, day)?;
+        return db::audit(s, account, "event_changed", id);
+    }
+    s.conn()
+        .execute("DELETE FROM srv_cal_events WHERE id = ?1", [id])?;
+    community_forget(s, id)?;
+    db::audit(s, account, "event_deleted", id)
+}
+
+/// The space of an event the account may change.
+fn may_change(s: &Store, account: &str, id: &str) -> Result<String> {
     let (by, space): (String, String) = s
         .conn()
         .query_row(
@@ -141,12 +385,66 @@ pub fn delete(s: &Store, account: &str, id: &str) -> Result<()> {
             .is_some_and(|r| matches!(r.as_str(), "owner" | "admin" | "reviewer"));
     ensure!(
         by == account || checker || db::is_admin(s, account)?,
-        "forbidden: only whoever added it, or a checker, can cancel it"
+        "forbidden: only whoever added it, or a checker, can change it"
     );
-    s.conn()
-        .execute("DELETE FROM srv_cal_events WHERE id = ?1", [id])?;
-    community_forget(s, id)?;
-    db::audit(s, account, "event_deleted", id)
+    Ok(space)
+}
+
+/// Every time of an event that touches [lo, hi) as days: its row, or for a
+/// repeating one a copy per time, with an id of its own.
+fn spread(
+    mut v: Value,
+    rule: &str,
+    skips: &str,
+    recur: (&str, i64, i64),
+    lo: i64,
+    hi: i64,
+) -> Vec<Value> {
+    let text = |k: &str| Civil::parse(v[k].as_str().unwrap_or_default());
+    let (Some(start), Some(end)) = (text("start"), text("end")) else {
+        return vec![v];
+    };
+    let secs = |c: Civil| c.day * 86_400 + c.secs;
+    let long = secs(end) - secs(start);
+    let rule = serde_json::from_str::<Repeat>(rule).ok();
+    let all: Vec<Civil> = match &rule {
+        Some(r) => {
+            let first = Civil {
+                day: (lo - long / 86_400 - 1).max(start.day),
+                secs: 0,
+            };
+            times(r, first, hi, 400).unwrap_or_default()
+        }
+        None if !recur.0.is_empty() => occurrences_of(recur.2, recur.0, recur.1)
+            .into_iter()
+            .map(civil_utc)
+            .collect(),
+        None => return vec![v],
+    };
+    if let Some(r) = &rule {
+        v["repeat"] = json!(r);
+    }
+    let (id, all_day) = (v["id"].clone(), v["all_day"] == true);
+    v["event"] = id.clone();
+    let skips: Vec<String> = serde_json::from_str(skips).unwrap_or_default();
+    all.into_iter()
+        .filter_map(|t| {
+            let at = t.text(false);
+            let e = secs(t) + long;
+            let e = Civil {
+                day: e.div_euclid(86_400),
+                secs: e.rem_euclid(86_400),
+            };
+            if t.day >= hi || e.day < lo || skips.iter().any(|d| *d == at[..10]) {
+                return None;
+            }
+            let mut v = v.clone();
+            v["id"] = json!(format!("{}@{}", id.as_str().unwrap_or_default(), &at[..16]));
+            v["start"] = json!(t.text(all_day));
+            v["end"] = json!(e.text(all_day));
+            Some(v)
+        })
+        .collect()
 }
 
 /// Every event the account can see that touches the days [from, from + days).
@@ -173,20 +471,36 @@ pub fn list(
     );
     let mut out: Vec<Value> = Vec::new();
     let mut q = s.conn().prepare(
-        "SELECT id, space, kind, title, start, end, tz, all_day, location, notes, created_by FROM srv_cal_events
-         WHERE start < ?2 AND end >= ?1 ORDER BY start",
+        "SELECT e.id, e.space, e.kind, e.title, e.start, e.end, e.tz, e.all_day, e.location, e.notes, e.created_by,
+                e.repeat, e.skips, e.people, coalesce(e.post, c.post), e.origin, coalesce(c.recur, ''), coalesce(c.recur_count, 1),
+                coalesce(c.start_ms, 0)
+         FROM srv_cal_events e LEFT JOIN srv_cal_community c ON c.event = e.id
+         WHERE e.start < ?2 AND (e.end >= ?1 OR e.repeat <> '' OR coalesce(c.recur, '') <> '') ORDER BY e.start",
     )?;
-    let rows: Vec<Value> = q
+    let rows: Vec<Vec<Value>> = q
         .query_map(params![lo, hi], |r| {
-            Ok(json!({
+            let mut v = json!({
                 "id": r.get::<_, String>(0)?, "space": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?,
                 "title": r.get::<_, String>(3)?, "start": r.get::<_, String>(4)?, "end": r.get::<_, String>(5)?,
                 "tz": r.get::<_, String>(6)?, "all_day": r.get::<_, bool>(7)?, "location": r.get::<_, String>(8)?,
                 "notes": r.get::<_, String>(9)?, "created_by": r.get::<_, String>(10)?, "source": "team",
-            }))
+            });
+            let people: Vec<String> = serde_json::from_str(&r.get::<_, String>(13)?).unwrap_or_default();
+            if !people.is_empty() {
+                v["people"] = json!(people);
+            }
+            if let Some(p) = r.get::<_, Option<String>>(14)? {
+                v["post"] = json!(p);
+            }
+            let brought = person_of(r.get(15)?);
+            if !brought.is_null() {
+                v["brought"] = brought;
+            }
+            let (rule, skips, recur): (String, String, String) = (r.get(11)?, r.get(12)?, r.get(16)?);
+            Ok(spread(v, &rule, &skips, (&recur, r.get(17)?, r.get(18)?), from - 1, from + days + 1))
         })?
         .collect::<Result<_, _>>()?;
-    out.extend(rows);
+    out.extend(rows.into_iter().flatten());
     let mut q = s.conn().prepare(
         "SELECT c.uid, f.space, f.name, c.title, c.start, c.end, c.tz, c.all_day, c.location, f.id, f.private, f.person
          FROM srv_cal_cache c JOIN srv_cal_feeds f ON f.id = c.feed
@@ -218,6 +532,15 @@ pub fn list(
         let sp = e["space"].as_str().unwrap_or("");
         if space.is_some_and(|want| want != sp) || !visible(s, account, sp)? {
             continue;
+        }
+        let mut e = e;
+        if let Some(p) = e.get("people").and_then(Value::as_array).cloned() {
+            e["mine"] = json!(p.iter().any(|x| x == account));
+            let p: Vec<_> = p
+                .iter()
+                .filter_map(|x| s.person(x.as_str()?).ok())
+                .collect();
+            e["people"] = json!(p);
         }
         seen.push(e);
     }
@@ -775,6 +1098,8 @@ pub fn community_add(s: &Store, account: &str, e: NewCommunityEvent) -> Result<V
             all_day: false,
             location: where_,
             notes: e.notes.clone(),
+            post: e.post.clone(),
+            ..Default::default()
         },
     )?;
     let id = made["id"].as_str().unwrap_or_default().to_string();

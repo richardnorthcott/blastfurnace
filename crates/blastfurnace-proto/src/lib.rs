@@ -42,7 +42,9 @@ pub mod origin;
 pub mod pairing;
 pub mod perms;
 pub mod policy;
+pub mod progress;
 pub mod projects;
+pub mod repeat;
 pub mod seclog;
 pub mod secrets;
 pub mod signoff;
@@ -1294,6 +1296,125 @@ pub enum Op {
     TimeDelete {
         entry: String,
     },
+    /// Log time already spent (feature `time`, version 2), where a
+    /// [`Op::TimeSet`] can't say it: for someone else in the space, or on
+    /// the space itself, with neither a task nor a post. Sent again, it
+    /// changes the entry.
+    TimeAdd {
+        entry: String,
+        /// Whose time it is. Absent: the author's, or with `from` that of
+        /// someone who has no account here.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        started_at: i64,
+        minutes: u32,
+        /// The day it counts for (`YYYY-MM-DD`), when only that is known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        day: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
+    },
+    /// Say a few words about a post or comment (feature `boosts`): a
+    /// reaction in words, at most [`progress::MAX_BOOST`] characters.
+    BoostAdd {
+        boost: String,
+        target: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
+    },
+    /// Take a boost back: one's own, or anyone's with `manage.posts`.
+    BoostRemove {
+        boost: String,
+    },
+    /// Make or change a list of tasks (feature `tasks.lists`). With
+    /// `parent` it is a group inside another list. Removing one leaves its
+    /// tasks in no list.
+    TaskListSet {
+        list: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// `#rrggbb`, or empty.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        color: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero64")]
+        position: i64,
+        /// The post it is talked about on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        archived: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
+    /// Put a task in a list, at a place in its order, or in none.
+    TaskPlace {
+        task: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        list: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero64")]
+        position: i64,
+    },
+    /// Put a piece of the project on the space's hill chart, or take it off
+    /// (feature `hills`): one of a task list, a task or a version.
+    HillSet {
+        item: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        list: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        removed: bool,
+    },
+    /// Move pieces on the hill, 0 (not begun) over 50 (the top) to 100
+    /// (done), and say why. Each move is kept: together they are the
+    /// chart's history. The author sending one again changes its note only.
+    HillMove {
+        update: String,
+        #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+        positions: std::collections::BTreeMap<String, u8>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// The post it is talked about on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
+    },
+    /// Show the space's gauge, or hide it (feature `gauges`; space admins).
+    GaugeSet {
+        on: bool,
+    },
+    /// Say how far along the project is, 0 to 100, and how it is going.
+    /// Each is kept. The author sending one again changes its note only.
+    GaugeMove {
+        update: String,
+        position: u8,
+        #[serde(default)]
+        status: progress::Health,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
+    },
+    /// Take back a gauge update: its author's own, or anyone's with
+    /// `manage.posts`.
+    GaugeRemove {
+        update: String,
+    },
     /// Links two tasks of a space (feature `tasks.numbers`): `related`,
     /// shown on both, or `duplicate`: `task` repeats `other`, and is
     /// closed (cancelled) pointing at it. `remove` takes the link off (a
@@ -1827,6 +1948,15 @@ impl Op {
                 .chain(rules.iter_mut().map(|r| &mut r.label))
                 .collect(),
             Op::TimeSet { note, .. } => vec![note],
+            Op::TimeAdd { note, from, .. }
+            | Op::HillMove { note, from, .. }
+            | Op::GaugeMove { note, from, .. } => std::iter::once(note)
+                .chain(from.iter_mut().map(|f| &mut f.name))
+                .collect(),
+            Op::BoostAdd { text, from, .. } => std::iter::once(text)
+                .chain(from.iter_mut().map(|f| &mut f.name))
+                .collect(),
+            Op::TaskListSet { name, note, .. } => vec![name, note],
             Op::ViewSet { name, filter, .. } => vec![name, &mut filter.text],
             Op::TriageSet { rules, .. } => rules.iter_mut().map(|r| &mut r.text).collect(),
             Op::AnchoringSet { note, .. } => vec![note],
@@ -1906,6 +2036,16 @@ impl Op {
             Op::SignoffPolicySet { .. } => "signoff_policy_set",
             Op::TimeSet { .. } => "time_set",
             Op::TimeDelete { .. } => "time_delete",
+            Op::TimeAdd { .. } => "time_add",
+            Op::BoostAdd { .. } => "boost_add",
+            Op::BoostRemove { .. } => "boost_remove",
+            Op::TaskListSet { .. } => "task_list_set",
+            Op::TaskPlace { .. } => "task_place",
+            Op::HillSet { .. } => "hill_set",
+            Op::HillMove { .. } => "hill_move",
+            Op::GaugeSet { .. } => "gauge_set",
+            Op::GaugeMove { .. } => "gauge_move",
+            Op::GaugeRemove { .. } => "gauge_remove",
             Op::TaskLink { .. } => "task_link",
             Op::ViewSet { .. } => "view_set",
             Op::ViewFollow { .. } => "view_follow",
@@ -1937,6 +2077,8 @@ impl Op {
                 | Op::CommissionReview { .. }
                 | Op::ListSet { .. }
                 | Op::ListItemSet { .. }
+                | Op::TimeAdd { .. }
+                | Op::BoostAdd { .. }
                 | Op::TimeSet { .. }
                 | Op::DocSet { .. }
         )
@@ -2745,6 +2887,124 @@ impl Op {
                 ensure!(note.len() <= 1000, "a note is at most 1000 bytes");
                 Ok(())
             }
+            Op::TimeAdd {
+                entry,
+                person,
+                task,
+                post,
+                started_at,
+                minutes,
+                day,
+                note,
+                from,
+            } => {
+                check_id(entry)?;
+                for id in [person, task, post].into_iter().flatten() {
+                    check_id(id)?;
+                }
+                ensure!(*started_at >= 946_684_800_000, "bad started_at");
+                // Other tools let one entry stand for a week or a month.
+                let most = match from {
+                    Some(_) => progress::MAX_IMPORTED_MINUTES,
+                    None => MAX_TIME_MINUTES,
+                };
+                ensure!((1..=most).contains(minutes), "minutes is 1 to {most}");
+                ensure!(
+                    day.as_deref().is_none_or(progress::is_day),
+                    "a day is YYYY-MM-DD"
+                );
+                ensure!(note.len() <= 1000, "a note is at most 1000 bytes");
+                from.iter().try_for_each(origin::Origin::validate)
+            }
+            Op::BoostAdd {
+                boost,
+                target,
+                text,
+                from,
+            } => {
+                check_id(boost)?;
+                check_id(target)?;
+                // Sealed ones come with their words taken out.
+                ensure!(
+                    text.is_empty() || progress::clean_boost(text)? == *text,
+                    "a boost is one line of plain text"
+                );
+                from.iter().try_for_each(origin::Origin::validate)
+            }
+            Op::BoostRemove { boost } => check_id(boost),
+            Op::TaskListSet {
+                list,
+                name,
+                note,
+                color,
+                parent,
+                post,
+                removed,
+                ..
+            } => {
+                for id in [parent, post].into_iter().flatten().chain([list]) {
+                    check_id(id)?;
+                }
+                ensure!(
+                    *removed || (!name.trim().is_empty() && name.len() <= 200),
+                    "a list needs a name of at most 200 bytes"
+                );
+                ensure!(
+                    note.len() <= progress::MAX_NOTE,
+                    "the description is too long"
+                );
+                ensure!(
+                    color.is_empty()
+                        || (color.len() == 7
+                            && color.starts_with('#')
+                            && color[1..].bytes().all(|b| b.is_ascii_hexdigit())),
+                    "a color is #rrggbb"
+                );
+                ensure!(parent.as_ref() != Some(list), "a list can't be in itself");
+                Ok(())
+            }
+            Op::TaskPlace { task, list, .. } => {
+                check_id(task)?;
+                list.iter().try_for_each(|l| check_id(l))
+            }
+            Op::HillSet {
+                item,
+                task,
+                list,
+                version,
+                ..
+            } => progress::check_item(item, [task, list, version]),
+            Op::HillMove {
+                update,
+                positions,
+                note,
+                post,
+                from,
+            } => {
+                ensure!(
+                    positions.len() <= progress::MAX_ITEMS,
+                    "a hill has at most {} pieces",
+                    progress::MAX_ITEMS
+                );
+                for (item, at) in positions {
+                    check_id(item)?;
+                    ensure!(*at <= 100, "a position is 0 to 100");
+                }
+                progress::check_update(update, note, post.as_deref(), from.as_ref())
+            }
+            Op::GaugeSet { .. } => Ok(()),
+            Op::GaugeMove {
+                update,
+                position,
+                note,
+                post,
+                from,
+                ..
+            } => {
+                ensure!(*position <= 100, "a position is 0 to 100");
+                progress::check_update(update, note, post.as_deref(), from.as_ref())
+            }
+            Op::GaugeRemove { update } => check_id(update),
             Op::TimeDelete { entry } => check_id(entry),
             Op::TaskLink {
                 task, other, link, ..

@@ -901,7 +901,7 @@ fn restore_mute(s: &Store, account: &str, target: &str, prior: &Value) -> Result
     Ok(())
 }
 
-fn set_followed(s: &Store, account: &str, post: &str, on: bool) -> Result<()> {
+pub fn set_followed(s: &Store, account: &str, post: &str, on: bool) -> Result<()> {
     crate::readstate::put(
         s,
         account,

@@ -165,11 +165,28 @@ anyone may add one, such as a teammate's or an outside person's published
 iCal link, and only whoever added it sees its events, finds them in
 search or can remove it; the server's dashboard leaves it out.
 
+**Events that repeat (`calendar.events`).** An event can come round again
+(`repeat`), be for some people (`people`, account ids or handles; its rows
+carry `mine`) and have a post to talk about it on (`post`). `repeat` is
+`{every: day|week|month|year, interval?, days?, month_day?, week?, until?,
+count?}`, at the event's own time in its own zone, so it stays at 9:00 when
+the clocks change: weekdays are `{every: "week", days: ["mon", "tue",
+"wed", "thu", "fri"]}`, the last Friday of a month `{every: "month",
+week: -1, days: ["fri"]}`. A shorter month has a 31st on its last day. The
+event must start on a day the rule has.
+
+`GET /v1/calendar` and the subscription link list each time by itself, with
+`id` as `<event>@<start>` and `event` the event's own id. With `only=true`
+and the id of one time, `DELETE` leaves out that time and `PUT` makes it an
+event of its own; without it, both are about the whole event. Community
+events that repeat are listed the same way.
+
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `GET /v1/calendar?from=2026-12-14&days=14&space=` | `days` 1 to 366 | The events in the window, the team's and the brought-in calendars' (`calendar`) |
-| `POST /v1/calendar/events` | `{title, start: "2026-12-14T09:00", end?, tz?: "Asia/Tokyo", all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?}` | The event (`calendar_add`); it may not end before it starts |
-| `DELETE /v1/calendar/events?id=` | | `{ok: true}` (`calendar_delete`) |
+| `POST /v1/calendar/events` | `{title, start: "2026-12-14T09:00", end?, tz?: "Asia/Tokyo", all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?, repeat?, people?, post?}` | The event (`calendar_add`); it may not end before it starts |
+| `PUT /v1/calendar/events?id=&only=` | All of it, as for `POST` | `{id}` (`calendar_change`) |
+| `DELETE /v1/calendar/events?id=&only=` | | `{ok: true}` (`calendar_delete`) |
 | `GET /v1/calendar/feeds` | | The brought-in calendars, without passwords (`calendars`) |
 | `POST /v1/calendar/feeds` | `{name, kind: ics\|caldav, url, username?, password?, space?, private?, subject?: {kind: person\|room\|vehicle\|other, name, account?}}` | Fetches it at once and answers it with `last_fetch` and `error`. Server admins (Master Smiths); for a space, also its owners and admins; anyone for a `private` one. `https://` (or `webcal://`); only a server admin may add an `http://` address or one on this machine or the local network (`calendar_connect`) |
 | `DELETE /v1/calendar/feeds?id=` | | `{ok: true}` (`calendar_disconnect`) |

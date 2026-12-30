@@ -449,7 +449,7 @@ fn check_answers(def: &FormDef, a: &Map<String, Value>) -> Result<Vec<Answer>> {
 
 /// Stops "@name" in a public answer from mentioning anyone, leaving email
 /// addresses as they are.
-fn defang(t: &str) -> String {
+pub(crate) fn defang(t: &str) -> String {
     let mut out = String::with_capacity(t.len());
     let mut prev: Option<char> = None;
     for c in t.chars() {

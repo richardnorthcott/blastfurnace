@@ -1489,6 +1489,30 @@ locks again after 5 idle minutes. This guards an open, signed-in device.
 It doesn't hide anything from other members, and the library underneath
 is already encrypted. Hardware keys (FIDO2) are not supported yet.
 
+## Client approvals
+
+A client approves a post from a link, without an account
+([protocol/progress.md](protocol/progress.md#client-approvals-approvalsclients)).
+
+- The link holds a random key and is checked against a MAC in constant
+  time; it opens one approval and nothing else. It stands after `#`, so
+  browsers don't send it to the server when the page opens or to other sites
+  as a referrer, and the page sends it in a header.
+- The client sees a copy made when they were asked: title, text and files.
+  Edits, comments and other posts don't reach them. Files come as
+  downloads (`application/octet-stream`), never shown as pages of the
+  server's own origin.
+- **Whoever has the link can answer.** A forwarded mail is enough. The
+  answer is kept as what the holder of the link said, not as a signature;
+  use a sign-off where it must be proven. Copying a link out of the app is
+  kept on record, and `new_link` ends the old one.
+- What a client writes mentions nobody, runs no command and starts no
+  agent; @furnace posts it. Wrong links all get the same 404, and tries are
+  limited.
+- The mail's text, which holds the link, is dropped from the outbox once it
+  has gone. Guests and agents can't ask, and see no approvals. Encrypted
+  spaces have none, as the server would have to read the post.
+
 ## Public pages and webhooks
 
 - The Counter's public page: proof-of-work stamps (HMAC challenge, single

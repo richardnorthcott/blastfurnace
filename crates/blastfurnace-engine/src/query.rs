@@ -146,6 +146,9 @@ pub struct PostCard {
     pub unread_comments: i64,
     pub latest: Vec<CommentPreview>,
     pub reactions: Vec<ReactionSum>,
+    /// What people said of it in a few words (feature `boosts`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boosts: Vec<crate::Boost>,
     pub open_tasks: i64,
     pub active_runs: i64,
     pub branched_from: Option<String>,
@@ -190,6 +193,9 @@ pub struct CommentNode {
     pub copied_from: Option<String>,
     pub unread: bool,
     pub reactions: Vec<ReactionSum>,
+    /// What people said of it in a few words (feature `boosts`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub boosts: Vec<crate::Boost>,
     pub blocks: Vec<Block>,
     /// Replies below the depth limit, opened as a focused view.
     pub hidden_replies: i64,
@@ -569,6 +575,8 @@ impl Store {
                 agent,
                 avatar: Avatar::of(avatar),
             },
+            // `name:` and a name is someone from another tool with no
+            // account here (see `progress.rs`).
             None => Person {
                 id: id.to_string(),
                 handle: id.to_string(),
@@ -642,7 +650,8 @@ impl Store {
             |r| r.get::<_, i64>(0),
         )? > 0;
         let unread_comments: i64 = self.conn.query_row(
-            "SELECT count(*) FROM comments WHERE post = ?1 AND seq > ?2 AND author != ?3 AND deleted = 0",
+            "SELECT count(*) FROM comments WHERE post = ?1 AND seq > ?2 AND author != ?3 AND deleted = 0
+               AND NOT (kind = 'system' AND coalesce(card, '') LIKE '%client_approval%')",
             params![raw.id, seen, viewer],
             |r| r.get(0),
         )?;
@@ -755,6 +764,7 @@ impl Store {
             unread_comments,
             latest,
             reactions: self.reactions(viewer, &raw.id)?,
+            boosts: self.boosts_on(viewer, &raw.id)?,
             heat: self.heat(&raw.id, blastfurnace_proto::now_ms())?,
             open_tasks,
             active_runs,
@@ -1158,6 +1168,7 @@ impl Store {
             comments.push(CommentNode {
                 via: comment_vias.get(&id).cloned(),
                 reactions: self.reactions(viewer, &id)?,
+                boosts: self.boosts_on(viewer, &id)?,
                 blocks: if deleted == 0 {
                     blocks_of(&body)
                 } else {
@@ -1729,6 +1740,7 @@ impl Store {
             let sql = format!(
                 "SELECT DISTINCT x.post, a.name, p.post_type, x.author FROM comments x LEFT JOIN accounts a ON a.id = x.author {unread_join}
                  AND x.parent IS NULL AND p.author = ?1 AND x.author != ?1 AND x.deleted = 0
+                 AND NOT (x.kind = 'system' AND coalesce(x.card, '') LIKE '%client_approval%')
                  AND x.seq > coalesce(r.seen_seq, 0) AND ?2 = ?2"
             );
             let mut st = self.conn.prepare(&sql)?;

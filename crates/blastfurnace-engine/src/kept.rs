@@ -129,6 +129,7 @@ const REPLAY: &str = "replay:";
 const OF_A_SPACE: &[&str] = &[
     "agent_policies",
     "anchoring_switches",
+    "boosts",
     "commission_runs",
     "commissions",
     "emoji",
@@ -136,6 +137,10 @@ const OF_A_SPACE: &[&str] = &[
     "docs",
     "events",
     "field_defs",
+    "gauge_updates",
+    "gauges",
+    "hill_items",
+    "hill_updates",
     "fts",
     "fts_rows",
     "goals",
@@ -159,6 +164,7 @@ const OF_A_SPACE: &[&str] = &[
     "signoffs",
     "sprints",
     "status_defs",
+    "task_lists",
     "tasks",
     "time_entries",
 ];
@@ -178,6 +184,11 @@ const OF_ITS_ROWS: &[(&str, &str, &str)] = &[
     ("branches", "new_post", POSTS),
     ("branches", "from_post", POSTS),
     ("comments", "post", POSTS),
+    (
+        "task_places",
+        "task",
+        "SELECT id FROM tasks WHERE space = ?1",
+    ),
     ("task_deps", "task", "SELECT id FROM tasks WHERE space = ?1"),
     ("list_pins", "list", "SELECT id FROM lists WHERE space = ?1"),
     (

@@ -31,6 +31,7 @@ pub mod budgets;
 pub mod calendar;
 pub mod changes;
 pub mod chat;
+pub mod client_approvals;
 pub mod coderabbit;
 pub mod commissions;
 pub mod community;
@@ -523,7 +524,10 @@ pub fn router(srv: Shared) -> Router {
         .route("/v1/admin/firewall", get(get_firewall).put(put_firewall))
         .route("/v1/admin/ai/providers", get(ai_providers))
         .route("/v1/calendar", get(cal_list))
-        .route("/v1/calendar/events", post(cal_add).delete(cal_delete))
+        .route(
+            "/v1/calendar/events",
+            post(cal_add).put(cal_change).delete(cal_delete),
+        )
         .route(
             "/v1/calendar/feeds",
             get(cal_feeds).post(cal_add_feed).delete(cal_remove_feed),
@@ -553,6 +557,7 @@ pub fn router(srv: Shared) -> Router {
         .merge(routing::routes())
         .merge(reach::routes())
         .merge(forms::routes())
+        .merge(client_approvals::routes())
         .merge(files::routes())
         .merge(attachments::routes())
         .merge(avatars::routes())
@@ -714,6 +719,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("anchoring.receipts", 1),
     ("anchoring.switches", 1),
     ("anchoring.verification", 1),
+    ("approvals.clients", 1),
     ("apps", 1),
     ("apps.commands", 1),
     ("apps.mentions", 1),
@@ -725,10 +731,12 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("bellows", 1),
     ("bellows.digest", 1),
     ("bellows.when_build", 1),
+    ("boosts", 1),
     ("branching", 1),
     ("budgets", 1),
     ("calendar", 1),
     ("calendar.bookings", 1),
+    ("calendar.events", 1),
     ("calendar.free", 1),
     ("calendar.resources", 1),
     ("calendar.subjects", 1),
@@ -789,7 +797,9 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("forge.tasks", 1),
     ("forge.write", 1),
     ("forms", 1),
+    ("gauges", 1),
     ("goals", 1),
+    ("hills", 1),
     ("hosting", 1),
     ("hub", 2),
     ("integrations", 1),
@@ -860,6 +870,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("t3code", 1),
     ("tasks", 1),
     ("tasks.dependencies", 1),
+    ("tasks.lists", 1),
     ("tasks.numbers", 1),
     ("tasks.subtask_rules", 1),
     ("tasks.triage", 1),
@@ -867,7 +878,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("tasks.views", 1),
     ("teams", 1),
     ("terminals", 1),
-    ("time", 1),
+    ("time", 2),
     ("tongs", 1),
     ("tongs.kintone", 1),
     ("tools", 1),
@@ -2288,9 +2299,34 @@ async fn cal_add(
     Ok(Json(out))
 }
 
-async fn cal_delete(State(srv): State<Shared>, h: HeaderMap, Query(q): Query<IdQ>) -> ApiResult {
+/// Which event, and whether only one time of it.
+#[derive(Deserialize)]
+struct CalEventQ {
+    id: String,
+    #[serde(default)]
+    only: bool,
+}
+
+async fn cal_change(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<CalEventQ>,
+    Json(e): Json<calendar::NewEvent>,
+) -> ApiResult {
     let a = auth(&srv, &h).await?;
-    blocking(move || srv.with_store(|s| calendar::delete(s, &a.account, &q.id))).await?;
+    let out =
+        blocking(move || srv.with_store(|s| calendar::change(s, &a.account, &q.id, q.only, &e)))
+            .await?;
+    Ok(Json(out))
+}
+
+async fn cal_delete(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Query(q): Query<CalEventQ>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    blocking(move || srv.with_store(|s| calendar::delete(s, &a.account, &q.id, q.only))).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -2619,6 +2655,7 @@ pub async fn serve_staged(
     tools_down::spawn(srv.clone());
     workflow::spawn(srv.clone());
     daily_reports::spawn(srv.clone());
+    client_approvals::spawn(srv.clone());
     integration_events::spawn(srv.clone());
     routing::spawn(srv.clone());
     files::spawn(srv.clone());
