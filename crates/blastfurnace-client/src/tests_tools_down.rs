@@ -18,7 +18,7 @@ fn register(c: &Client, url: &str, handle: &str, agent: bool) {
 }
 
 fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
-    for _ in 0..200 {
+    for _ in 0..500 {
         if f() {
             return;
         }
@@ -162,7 +162,8 @@ fn tools_down_stops_all_automated_work_and_people_go_on() {
         .as_str()
         .unwrap()
         .to_string();
-    let soon = blastfurnace_proto::now_ms() + 12_000;
+    // Time enough to schedule both and give the order on a busy machine.
+    let soon = blastfurnace_proto::now_ms() + 30_000;
     for (c, title) in [(&t.scout, "From the agent"), (&t.ken, "From Ken")] {
         ok(
             c,

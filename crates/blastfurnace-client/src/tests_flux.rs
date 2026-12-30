@@ -865,9 +865,12 @@ fn flux_links_a_space_with_a_buzz_channel() {
         );
     };
     let all_of = |k: u32| -> Vec<_> {
+        // Once each: what the relay refused before sign-in is sent again.
+        let mut seen = std::collections::HashSet::new();
         let all = relay.received();
         all.into_iter()
             .filter(|e| e.kind == k && rot["pubkey"] == e.pubkey.as_str())
+            .filter(|e| seen.insert(e.id.clone()))
             .collect()
     };
     // The new key's announcement.
