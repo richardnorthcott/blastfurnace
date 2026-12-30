@@ -453,7 +453,7 @@ fn defang(t: &str) -> String {
     let mut out = String::with_capacity(t.len());
     let mut prev: Option<char> = None;
     for c in t.chars() {
-        if c == '@' && prev.is_none_or(|p| !p.is_alphanumeric()) {
+        if c == '@' && prev.is_none_or(|p| !blastfurnace_proto::text::joins_at(p)) {
             out.push('＠');
         } else {
             out.push(c);
@@ -1388,5 +1388,7 @@ mod tests {
             defang("hi @aiko, mail ken@example.com"),
             "hi ＠aiko, mail ken@example.com"
         );
+        // Every @ that would mention someone, also after Japanese.
+        assert_eq!(defang("全員@everyoneへ"), "全員＠everyoneへ");
     }
 }

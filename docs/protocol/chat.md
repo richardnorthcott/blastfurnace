@@ -66,6 +66,10 @@ is a picture, text or PDF but is a web page, SVG or XML),
 `too_many_uploads`, `unattached_limit`, `server_disk_full` (503-like
 `busy`), and `encrypted_space` from clients.
 
+**Names need no space before them** in Japanese, Chinese, Korean, Thai and
+other scripts written without spaces: `明日@aikoに` mentions aiko. After any
+other letter or digit an `@` is part of a word, such as an email address.
+
 **Quotes call nobody.** `@handle`, `@everyone` and `@here` on a quoted
 line (one starting with `>`) are not mentions, as in code: passing on
 someone's mail doesn't let its sender call the team.

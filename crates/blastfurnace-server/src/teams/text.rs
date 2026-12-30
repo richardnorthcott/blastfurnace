@@ -549,8 +549,9 @@ fn outside_code(md: &str, mut f: impl FnMut(&str) -> String) -> String {
 /// Teams reads Markdown itself; HTML in the text is made harmless, and
 /// `@handle` of a linked person becomes a mention that reaches them.
 pub fn to_teams(md: &str, people: &HashMap<String, Person>) -> (String, Vec<serde_json::Value>) {
-    static MENTION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(^|[^\w@/])@([a-z0-9][a-z0-9_.-]*)").expect("regex"));
+    static MENTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(^|[^\w@/]|[\p{Han}\p{Hiragana}\p{Katakana}ー\p{Hangul}\p{Thai}])@([a-z0-9][a-z0-9_.-]*)").expect("regex")
+    });
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<([A-Za-z/!?])").expect("regex"));
     let mut entities: Vec<serde_json::Value> = vec![];
     let text = outside_code(md, |part| {

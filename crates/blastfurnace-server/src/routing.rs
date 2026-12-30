@@ -231,17 +231,9 @@ pub fn decisions(s: &Store, viewer: &str, space: &str) -> Result<Value> {
 /// Whether the text tags someone: an @handle of an account, or @here,
 /// @channel, @everyone, @all.
 fn mentions_someone(s: &Store, text: &str) -> Result<bool> {
-    for w in text
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')' | ':' | ';' | '!' | '?'))
-    {
-        let Some(h) = w.strip_prefix('@') else {
-            continue;
-        };
-        let h = h.trim_end_matches(['.', '\'', '"']);
-        if h.is_empty() {
-            continue;
-        }
-        if matches!(h, "here" | "channel" | "everyone" | "all") || s.account_by_handle(h)?.is_some()
+    for h in blastfurnace_proto::text::mentions(text) {
+        if matches!(h.as_str(), "here" | "channel" | "everyone" | "all")
+            || s.account_by_handle(&h)?.is_some()
         {
             return Ok(true);
         }
