@@ -66,6 +66,13 @@ an OAuth 2.1 sign-in link with PKCE (S256) and the `resource` parameter.
 The browser comes back to `GET /v1/mcp/oauth`. Tokens never leave the
 server; they are refreshed there.
 
+Some servers answer `initialize` and `tools/list` to anyone and give the
+401 only to `tools/call`. So the well-known addresses are asked after a
+success too, and metadata whose `resource` is this server's address (or a
+path above it) means the same as a 401. Metadata about anything else on
+that host is ignored. A connection that was kept as one without a sign-in
+is looked at again by `POST …/sign_in`.
+
 **Finishing a sign-in (`signin.code`).** A sign-in link works in any
 browser, so what the provider gives back waits: the page the browser comes
 back to shows a six-digit code and who started the sign-in, and nothing is

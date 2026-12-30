@@ -8,7 +8,9 @@
 
 use crate::acp::run::{work, Outcome};
 use crate::acp::{AcpConfig, AgentConfig};
-use crate::tests::{client, err, ok, start_server, tiny_server, Handler};
+use crate::tests::{
+    client, err, http_get, mock_mcp_that, ok, shown_code, start_server, tiny_server, Handler,
+};
 use crate::tests_acp::{comments, floor_run, node_run, register, result_body, start, until};
 use crate::Client;
 use serde_json::{json, Value};
@@ -642,4 +644,71 @@ fn a_mac_that_goes_away_mid_change_isnt_sent_it_twice() {
     let said = t.said(&r);
     assert!(said.contains("may or may not have been done"), "{said}");
     assert_eq!(did.lock().unwrap().restarts.len(), 1);
+}
+
+/// FrontierStack's connector says hello and lists its tools to anyone, and
+/// wants the sign-in only when a tool is used.
+#[test]
+fn a_server_that_answers_first_and_wants_the_sign_in_later() {
+    let t = team();
+    let add = |at: String| {
+        ok(
+            &t.aiko,
+            json!({"action": "mcp_add", "space": t.space, "name": "FrontierStack", "url": at}),
+        )
+    };
+    let status = |id: &str| -> Value {
+        ok(&t.aiko, json!({"action": "mcp_servers", "space": t.space}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == id)
+            .unwrap()["status"]
+            .clone()
+    };
+    let zones = |id: &str| json!({"action": "mcp_call", "mcp": id, "tool": "zones"});
+    let sign_in = |id: &str, link: &str| {
+        assert!(link.contains("client_id=cid-1"), "{link}");
+        let state = link.split("state=").nth(1).unwrap();
+        let state = state.split('&').next().unwrap().replace("%2E", ".");
+        let said = http_get(format!("{}/v1/mcp/oauth?code=code-1&state={state}", t.url))
+            .unwrap()
+            .text()
+            .unwrap();
+        ok(
+            &t.aiko,
+            json!({"action": "mcp_sign_in", "mcp": id, "code": shown_code(&said)}),
+        );
+        assert_eq!(status(id), "connected");
+        let r = ok(&t.aiko, zones(id));
+        assert_eq!(r["content"][0]["text"], "example.com");
+    };
+
+    let added = add(mock_mcp_that(Some("/mcp")));
+    assert_eq!(added["status"], "needs sign-in", "{added}");
+    let id = added["id"].as_str().unwrap();
+    sign_in(id, added["sign_in"].as_str().unwrap());
+
+    // One that was taken for connected, before this was looked at: the
+    // first tool shows it, and signing in finds out how.
+    {
+        let db = t._dirs.1.path().join("server.db");
+        let s = blastfurnace_engine::Store::open(&db, &[9u8; 32]).unwrap();
+        s.conn()
+            .execute(
+                "UPDATE srv_mcp SET oauth = '{}', secret = '{}', status = 'connected' WHERE id = ?1",
+                [id],
+            )
+            .unwrap();
+    }
+    err(&t.aiko, zones(id));
+    assert_eq!(status(id), "needs sign-in");
+    err(&t.ken, zones(id));
+    err(&t.node, json!({"action": "mcp_sign_in", "mcp": id}));
+    let again = ok(&t.aiko, json!({"action": "mcp_sign_in", "mcp": id}));
+    sign_in(id, again["sign_in"].as_str().unwrap());
+
+    // Metadata about something else there doesn't ask for a sign-in here.
+    let added = add(mock_mcp_that(Some("/mcp-other")));
+    assert_eq!(added["status"], "connected", "{added}");
 }

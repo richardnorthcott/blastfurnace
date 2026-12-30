@@ -1897,6 +1897,13 @@ pub(crate) fn tiny_server(handler: std::sync::Arc<Handler>) -> String {
 /// A remote MCP server that wants OAuth (discovery, registration, PKCE)
 /// and has one tool, `zones`, answering over an event stream.
 fn mock_mcp() -> String {
+    mock_mcp_that(None)
+}
+
+/// The same; with `open`, one that answers everything but the tool without
+/// a sign-in, as FrontierStack's does, and publishes metadata about the
+/// resource at that path of it.
+pub(crate) fn mock_mcp_that(open: Option<&'static str>) -> String {
     let base = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
     let b2 = base.clone();
     let handler: std::sync::Arc<Handler> = std::sync::Arc::new(move |method, path, h, body| {
@@ -1904,9 +1911,9 @@ fn mock_mcp() -> String {
         let j = |v: serde_json::Value| (200, vec![], v.to_string());
         match (method, path.split('?').next().unwrap_or("")) {
             ("GET", "/.well-known/oauth-protected-resource/mcp")
-            | ("GET", "/.well-known/oauth-protected-resource") => {
-                j(json!({"resource": format!("{base}/mcp"), "authorization_servers": [base]}))
-            }
+            | ("GET", "/.well-known/oauth-protected-resource") => j(
+                json!({"resource": format!("{base}{}", open.unwrap_or("/mcp")), "authorization_servers": [base]}),
+            ),
             ("GET", "/.well-known/oauth-authorization-server") => j(json!({
                 "issuer": base, "authorization_endpoint": format!("{base}/authorize"),
                 "token_endpoint": format!("{base}/token"), "registration_endpoint": format!("{base}/register"),
@@ -1930,7 +1937,9 @@ fn mock_mcp() -> String {
                 }
             }
             ("POST", "/mcp") => {
-                if h.get("authorization").map(String::as_str) != Some("Bearer tok-1") {
+                let asks = |m: &str| String::from_utf8_lossy(body).contains(m);
+                let anyone = open.is_some() && !asks("tools/call");
+                if !anyone && h.get("authorization").map(String::as_str) != Some("Bearer tok-1") {
                     return (401, vec![("www-authenticate".into(), format!("Bearer resource_metadata=\"{base}/.well-known/oauth-protected-resource/mcp\""))], "{}".into());
                 }
                 let m: serde_json::Value = serde_json::from_slice(body).unwrap();

@@ -160,6 +160,11 @@ All notable changes are recorded here. The format follows
 - The translations kept for a post or comment are deleted when it is edited
   or deleted. Until now they stayed in the server's database, where nobody
   could ask for them any more.
+- A remote MCP server that answers the first questions to anyone and wants a
+  sign-in only when a tool is used, as FrontierStack's does, said
+  "connected" with nobody signed in, and Sign In couldn't work afterwards.
+  Its published metadata is read now, so it asks for the sign-in when it is
+  added; signing in repairs one that was added before.
 - An @name straight after Japanese, Chinese, Korean or Thai, as in
   明日@aikoに, mentions that person now. Before, only one after a space or
   punctuation did, and nobody was told.

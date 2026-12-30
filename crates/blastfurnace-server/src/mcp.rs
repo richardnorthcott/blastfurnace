@@ -206,14 +206,14 @@ async fn discover(srv: &Shared, url: &str) -> Result<Option<Value>> {
         .send()
         .await
         .with_context(|| format!("can't reach {url}"))?;
-    if probe.status() != reqwest::StatusCode::UNAUTHORIZED {
-        ensure!(
-            probe.status().is_success(),
-            "the MCP server answered {}",
-            probe.status()
-        );
-        return Ok(None);
-    }
+    // Some answer this first question to anyone and want the sign-in once a
+    // tool is used. Those say so in their metadata.
+    let open = probe.status() != reqwest::StatusCode::UNAUTHORIZED;
+    ensure!(
+        !open || probe.status().is_success(),
+        "the MCP server answered {}",
+        probe.status()
+    );
     let www = probe
         .headers()
         .get("www-authenticate")
@@ -235,9 +235,15 @@ async fn discover(srv: &Shared, url: &str) -> Result<Option<Value>> {
     let mut prm = None;
     for u in prm_urls {
         if let Some(v) = get_json(srv, &u).await {
-            prm = Some(v);
-            break;
+            // Metadata found by guessing may be about something else there.
+            if !open || wants_sign_in(&v, url) {
+                prm = Some(v);
+                break;
+            }
         }
+    }
+    if open && prm.is_none() {
+        return Ok(None);
     }
     // Older servers are their own authorization server.
     let issuer = prm
@@ -256,6 +262,9 @@ async fn discover(srv: &Shared, url: &str) -> Result<Option<Value>> {
             break;
         }
     }
+    if open && asm.is_none() {
+        return Ok(None);
+    }
     let asm = asm.context("the MCP server wants a sign-in but doesn't say how")?;
     let scopes = prm
         .as_ref()
@@ -268,6 +277,84 @@ async fn discover(srv: &Shared, url: &str) -> Result<Option<Value>> {
         "scope": scopes.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "),
         "resource": prm.as_ref().and_then(|p| p["resource"].as_str()).unwrap_or(url),
     })))
+}
+
+/// Whether protected-resource metadata (RFC 9728) is about the MCP server
+/// at `url` and names who signs people in to it.
+fn wants_sign_in(prm: &Value, url: &str) -> bool {
+    let url = url.trim_end_matches('/');
+    let about = prm["resource"].as_str().unwrap_or("").trim_end_matches('/');
+    let ours = !about.is_empty()
+        && url
+            .strip_prefix(about)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    ours && prm["authorization_servers"][0].is_string()
+}
+
+/// This server as a client of the one that signs people in: the ID (and
+/// secret) someone gave, or new ones it registers for.
+async fn as_client(
+    srv: &Shared,
+    oauth: &Value,
+    given: Option<(String, Option<String>)>,
+) -> Result<(String, Option<String>)> {
+    let back = redirect(srv)?;
+    match (given, oauth["register"].as_str()) {
+        (Some(c), _) => Ok(c),
+        (None, Some(at)) => register(srv, at, &back).await,
+        (None, None) => bail!(
+            "this MCP server's sign-in needs a client_id (and client_secret) registered with it"
+        ),
+    }
+}
+
+/// Finds out how to sign in to a server that was taken for one that needs
+/// no sign-in, and keeps it. One that is known already stays as it is.
+async fn learn_sign_in(srv: &Shared, id: &str, account: &str) -> Result<(), ApiError> {
+    let (s2, id2, who) = (srv.clone(), id.to_string(), account.to_string());
+    let (url, oauth): (String, String) = blocking(move || {
+        s2.with_store(|s| {
+            ensure!(
+                can_manage(s, &space_of(s, &id2)?, &who)?,
+                "forbidden: space admins sign in to MCP servers"
+            );
+            Ok(s.conn().query_row(
+                "SELECT url, oauth FROM srv_mcp WHERE id = ?1",
+                [&id2],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+    })
+    .await?;
+    let known: Value = serde_json::from_str(&oauth).map_err(anyhow::Error::from)?;
+    if known["authorize"].is_string() {
+        return Ok(());
+    }
+    let found = discover(srv, &url)
+        .await?
+        .context("invalid: this MCP server has no sign-in; it takes a token, or nothing")?;
+    let (client, client_secret) = as_client(srv, &found, None).await?;
+    let (s2, id) = (srv.clone(), id.to_string());
+    blocking(move || {
+        s2.with_store(|s| {
+            let secret: String =
+                s.conn()
+                    .query_row("SELECT secret FROM srv_mcp WHERE id = ?1", [&id], |r| {
+                        r.get(0)
+                    })?;
+            let mut sec: Value = serde_json::from_str(&secret)?;
+            sec["client_id"] = json!(client);
+            if let Some(c) = client_secret {
+                sec["client_secret"] = json!(c);
+            }
+            s.conn().execute(
+                "UPDATE srv_mcp SET oauth = ?2, secret = ?3 WHERE id = ?1",
+                params![id, found.to_string(), sec.to_string()],
+            )?;
+            Ok(())
+        })
+    })
+    .await
 }
 
 /// Registers Blastfurnace as a client (RFC 7591).
@@ -383,14 +470,11 @@ pub async fn add(srv: &Shared, actor: &str, req: AddReq) -> Result<Value> {
         match discover(srv, &req.url).await? {
             None => ("connected", json!({})),
             Some(o) => {
-                let red = redirect(srv)?;
-                let (cid, csec) = match (&req.client_id, o["register"].as_str()) {
-                    (Some(c), _) => (c.clone(), req.client_secret.clone()),
-                    (None, Some(reg)) => register(srv, reg, &red).await?,
-                    (None, None) => bail!(
-                        "this MCP server's sign-in needs a client_id (and client_secret) registered with it"
-                    ),
-                };
+                let given = req
+                    .client_id
+                    .clone()
+                    .map(|c| (c, req.client_secret.clone()));
+                let (cid, csec) = as_client(srv, &o, given).await?;
                 secret["client_id"] = json!(cid);
                 if let Some(cs) = csec {
                     secret["client_secret"] = json!(cs);
@@ -1288,6 +1372,9 @@ async fn sign_in_route(
     let a = auth(&srv, &h).await?;
     let s2 = srv.clone();
     let code = body.and_then(|b| b.0.code);
+    if code.is_none() {
+        learn_sign_in(&srv, &id, &a.account).await?;
+    }
     Ok(Json(
         blocking(move || {
             s2.with_store(|s| {
