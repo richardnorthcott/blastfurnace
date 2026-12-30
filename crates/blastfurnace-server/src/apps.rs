@@ -2641,6 +2641,11 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/app/interactions", get(r_poll))
         .route("/v1/app/posts/{post}", get(r_read_post))
         .route("/v1/app/spaces/{space}/posts", post(r_app_post))
+        .route("/v1/app/scheduled", get(r_app_scheduled))
+        .route(
+            "/v1/app/scheduled/{id}",
+            axum::routing::delete(r_app_unschedule),
+        )
         .route("/v1/interactions/{id}", get(r_interaction))
         .route("/v1/interactions/{id}/reply", post(r_reply))
         .route("/v1/interactions/{id}/followup", post(r_followup))
@@ -2966,6 +2971,21 @@ async fn r_app_post(
         })?;
         let _ = client.call(&json!({"action": "sync"}));
         let mut req = json!({"action": "post", "space": space, "title": b["title"], "body": b["body"].as_str().unwrap_or(""), "card": card});
+        // Later, or again and again (feature `scheduled.repeat`).
+        let repeat = b["repeat"].is_object();
+        if repeat || !b["at"].is_null() || !b["in_minutes"].is_null() {
+            ensure!(
+                files.is_empty(),
+                "invalid: a message with files can't wait; post it now"
+            );
+            req["action"] = json!(if repeat { "schedule_repeat" } else { "schedule" });
+            for k in ["at", "in_minutes", "repeat", "fill", "even_if_unreachable"] {
+                if !b[k].is_null() {
+                    req[k] = b[k].clone();
+                }
+            }
+            return client.call(&req);
+        }
         if !files.is_empty() {
             req["files"] = json!(files);
         }
@@ -2974,6 +2994,54 @@ async fn r_app_post(
     .await?;
     srv.notify_pub();
     Ok(Json(out))
+}
+
+/// What waits to go out for an app, as `scheduled` lists it.
+async fn r_app_scheduled(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
+    app_call(srv, h, json!({"action": "scheduled"})).await
+}
+
+async fn r_app_unschedule(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    app_call(srv, h, json!({"action": "schedule_cancel", "id": id})).await
+}
+
+async fn app_call(srv: Shared, h: HeaderMap, req: Value) -> ApiResult {
+    let a = app_auth(&srv, &h).await?;
+    let out = blocking(move || {
+        let client = srv.with_store(|s| app_client(&srv, s, &a))?;
+        client.call(&req)
+    })
+    .await?;
+    Ok(Json(out))
+}
+
+/// Has the devices of apps with repeating messages sign the next ones, as a
+/// person's own devices do when they sync.
+pub(crate) fn sign_ahead(srv: &Shared) -> Result<()> {
+    let ids: Vec<String> = srv.with_store(|s| {
+        Ok(s.conn()
+            .prepare(
+                "SELECT DISTINCT a.id FROM srv_apps a JOIN srv_scheduled_series x ON x.account = a.account WHERE x.state = 'active'",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    })?;
+    for id in ids {
+        let r = srv
+            .with_store(|s| {
+                let a = get_app(s, &id)?;
+                app_client(srv, s, &a)
+            })
+            .and_then(|c| c.call(&json!({"action": "sync"})));
+        if let Err(e) = r {
+            crate::report!("apps: signing ahead for {id}: {e:#}");
+        }
+    }
+    Ok(())
 }
 
 async fn r_interaction(

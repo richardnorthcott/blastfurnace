@@ -207,7 +207,8 @@ only `/v1/interactions/{id}…`.
 | `POST /v1/interactions/{id}/reply` (either token) | `{text?, final?, files?, card?: {title, fields}, buttons?: [{id?, label, custom_id, confirm?}], ephemeral?}` → `{interaction, message, final}` |
 | `POST /v1/interactions/{id}/followup` (either token) | the same, always a new reply |
 | `GET /v1/app/posts/{post}` | scope `read` |
-| `POST /v1/app/spaces/{space}/posts` `{title, body?, card?, buttons?, files?}` | scope `post` |
+| `POST /v1/app/spaces/{space}/posts` `{title, body?, card?, buttons?, files?}` | scope `post`. With `at` or `in_minutes` it goes out later, with `repeat` (and `fill`) again and again, as in `schedule` and `schedule_repeat`; no files then (feature `scheduled.repeat`) |
+| `GET /v1/app/scheduled`, `DELETE /v1/app/scheduled/{id}` | what of the app's waits or repeats, and ending one |
 
 How replies behave:
 

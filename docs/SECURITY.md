@@ -729,6 +729,22 @@ message belongs to the group's epoch when it is sealed, so one sealed
 hours ahead could be unreadable after a member joins or leaves. If the
 device is off, it goes out late.
 
+A **repeating message** is signed ahead, one event for each time, up to two
+years. That is a lot of trust in one device, so signing the device out
+drops everything it signed. The rule and the words are signed as well, and
+a device signs further events only for a series one of its own account's
+approved devices signed: a server can't get other words or times out of
+it. A server can hold a message back, as it can any other. The words of a
+repeating message are its author's alone until one has gone out; after
+that the space's admins see them in their list too. An admin can pause a
+series but never send, change or restart it in its author's name.
+
+"Still want these to go out?" depends on apps being honest about when a
+person used them (`POST /v1/still-here`). Someone with a signed-in device
+of the author's can keep their messages going, as they can write in the
+author's name anyway; sign the device out, or have a server admin pause
+the person's messages.
+
 ## Mutes, folders and personal settings
 
 Mutes, folders and a person's settings (read receipts, translation

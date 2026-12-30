@@ -51,7 +51,7 @@ fn host_with(url: &str) -> (String, Swaps) {
             return (code, hs, text);
         };
         let swaps = s.lock().unwrap();
-        if let Some(entries) = v["entries"].as_array_mut() {
+        if let Some(entries) = v.get_mut("entries").and_then(Value::as_array_mut) {
             for e in entries {
                 if let Some(x) = e["seq"].as_i64().and_then(|n| swaps.get(&n)) {
                     *e = x.clone();

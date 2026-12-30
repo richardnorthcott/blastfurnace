@@ -560,6 +560,20 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   `scheduled`, `unfurl`. How these line up with Slack and Discord is in
   [PARITY.md](PARITY.md).
 
+- **Messages that repeat.** "Every weekday at 9:00", "the first Monday of
+  the month", a birthday each year: a post, reply or direct message the
+  server sends at that local time with every app closed
+  (`schedule_repeat`). Fill-in words such as `{{month}}` or `{{due.day}}`
+  are written for the day each goes out, in eight languages, and
+  `schedule_preview` shows the next ones first. Change, skip, pause and end
+  them (`schedule_change`, `schedule_skip`, `schedule_pause`,
+  `schedule_cancel`), and see everything that waits in one list
+  (`scheduled`). If nobody hears from their author for three months, they
+  are asked, and then it pauses. Admins see what repeats in their spaces
+  and can pause or take over what others rely on (`schedule_space`,
+  `schedule_take_over`, `schedule_pause_person`). Apps on the server can do
+  the same. Features `scheduled` 3, `scheduled.repeat`.
+
 - **Quieter and tidier.** Mute a space or a thread for yourself, for a
   while or for good; direct mentions still reach you unless you say not
   (`mute`, `unmute`, `mutes`). Your own folders of spaces (`folder`,

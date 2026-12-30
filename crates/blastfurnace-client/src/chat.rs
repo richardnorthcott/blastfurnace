@@ -89,7 +89,7 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             } else if let Some(v) = r.get("remind_at") {
                 b["remind_at"] = match v {
                     Value::Null => Value::Null,
-                    v => json!(when_of(&json!({"at": v}))?),
+                    v => json!(crate::scheduled::when_of(&json!({"at": v}))?),
                 };
             }
             c.post(&sess, "/v1/saved", &b)
@@ -177,24 +177,18 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             refresh_mine(c)?;
             Ok(v)
         }
-        "schedule" => schedule(c, r),
-        "scheduled" => {
-            let sess = c.require_session()?;
-            let mut v = c.get(&sess, "/v1/scheduled", T)?;
-            if let Some(a) = v.as_array_mut() {
-                a.extend(crate::everyday::held_list(c)?);
-                a.sort_by_key(|x| x["at"].as_i64().unwrap_or(0));
-            }
-            Ok(v)
-        }
-        "schedule_cancel" => {
-            let sess = c.require_session()?;
-            let id = st(r, "id")?;
-            if crate::everyday::cancel_held(c, id)? {
-                return Ok(json!({"id": id, "cancelled": true}));
-            }
-            c.delete(&sess, &format!("/v1/scheduled/{}", enc(id)))
-        }
+        "schedule"
+        | "schedule_repeat"
+        | "scheduled"
+        | "schedule_change"
+        | "schedule_skip"
+        | "schedule_cancel"
+        | "schedule_preview"
+        | "schedule_pause"
+        | "schedule_space"
+        | "schedule_take_over"
+        | "schedule_pause_person"
+        | "still_here" => crate::scheduled::action(c, action, r),
         "unfurl" => unfurl(c, r),
         "dm" => dm(c, r),
         "forward" => forward(c, r),
@@ -218,66 +212,6 @@ pub(crate) fn refresh_mine(c: &Client) -> Result<Value> {
         s.meta_set("keywords", &v["keywords"].to_string())
     })?;
     Ok(v)
-}
-
-fn when_of(r: &Value) -> Result<i64> {
-    if let Some(m) = r["in_minutes"].as_f64() {
-        return Ok(now_ms() + (m * 60_000.0) as i64);
-    }
-    match &r["at"] {
-        Value::Number(n) => n.as_i64().context("invalid: at is ms since 1970"),
-        Value::String(s) => blastfurnace_proto::time::parse_rfc3339(s)
-            .map(Ok)
-            .unwrap_or_else(|| s.trim().parse::<i64>())
-            .map_err(|_| anyhow!("invalid: at is ms since 1970 or an RFC 3339 time")),
-        _ => bail!("invalid: give at (a time) or in_minutes"),
-    }
-}
-
-/// Signs a post or comment dated later and gives it to the server to send then.
-fn schedule(c: &Client, r: &Value) -> Result<Value> {
-    let sess = c.require_session()?;
-    let at = when_of(r)?;
-    let (space, op) = match (r["post"].as_str(), r["space"].as_str()) {
-        (Some(post), _) => {
-            let space = c.space_of_target(post)?;
-            (
-                space,
-                Op::CommentCreate {
-                    comment: new_id("c"),
-                    post: post.into(),
-                    parent: r["parent"].as_str().map(str::to_string),
-                    body: st(r, "body")?.to_string(),
-                    comment_kind: CommentKind::Comment,
-                    anchor: None,
-                    card: None,
-                },
-            )
-        }
-        (None, Some(space)) => (
-            space.to_string(),
-            Op::PostCreate {
-                post: new_id("p"),
-                title: st(r, "title")?.trim().to_string(),
-                body: r["body"].as_str().unwrap_or("").to_string(),
-                post_type: match &r["type"] {
-                    Value::Null => PostType::default(),
-                    t => serde_json::from_value(t.clone()).map_err(|_| anyhow!("bad type: {t}"))?,
-                },
-                no_bump: false,
-                card: None,
-            },
-        ),
-        _ => bail!(
-            "invalid: give a space (and title) for a post, or a post (and body) for a comment"
-        ),
-    };
-    // An encrypted space's server can't hold it; this device does.
-    if c.seal_needed(&space)? {
-        return crate::everyday::hold(c, &space, op, at);
-    }
-    let ev = c.sign_at(&space, op, at)?;
-    c.post(&sess, "/v1/scheduled", &json!({"event": ev}))
 }
 
 /// A link's preview, from the server; never asked for in an end-to-end

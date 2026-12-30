@@ -18,12 +18,16 @@
 //!
 //! Reminders are explicit: at a time, on a repeat, or on a condition (no
 //! reply by a time, until the post is resolved, or when the build for a
-//! pull request turns green or red). Cut scope goes on the
+//! pull request turns green or red). They arrive at their time: on their
+//! post, or as a direct message from @furnace when they have none or it
+//! can't write there. In quiet hours only one the person set for
+//! themselves for that very time does; others wait for the digest. Cut scope goes on the
 //! Slag list with a reason. Todos are Blastfurnace's tasks, on posts or comments.
 
 use crate::{db, Server, Shared};
 use anyhow::{bail, ensure, Context, Result};
 use blastfurnace_engine::Store;
+use blastfurnace_proto::repeat::Repeat;
 use blastfurnace_proto::{new_id, now_ms, CommentKind, Op};
 use rusqlite::{params, OptionalExtension};
 use serde::Deserialize;
@@ -400,6 +404,7 @@ pub fn remind(
     every: Option<i64>,
     text: &str,
     forge_ref: Option<&str>,
+    rule: Option<&Repeat>,
 ) -> Result<Value> {
     ensure!(
         matches!(
@@ -408,8 +413,18 @@ pub fn remind(
         ),
         "a reminder is at, repeat, no_reply, until_resolved or when_build"
     );
-    // when_build waits for the forge, not the clock.
-    let at = if kind == "when_build" { WAITING } else { at };
+    ensure!(
+        rule.is_none() || matches!(kind, "repeat" | "until_resolved"),
+        "invalid: a repeat rule goes with repeat or until_resolved"
+    );
+    let at = match (kind, rule) {
+        // when_build waits for the forge, not the clock.
+        ("when_build", _) => WAITING,
+        (_, Some(r)) => r
+            .next(now_ms())?
+            .context("invalid: it has no time to come")?,
+        _ => at,
+    };
     ensure!(
         text.chars().count() <= 500,
         "keep a reminder under 500 characters"
@@ -450,7 +465,7 @@ pub fn remind(
         }
         None => actor.to_string(),
     };
-    if matches!(kind, "repeat" | "until_resolved") {
+    if matches!(kind, "repeat" | "until_resolved") && rule.is_none() {
         let e = every.context("a repeating reminder needs every_minutes")?;
         ensure!(e >= 15, "repeat at most every 15 minutes");
     }
@@ -461,8 +476,8 @@ pub fn remind(
     let id = new_id("rm");
     let text = crate::guard::clean(s, text)?;
     s.conn().execute(
-        "INSERT INTO srv_reminders(id, space, post, comment, account, created_by, kind, at, every_minutes, text, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![id, space, post, comment, account, actor, kind, at, every, text, now_ms()],
+        "INSERT INTO srv_reminders(id, space, post, comment, account, created_by, kind, at, every_minutes, text, created_at, rule) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![id, space, post, comment, account, actor, kind, at, every, text, now_ms(), rule.map(serde_json::to_string).transpose()?],
     )?;
     if kind == "when_build" {
         let r = forge_ref.unwrap_or("").trim().trim_start_matches('@');
@@ -473,6 +488,86 @@ pub fn remind(
         )?;
     }
     Ok(json!({ "id": id }))
+}
+
+/// The column added with `reminders` 2.
+pub fn upgrade(s: &Store) -> Result<()> {
+    let has = s
+        .conn()
+        .prepare("SELECT 1 FROM pragma_table_info('srv_reminders') WHERE name = 'rule'")?
+        .exists([])?;
+    if !has {
+        s.conn()
+            .execute_batch("ALTER TABLE srv_reminders ADD COLUMN rule TEXT")?;
+    }
+    Ok(())
+}
+
+/// Changes the words or the time of a reminder that hasn't gone off for
+/// good: whoever set it. A time makes a repeating one go off once, and a
+/// rule makes one repeat.
+pub fn change_reminder(
+    s: &Store,
+    actor: &str,
+    id: &str,
+    text: Option<&str>,
+    at: Option<i64>,
+    rule: Option<&Repeat>,
+) -> Result<()> {
+    let (by, kind): (String, String) = s
+        .conn()
+        .query_row(
+            "SELECT created_by, kind FROM srv_reminders WHERE id = ?1 AND status = 'active'",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .context("not found")?;
+    ensure!(by == actor, "forbidden: only who set it can change it");
+    ensure!(
+        at.is_none() || rule.is_none(),
+        "invalid: give a time or a repeat rule"
+    );
+    if let Some(t) = text {
+        ensure!(
+            t.chars().count() <= 500,
+            "keep a reminder under 500 characters"
+        );
+        s.conn().execute(
+            "UPDATE srv_reminders SET text = ?2 WHERE id = ?1",
+            params![id, crate::guard::clean(s, t)?],
+        )?;
+    }
+    if at.is_none() && rule.is_none() {
+        return Ok(());
+    }
+    ensure!(
+        kind != "when_build",
+        "invalid: that reminder waits for a build, not a time"
+    );
+    let at = match rule {
+        Some(r) => r
+            .next(now_ms())?
+            .context("invalid: it has no time to come")?,
+        None => at.unwrap_or_default(),
+    };
+    ensure!(at > now_ms() - 60_000, "that time has passed");
+    // no_reply and until_resolved keep their condition.
+    let kind = match (kind.as_str(), rule) {
+        ("at" | "no_reply", Some(_)) => "repeat",
+        ("repeat", None) => "at",
+        (k, _) => k,
+    };
+    s.conn().execute(
+        "UPDATE srv_reminders SET at = ?2, kind = ?3, rule = ?4 WHERE id = ?1",
+        params![id, at, kind, rule.map(serde_json::to_string).transpose()?],
+    )?;
+    // Its post's saved item says the same time.
+    s.conn().execute(
+        "UPDATE srv_saved_reminders SET at = ?2 WHERE reminder = ?1",
+        params![id, at],
+    )?;
+    Ok(())
 }
 
 pub fn cancel_reminder(s: &Store, actor: &str, id: &str) -> Result<()> {
@@ -508,6 +603,8 @@ struct Plan {
     level: i64,
     /// Reminders go out whatever the Bellows are set to.
     explicit: bool,
+    /// Goes out at its time even in the person's quiet hours.
+    exact: bool,
 }
 
 /// Work going cold, for every space or charge with the Bellows on.
@@ -576,6 +673,7 @@ fn cold_work(s: &Store, now: i64) -> Result<Vec<Plan>> {
             why: format!("{why} (in “{ptitle}”)"),
             level,
             explicit: false,
+            exact: false,
         });
     }
     // Charges (posts with their own Bellows, or ideas in a driven space) with no open tasks.
@@ -605,6 +703,7 @@ fn cold_work(s: &Store, now: i64) -> Result<Vec<Plan>> {
             why: format!("“{title}” has no tasks yet and is {}; break it into steps, or put it on the Slag list", heat(activity, now)),
             level,
             explicit: false,
+            exact: false,
         });
     }
     Ok(out)
@@ -613,7 +712,7 @@ fn cold_work(s: &Store, now: i64) -> Result<Vec<Plan>> {
 /// Reminders that are due.
 fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
     let mut q = s.conn().prepare(
-        "SELECT id, space, post, account, created_by, kind, at, every_minutes, text, created_at FROM srv_reminders WHERE status = 'active' AND at <= ?1",
+        "SELECT id, space, post, account, created_by, kind, at, every_minutes, text, created_at, rule FROM srv_reminders WHERE status = 'active' AND at <= ?1",
     )?;
     #[allow(clippy::type_complexity)]
     let rows: Vec<(
@@ -627,6 +726,7 @@ fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
         Option<i64>,
         String,
         i64,
+        Option<String>,
     )> = q
         .query_map([now], |r| {
             Ok((
@@ -640,11 +740,13 @@ fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
                 r.get(7)?,
                 r.get(8)?,
                 r.get(9)?,
+                r.get(10)?,
             ))
         })?
         .collect::<Result<_, _>>()?;
     let mut out = vec![];
-    for (id, space, post, account, by, kind, at, every, text, created) in rows {
+    for (id, space, post, account, by, kind, at, every, text, created, rule) in rows {
+        let rule = rule.and_then(|r| serde_json::from_str::<Repeat>(&r).ok());
         let next = |s: &Store, done: bool| -> Result<()> {
             if done {
                 s.conn().execute(
@@ -652,13 +754,16 @@ fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
                     [&id],
                 )?;
             } else {
-                let e = every.unwrap_or(1440) * 60_000;
-                let mut n = at + e;
-                while n <= now {
-                    n += e;
-                }
+                let n = match &rule {
+                    Some(r) => r.next(now)?,
+                    None => {
+                        let e = every.unwrap_or(1440).max(1) * 60_000;
+                        Some(at + e * ((now - at).max(0) / e + 1))
+                    }
+                };
+                // A rule that is over goes off this once more.
                 s.conn().execute(
-                    "UPDATE srv_reminders SET at = ?2, fired = fired + 1 WHERE id = ?1",
+                    "UPDATE srv_reminders SET at = coalesce(?2, at), status = iif(?2 IS NULL, 'done', status), fired = fired + 1 WHERE id = ?1",
                     params![id, n],
                 )?;
             }
@@ -701,6 +806,7 @@ fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
             }
         };
         if fire {
+            let who = account.clone();
             let why = match kind.as_str() {
                 "when_build" => {
                     let outcome: String = s
@@ -731,6 +837,8 @@ fn due_reminders(s: &Store, now: i64) -> Result<Vec<Plan>> {
                 why,
                 level: 2,
                 explicit: true,
+                // Set by the person for that very time, night or not.
+                exact: by == who && matches!(kind.as_str(), "at" | "repeat"),
             });
         }
     }
@@ -758,7 +866,7 @@ impl Server {
     }
 
     fn deliver(&self, s: &mut Store, plans: Vec<Plan>, now: i64) -> Result<Value> {
-        let (mut sent, mut digest, mut held) = (0, 0, 0);
+        let (mut sent, mut messages, mut digest, mut held) = (0, 0, 0, 0);
         for p in plans {
             let me = person(s, &p.account)?;
             // Reminders were asked for, so they go out whatever the Bellows are set to.
@@ -781,10 +889,17 @@ impl Server {
                 held += 1;
                 continue;
             }
-            // Gentle nudges, quiet hours, and spaces @furnace isn't in go to the digest.
+            // Gentle nudges, quiet hours, and spaces @furnace isn't in go to the
+            // digest; a reminder that can't go on its post is a direct message.
+            let awake = p.exact || !quiet(&me, now);
             let in_space = !p.space.is_empty() && s.role(&p.space, &self.bot.account)?.is_some();
-            let to_thread =
-                p.post.is_some() && in_space && !quiet(&me, now) && (level >= 2 || p.explicit);
+            let to_thread = p.post.is_some() && in_space && awake && (level >= 2 || p.explicit);
+            let to_message = p.explicit && !to_thread && awake;
+            let delivered = match (to_thread, to_message) {
+                (true, _) => "thread",
+                (_, true) => "message",
+                _ => "digest",
+            };
             let id = new_id("ng");
             let mut thread_comment = None;
             if to_thread {
@@ -820,15 +935,18 @@ impl Server {
                     },
                 )?;
                 sent += 1;
+            } else if to_message {
+                self.remind_by_message(s, &p)?;
+                messages += 1;
             } else {
                 digest += 1;
             }
             s.conn().execute(
                 "INSERT INTO srv_nudges(id, account, space, post, task, reminder, why, level, delivered, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![id, p.account, p.space, p.post, p.task, p.reminder, p.why, level, if to_thread { "thread" } else { "digest" }, now],
+                params![id, p.account, p.space, p.post, p.task, p.reminder, p.why, level, delivered, now],
             )?;
             // Out on the person's messaging apps too (Tuyeres), outside their quiet hours.
-            if !quiet(&me, now) && (level >= 2 || p.explicit) {
+            if awake && (level >= 2 || p.explicit) {
                 if let Err(e) = crate::tuyeres::nudge(
                     s,
                     &p.account,
@@ -854,7 +972,7 @@ impl Server {
                 },
                 json!({
                     "person": { "id": who.id, "handle": who.handle, "name": who.name, "agent": who.agent },
-                    "nudge": { "id": id, "why": p.why, "level": level_name(level), "delivered": if to_thread { "thread" } else { "digest" } },
+                    "nudge": { "id": id, "why": p.why, "level": level_name(level), "delivered": delivered },
                     "reminder": p.reminder.as_ref().map(|r| json!({ "id": r })),
                     "task": p.task.as_ref().map(|t| json!({ "id": t })),
                     "post_id": p.post,
@@ -864,7 +982,46 @@ impl Server {
         let digests = self.send_digests(s, now)?;
         crate::tuyeres::wake();
         Ok(
-            json!({ "in_thread": sent, "in_digest": digest, "held_by_daily_cap": held, "digests_sent": digests }),
+            json!({ "in_thread": sent, "in_message": messages, "in_digest": digest, "held_by_daily_cap": held, "digests_sent": digests }),
+        )
+    }
+
+    /// A reminder as a direct message from @furnace.
+    fn remind_by_message(&self, s: &mut Store, p: &Plan) -> Result<()> {
+        let who = s.person(&p.account)?;
+        let dm = self.bot_dm(s, &p.account)?;
+        let words = p.why.strip_prefix("reminder: ").unwrap_or(&p.why).trim();
+        let line = words.lines().next().unwrap_or("").trim();
+        let mut title: String = line.chars().take(80).collect();
+        if line.chars().count() > 80 {
+            title.push('…');
+        }
+        let mut body = format!("@{} {words}", who.handle);
+        if let Some(post) = &p.post {
+            let title: String = s
+                .conn()
+                .query_row("SELECT title FROM posts WHERE id = ?1", [post], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .unwrap_or_else(|| "its post".into());
+            // Words of an encrypted space aren't here: they read as sealed.
+            let title = title.replace(['[', ']'], "");
+            body.push_str(&format!("\n\n[{title}](blastfurnace://post/{post})"));
+        }
+        let title = crate::guard::outbound(s, &format!("⏰ {title}"));
+        let body = crate::guard::outbound(s, &body);
+        self.wf_apply(
+            s,
+            &dm,
+            Op::PostCreate {
+                post: new_id("p"),
+                title,
+                body,
+                post_type: Default::default(),
+                no_bump: false,
+                card: None,
+            },
         )
     }
 
@@ -1100,13 +1257,14 @@ pub fn overview(s: &Store, viewer: &str, space: Option<&str>) -> Result<Value> {
         })?
         .collect::<Result<_, _>>()?;
     let mut q = s.conn().prepare(
-        "SELECT id, post, kind, at, every_minutes, text, (SELECT handle FROM accounts WHERE id = r.account) FROM srv_reminders r
+        "SELECT id, post, kind, at, every_minutes, text, (SELECT handle FROM accounts WHERE id = r.account), rule, created_by = ?1 FROM srv_reminders r
          WHERE status = 'active' AND (account = ?1 OR created_by = ?1) ORDER BY at LIMIT 100",
     )?;
     let reminders: Vec<Value> = q
         .query_map([viewer], |r| {
             Ok(json!({ "id": r.get::<_, String>(0)?, "post": r.get::<_, Option<String>>(1)?, "kind": r.get::<_, String>(2)?, "at": r.get::<_, i64>(3)?,
-                       "every_minutes": r.get::<_, Option<i64>>(4)?, "text": r.get::<_, String>(5)?, "for": r.get::<_, Option<String>>(6)? }))
+                       "every_minutes": r.get::<_, Option<i64>>(4)?, "text": r.get::<_, String>(5)?, "for": r.get::<_, Option<String>>(6)?,
+                       "repeat": r.get::<_, Option<String>>(7)?.and_then(|r| serde_json::from_str::<Value>(&r).ok()), "mine": r.get::<_, bool>(8)? }))
         })?
         .collect::<Result<_, _>>()?;
     Ok(
@@ -1204,7 +1362,10 @@ pub fn routes() -> Router<Shared> {
         .route("/v1/bellows/level", put(put_level))
         .route("/v1/bellows/me", put(put_me))
         .route("/v1/bellows/reminders", post(post_reminder))
-        .route("/v1/bellows/reminders/{id}", delete(del_reminder))
+        .route(
+            "/v1/bellows/reminders/{id}",
+            delete(del_reminder).put(put_reminder),
+        )
         .route("/v1/bellows/nudges/{id}", post(post_nudge))
         .route("/v1/bellows/tick", post(post_tick))
         .route("/v1/slag", get(get_slag).post(post_slag))
@@ -1274,7 +1435,39 @@ struct RemB {
     #[serde(rename = "ref")]
     forge_ref: Option<String>,
     every_minutes: Option<i64>,
+    /// A calendar rule, in place of `every_minutes`.
+    repeat: Option<Repeat>,
     text: String,
+}
+
+#[derive(Deserialize)]
+struct RemChangeB {
+    text: Option<String>,
+    at: Option<i64>,
+    repeat: Option<Repeat>,
+}
+
+async fn put_reminder(
+    State(srv): State<Shared>,
+    h: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<RemChangeB>,
+) -> ApiResult {
+    let a = auth(&srv, &h).await?;
+    blocking(move || {
+        srv.with_store(|s| {
+            change_reminder(
+                s,
+                &a.account,
+                &id,
+                b.text.as_deref(),
+                b.at,
+                b.repeat.as_ref(),
+            )
+        })
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 fn at_kind() -> String {
@@ -1297,6 +1490,7 @@ async fn post_reminder(State(srv): State<Shared>, h: HeaderMap, Json(b): Json<Re
                     b.every_minutes,
                     &b.text,
                     b.forge_ref.as_deref(),
+                    b.repeat.as_ref(),
                 )
             })
         })

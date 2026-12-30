@@ -412,6 +412,7 @@ pub fn save(
                 None,
                 &what.chars().take(400).collect::<String>(),
                 None,
+                None,
             )?;
             let id = r["id"].as_str().unwrap_or("").to_string();
             s.conn().execute(

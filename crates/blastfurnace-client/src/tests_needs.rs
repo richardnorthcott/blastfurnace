@@ -18,6 +18,10 @@ const NEED_NO_SERVER: &[(&str, &str)] = &[
         "names a link's service from its address, on this device alone",
     ),
     (
+        "schedule_preview",
+        "worked out on this device; nothing is sent",
+    ),
+    (
         "hosting_teams",
         "a server without the feature is one team, so the list is empty",
     ),

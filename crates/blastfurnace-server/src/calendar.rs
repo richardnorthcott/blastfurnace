@@ -1320,6 +1320,7 @@ pub fn rsvp(s: &Store, account: &str, id: &str, status: &str) -> Result<Value> {
             None,
             &text,
             None,
+            None,
         )?;
         if let Some(rid) = r["id"].as_str() {
             made.push(rid.to_string());

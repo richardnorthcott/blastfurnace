@@ -570,11 +570,24 @@ fn bellows_digest_arrives_as_a_message_from_furnace() {
         json!({"action": "post", "space": space, "title": "Glaze test plan"}),
     );
     let post = p["post"].as_str().unwrap().to_string();
-    // @furnace isn't in this space, so the reminder waits for the digest.
+    // Quiet hours, so this one waits for the digest; one set for a certain
+    // time comes at that time all the same.
+    let now_min = (blastfurnace_proto::now_ms() / 60_000) % 1440;
+    let hm = |m: i64| {
+        format!(
+            "{:02}:{:02}",
+            m.rem_euclid(1440) / 60,
+            m.rem_euclid(1440) % 60
+        )
+    };
+    ok(
+        &aiko,
+        json!({"action": "bellows_me", "quiet_start": hm(now_min - 60), "quiet_end": hm(now_min + 60), "tz_offset": 0}),
+    );
     let at = blastfurnace_proto::now_ms() + 1_000;
     ok(
         &aiko,
-        json!({"action": "remind", "post": post, "text": "check the glaze results", "at": at}),
+        json!({"action": "remind", "post": post, "kind": "until_resolved", "every_minutes": 60, "text": "check the glaze results", "at": at}),
     );
     // Digest hour 0: the digest is due as soon as anything is waiting.
     ok(&aiko, json!({"action": "bellows_me", "digest_hour": 0}));
@@ -4649,14 +4662,16 @@ fn tuyere_setup(url: &str, dir: &tempfile::TempDir) -> (Client, String, String) 
 }
 
 /// A reminder on `post`, fired by a Bellows pass.
-fn fire_reminder(c: &Client, post: &str, text: &str) -> serde_json::Value {
+/// Sets a reminder and lets it fire. The server's own round may be the one
+/// that sends it, so what the tick counts says nothing.
+fn fire_reminder(c: &Client, post: &str, text: &str) {
     let at = blastfurnace_proto::now_ms() + 1_000;
     ok(
         c,
         json!({"action": "remind", "post": post, "text": text, "at": at}),
     );
     std::thread::sleep(std::time::Duration::from_millis(1_300));
-    ok(c, json!({"action": "bellows_tick"}))
+    ok(c, json!({"action": "bellows_tick"}));
 }
 
 #[test]
@@ -5147,8 +5162,7 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
     );
 
     // A reminder goes out on Telegram, with Done and Snooze buttons.
-    let t = fire_reminder(&aiko, &post, "check the glaze results");
-    assert_eq!(t["in_thread"], 1, "{t}");
+    fire_reminder(&aiko, &post, "check the glaze results");
     let msg = wait_for_sent(&sent, "the reminder", |v| {
         v["method"] == "sendMessage"
             && v["body"]["text"]
@@ -5222,8 +5236,8 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
         json!({"action": "set_delivery_prefs", "quiet_start": hm(now_min - 60), "quiet_end": hm(now_min + 60), "tz_offset": 0}),
     );
     let before = sent.lock().unwrap().len();
-    let t = fire_reminder(&aiko, &post, "unload the kiln");
-    assert_eq!(t["in_digest"], 1, "{t}");
+    // The reminder she set comes on its post at its time, but not by Telegram.
+    fire_reminder(&aiko, &post, "unload the kiln");
     std::thread::sleep(std::time::Duration::from_secs(2));
     assert!(
         !sent.lock().unwrap()[before..]
@@ -5237,12 +5251,14 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
 
     // Receipts, newest first.
     let rc = ok(&aiko, json!({"action": "delivery_receipts", "limit": 20}));
-    let reminder = rc
+    let mut reminders = rc
         .as_array()
         .unwrap()
         .iter()
-        .find(|r| r["purpose"] == "reminder")
-        .unwrap();
+        .filter(|r| r["purpose"] == "reminder");
+    // This one waits for the end of the quiet hours.
+    assert_eq!(reminders.next().unwrap()["status"], "queued");
+    let reminder = reminders.next().unwrap();
     assert_eq!(reminder["status"], "sent");
     assert_eq!(reminder["kind"], "telegram");
     let p = ok(&aiko, json!({"action": "delivery_prefs"}));
@@ -5372,8 +5388,7 @@ fn line_checks_signatures_and_turns_quoted_replies_into_comments() {
     assert_eq!(linked["body"]["replyToken"], "rt-m2");
 
     // A reminder is pushed; a quoted reply comments, "snooze 2h" snoozes.
-    let t = fire_reminder(&aiko, &post, "photograph the test tiles");
-    assert_eq!(t["in_thread"], 1, "{t}");
+    fire_reminder(&aiko, &post, "photograph the test tiles");
     let pushed = wait_for_sent(&sent, "the reminder", |v| {
         v["path"] == "/v2/bot/message/push"
             && v["body"]["messages"][0]["text"]

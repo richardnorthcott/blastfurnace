@@ -325,7 +325,14 @@ const OPEN: &[(&[&str], &[&str])] = &[
             "PUT /v1/status",
             "GET /v1/scheduled",
             "POST /v1/scheduled",
+            "PUT /v1/scheduled/{id}",
             "DELETE /v1/scheduled/{id}",
+            "GET /v1/scheduled/series",
+            "POST /v1/scheduled/series",
+            "POST /v1/scheduled/series/{id}/events",
+            "DELETE /v1/scheduled/series/{id}",
+            "PUT /v1/scheduled/series/{id}/paused",
+            "POST /v1/still-here",
             "GET /v1/mutes",
             "PUT /v1/mutes",
             "GET /v1/noise",
@@ -1246,6 +1253,7 @@ const CLOSED: &[&str] = &[
     "GET /v1/spaces/{id}/integrations",
     "PUT /v1/spaces/{id}/integrations",
     "POST /v1/spaces/{id}/posts",
+    "GET /v1/scheduled/spaces/{space}",
     "POST /v1/spaces/{id}/tasks",
 ];
 
