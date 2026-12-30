@@ -100,9 +100,31 @@ pub fn map_sync(v: &Value, me: &str) -> (Vec<InMsg>, Vec<StatusUpdate>, Vec<Stri
     (msgs, sts, invites)
 }
 
+/// Whether a room's joined members are the bot and this person, no more.
+fn only_these(v: &Value, me: &str, person: &str) -> bool {
+    v["joined"].as_object().is_some_and(|j| {
+        me != person && j.len() == 2 && j.contains_key(me) && j.contains_key(person)
+    })
+}
+
 impl Matrix {
     fn url(&self, path: &str) -> String {
         format!("{}/_matrix/client/v3{path}", self.0.base)
+    }
+
+    /// Whether only the bot and this person are in a room. What goes to a
+    /// person must not be read by others, whoever joined since.
+    async fn alone_with(&self, room: &str, person: &str) -> Result<bool> {
+        let v = self
+            .0
+            .send(
+                self.0
+                    .h
+                    .get(self.url(&format!("/rooms/{}/joined_members", enc(room))))
+                    .bearer_auth(self.0.s("access_token")),
+            )
+            .await?;
+        Ok(only_these(&v, self.0.c("user_id"), person))
     }
 }
 
@@ -133,6 +155,10 @@ impl ChannelAdapter for Matrix {
 
     fn send<'a>(&'a self, m: &'a Outgoing) -> Fut<'a, Sent> {
         Box::pin(async move {
+            ensure!(
+                self.alone_with(&m.address, &m.person).await?,
+                "others are in that Matrix room; write to the bot in a room of your own with it"
+            );
             let v = self
                 .0
                 .send(
@@ -187,8 +213,31 @@ impl ChannelAdapter for Matrix {
                     ..Default::default()
                 });
             }
+            // Only what is said to the bot in private is a message to it;
+            // its answers would go where the message came from.
+            let mut private: HashMap<(String, String), bool> = HashMap::new();
+            let mut kept = vec![];
+            for m in msgs {
+                let key = (m.address.clone(), m.user.clone());
+                let ok = match private.get(&key) {
+                    Some(ok) => *ok,
+                    None => {
+                        let ok = match self.alone_with(&m.address, &m.user).await {
+                            Ok(ok) => ok,
+                            // Not answering now: read again next time.
+                            Err(e) if e.to_string().starts_with("retry:") => return Err(e),
+                            Err(_) => false,
+                        };
+                        private.insert(key, ok);
+                        ok
+                    }
+                };
+                if ok {
+                    kept.push(m);
+                }
+            }
             Ok(Polled {
-                messages: msgs,
+                messages: kept,
                 statuses,
                 cursor: next,
             })
@@ -246,5 +295,20 @@ mod tests {
         assert_eq!(s[0].platform_id, "$out1");
         assert_eq!(enc("!dm:example.org"), "%21dm%3Aexample.org");
         assert_eq!(strip_fallback("plain"), "plain");
+    }
+
+    #[test]
+    fn private_is_the_bot_and_the_person_only() {
+        let is = |who: &[&str]| {
+            let j: serde_json::Map<String, Value> =
+                who.iter().map(|w| (w.to_string(), json!({}))).collect();
+            only_these(&json!({ "joined": j }), "@bf:x", "@aiko:x")
+        };
+        assert!(is(&["@bf:x", "@aiko:x"]));
+        assert!(!is(&["@bf:x", "@aiko:x", "@ken:x"]));
+        // Aiko left, and someone else is there.
+        assert!(!is(&["@bf:x", "@ken:x"]));
+        assert!(!is(&["@bf:x"]));
+        assert!(!only_these(&json!({}), "@bf:x", "@aiko:x"));
     }
 }

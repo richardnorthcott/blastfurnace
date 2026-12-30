@@ -499,6 +499,9 @@ pub struct Outgoing {
     /// The outbox id (used as an idempotency key where the platform has one).
     pub id: String,
     pub address: String,
+    /// The platform's id for whoever it is for, for checking that nobody
+    /// else reads the address.
+    pub person: String,
     pub text: String,
     /// (label, data) buttons, for channels that have them.
     pub buttons: Vec<(String, String)>,
@@ -1691,16 +1694,23 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                 Some(r) if r.enabled => r,
                 _ => return Ok(Err(format!("{} is switched off", kind.name()))),
             };
-            let ident: Option<(String, Option<i64>)> = s
+            let ident: Option<(String, Option<i64>, String)> = s
                 .conn()
                 .query_row(
-                    "SELECT address, last_inbound FROM srv_tuyere_identities WHERE id = ?1 AND account = ?2",
+                    "SELECT address, last_inbound, external FROM srv_tuyere_identities WHERE id = ?1 AND account = ?2",
                     params![d.identity, d.account],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()?;
-            let Some((address, last_in)) = ident else {
+            let Some((address, last_in, person)) = ident else {
                 return Ok(Err("unlinked".to_string()));
+            };
+            // On Telegram a person's private chat has their own id. Servers
+            // up to 1.0.7 could keep a group's id here instead.
+            let address = if kind == Kind::Telegram {
+                person.clone()
+            } else {
+                address
             };
             if kind == Kind::NttCpaas {
                 if d.purpose != "urgent" {
@@ -1714,9 +1724,9 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
                 "UPDATE srv_tuyere_outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?2 WHERE id = ?1",
                 params![d.id, now_ms()],
             )?;
-            Ok(Ok((row.adapter(srv), address, last_in)))
+            Ok(Ok((row.adapter(srv), address, last_in, person)))
         })?;
-        let (a, address, last_in) = match ready {
+        let (a, address, last_in, person) = match ready {
             Ok(x) => x,
             Err(reason) => {
                 srv.with_store(|s| fail(s, &d.id, &reason, &d.chain))?;
@@ -1738,6 +1748,7 @@ pub async fn drain(srv: &Shared) -> Result<usize> {
         let out = Outgoing {
             id: d.id.clone(),
             address,
+            person,
             text,
             buttons,
             reply_token: d.reply_token.clone(),

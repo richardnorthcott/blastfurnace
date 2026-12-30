@@ -5263,7 +5263,7 @@ fn apps_text_through_the_provider_for_the_country_and_never_to_a_number_that_sai
 
 #[test]
 fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
-    let (url, _sd) = start_server();
+    let (url, sd) = start_server();
     let dir = tempfile::tempdir().unwrap();
     let (aiko, _space, post) = tuyere_setup(&url, &dir);
 
@@ -5376,6 +5376,15 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
         json!({"update_id": 2, "message": {"message_id": 2, "from": from, "chat": chat, "text": format!("/start {code}")}}),
     );
 
+    // She writes in a group the bot is in too, and did before the update,
+    // when that sent everything there: what goes to her goes to her.
+    set_address(&sd, "-100");
+    update(
+        &secret,
+        json!({"update_id": 20, "message": {"message_id": 1, "from": from, "text": "hello all",
+            "chat": {"id": -100, "type": "supergroup", "title": "Kiln club"}}}),
+    );
+
     // A reminder goes out on Telegram, with Done and Snooze buttons.
     fire_reminder(&aiko, &post, "check the glaze results");
     let msg = wait_for_sent(&sent, "the reminder", |v| {
@@ -5385,6 +5394,7 @@ fn telegram_links_by_code_delivers_nudges_and_takes_replies() {
                 .unwrap()
                 .contains("check the glaze results")
     });
+    assert_eq!(msg["body"]["chat_id"], "4242");
     let buttons = &msg["body"]["reply_markup"]["inline_keyboard"][0];
     assert_eq!(buttons[0]["text"], "Done");
     let done_data = buttons[0]["callback_data"].as_str().unwrap().to_string();
@@ -7248,4 +7258,119 @@ fn kept_mentions_go_with_their_comment_and_at_sign_out() {
         .with_store(|s| s.meta_get(crate::net::KEPT_NOTES))
         .unwrap();
     assert!(kept.is_none());
+}
+
+/// Where a server keeps that messages to the one linked person go.
+fn set_address(server: &tempfile::TempDir, address: &str) {
+    let s = blastfurnace_engine::Store::open(&server.path().join("server.db"), &[9u8; 32]).unwrap();
+    let n = s
+        .conn()
+        .execute("UPDATE srv_tuyere_identities SET address = ?1", [address])
+        .unwrap();
+    assert_eq!(n, 1);
+}
+
+#[test]
+fn on_matrix_only_a_private_room_gets_a_persons_messages() {
+    type Shared<T> = std::sync::Arc<std::sync::Mutex<T>>;
+    let (url, sd) = start_server();
+    let dir = tempfile::tempdir().unwrap();
+    let (aiko, _space, post) = tuyere_setup(&url, &dir);
+    // What each sync brings next: (room, text).
+    let said: Shared<std::collections::VecDeque<(&str, String)>> = Default::default();
+    let sent: Shared<Vec<serde_json::Value>> = Default::default();
+    let (q, s2) = (said.clone(), sent.clone());
+    let hs = tiny_server(std::sync::Arc::new(move |method, path, _h, body| {
+        let v = if path.ends_with("/account/whoami") {
+            json!({"user_id": "@bot:hs"})
+        } else if path.contains("/joined_members") {
+            let mut j = json!({"@bot:hs": {}, "@aiko:hs": {}});
+            if path.contains("all%3Ahs") {
+                j["@ken:hs"] = json!({});
+            }
+            json!({ "joined": j })
+        } else if path.contains("/sync") {
+            let mut v = json!({"next_batch": "n"});
+            let next = path
+                .contains("since=")
+                .then(|| q.lock().unwrap().pop_front());
+            if let Some((room, text)) = next.flatten() {
+                v["rooms"]["join"][room] = json!({"timeline": {"events": [{
+                    "type": "m.room.message", "sender": "@aiko:hs", "event_id": format!("${text}"),
+                    "content": {"msgtype": "m.text", "body": text}}]}});
+            }
+            v
+        } else {
+            assert_eq!(method, "PUT", "{path}");
+            let b: serde_json::Value = serde_json::from_slice(body).unwrap();
+            let v = json!({"path": path, "text": b["body"]});
+            s2.lock().unwrap().push(v);
+            json!({"event_id": "$out"})
+        };
+        (200, vec![], v.to_string())
+    }));
+    ok(
+        &aiko,
+        json!({"action": "set_channel_adapter", "kind": "matrix", "homeserver": hs, "access_token": "t"}),
+    );
+    let code = || {
+        ok(
+            &aiko,
+            json!({"action": "channel_link_code", "kind": "matrix"}),
+        )["code"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        // The server asks every 20 seconds.
+        let start = std::time::Instant::now();
+        while !f() {
+            assert!(
+                start.elapsed().as_secs() < 120,
+                "{what}: {:?}",
+                sent.lock().unwrap()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    };
+    let got = |t: &str| {
+        sent.lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["text"].as_str().is_some_and(|x| x.contains(t)))
+    };
+    let code = code();
+    // A code said in front of others links nobody (the same code, said in
+    // private, still works: it wasn't used up).
+    said.lock().unwrap().push_back(("!all:hs", code.clone()));
+    said.lock()
+        .unwrap()
+        .push_back(("!dm:hs", format!("my code {code}")));
+    until("linked", &|| got("Linked to @aiko"));
+
+    // As a server up to 1.0.7 may have left it: to a room with others.
+    // Nothing goes there; the receipt says why.
+    set_address(&sd, "!all:hs");
+    fire_reminder(&aiko, &post, "call the supplier");
+    until("refused", &|| {
+        let r = ok(&aiko, json!({"action": "delivery_receipts", "limit": 5}));
+        r.as_array().unwrap().iter().any(|r| {
+            r["status"] == "failed" && r["reason"].as_str().unwrap().contains("others are in")
+        })
+    });
+    // A word in the shared room changes nothing; one in private puts it right.
+    said.lock()
+        .unwrap()
+        .push_back(("!all:hs", "hello all".into()));
+    said.lock()
+        .unwrap()
+        .push_back(("!dm:hs", "hello bot".into()));
+    until("answered in private", &|| got("Reply to a message from"));
+    fire_reminder(&aiko, &post, "unload the kiln");
+    until("the reminder", &|| got("unload the kiln"));
+    assert!(!got("call the supplier"));
+    for v in sent.lock().unwrap().iter() {
+        assert!(v["path"].as_str().unwrap().contains("dm%3Ahs"), "{v}");
+    }
 }

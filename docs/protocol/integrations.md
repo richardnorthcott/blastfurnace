@@ -623,6 +623,11 @@ public URL and sorted form fields, auth token); email's
 Each channel is rate-limited (`inbound_per_minute`, then 429). Matrix
 isn't called: the server polls `/sync` every 20 seconds.
 
+Only a private chat with the bot counts. What is written in a Telegram
+group is ignored, and on Matrix so is any room whose joined members aren't
+just the bot and the person; a message due in such a room is `failed` and
+goes to the person's next channel.
+
 An email relay posts `{from, text, subject?, to?, in_reply_to?,
 message_id?}`; the server posts `{from, to, subject, text, message_id,
 reply_to?, headers}` to `send_url`, with `Authorization: Bearer

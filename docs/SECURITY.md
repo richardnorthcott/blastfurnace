@@ -1721,6 +1721,13 @@ A client approves a post from a link, without an account
   haven't linked are ignored (only a valid code is acted on), so a bot
   can't be used to reach the team. Link codes are random, kept only as a
   hash, used once and expire in 15 minutes.
+- What goes to one person is only ever sent where nobody else reads it.
+  Messages written in a Telegram group aren't messages to the bot and
+  never change where its answers go; Telegram messages go to the person's
+  own id. On Matrix the server checks before reading and before sending
+  that the room's joined members are the bot and that person, no more, and
+  otherwise reads nothing and fails over to their next channel. Discord's
+  answers are shown to the person alone.
 - What a channel can approve is deliberately small: done, snooze and "not
   me" on the person's own nudges. Comments are signed by @furnace with a
   card naming the person and channel, since the server holds no key of

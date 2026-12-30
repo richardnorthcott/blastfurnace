@@ -42,8 +42,17 @@ fn pid(chat: &Value, message: &Value) -> String {
     format!("{}:{}", super::sid(chat), super::sid(message))
 }
 
+fn is_group(chat: &Value) -> bool {
+    matches!(chat["type"].as_str(), Some("group" | "supergroup"))
+}
+
 /// Maps one update (a message, or a button press) to an inbound message.
+/// Only from a private chat: an answer goes where the message came from,
+/// and a person's own nudges must never go to a group.
 pub fn map_update(u: &Value) -> Option<(InMsg, Option<String>)> {
+    if is_group(&u["message"]["chat"]) || is_group(&u["callback_query"]["message"]["chat"]) {
+        return None;
+    }
     if let Some(m) = u.get("message").filter(|m| m.is_object()) {
         let from = &m["from"];
         if from["is_bot"].as_bool() == Some(true) {

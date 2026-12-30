@@ -157,6 +157,14 @@ All notable changes are recorded here. The format follows
   macOS, Windows and Linux.
 
 ### Fixed
+- What the server sends one person on Telegram or Matrix (reminders, nudges,
+  digests, mentions and answers) goes only to their private chat with the
+  bot. A message they wrote in a group the bot was also in could redirect
+  it. On Telegram this puts itself right with this update. On Matrix the
+  server now checks that only the bot and the person are in the room before
+  it reads or sends anything; if others are there, the message goes to the
+  person's next channel, and writing to the bot in a room of their own
+  starts it again.
 - The translations kept for a post or comment are deleted when it is edited
   or deleted. Until now they stayed in the server's database, where nobody
   could ask for them any more.
