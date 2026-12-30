@@ -17,6 +17,63 @@ All notable changes are recorded here. The format follows
   a title or a preview. Encrypted spaces take links, not files. Ops
   `doc_set` and `doc_version`; actions `docs`, `doc`, `doc_link`,
   `doc_add`, `doc_edit`, `doc_version_add`, `doc_restore` and `doc_delete`.
+- **A cheaper AI for translation** (feature `translate` 2): the server
+  translates with an AI of its own setting, apart from the one it uses for
+  everything else. Unless an admin chooses otherwise it is the same
+  provider's small, cheap model where one is known. It can also be another
+  provider with its own key, a model on the server itself, or off. Words can
+  be translated before they are sent (`translate_text`), and apps can ask
+  where translation is on (`translate_status`). Code, links and @mentions
+  are never given to the AI, so they come back unchanged; a message with
+  nothing else asks nobody. People who open a thread together pay for one
+  translation, translations have an hourly limit of their own (ten for each
+  AI answer allowed), and one that was cut off for length is an error, not
+  kept. Actions `translate_ai` and `set_translate_ai` for admins.
+- **Hill charts and gauges** (features `hills`, `gauges`): where each piece
+  of a project is, from working out what to do to doing it, and how the
+  whole is going. Updates carry a note, keep their history and can have a
+  post. Guests see the gauge and not the hill.
+- **Task lists** (`tasks.lists`): lists and groups with a name, a note, a
+  colour and an order.
+- **Client approvals** (`approvals.clients`): someone without an account
+  approves a post, or says not yet, from a link in a mail.
+- **Boosts** (`boosts`): up to 16 characters under a post or comment.
+- **Timesheets** (`time` 2): time for a day, on the space itself and for a
+  colleague; entries can be changed. Guests now see only their own time.
+- **Calendar events that repeat** (`calendar.events`), are for some people
+  and have a post, and can be changed, the whole or one time. Repeating
+  community events now show every time on the team calendar, not only the
+  first.
+- **Work brought from another tool** says whose it was and when (`from`),
+  on time, boosts, hill and gauge updates, signed by the integration.
+- **Email through your own mail app** (feature `mail.asks`): from a post or
+  task, ask your mail app (Butter) for a draft, or for an email to send now
+  or at a set time. An agent's run can ask the person it works for. The
+  server passes the request on and shows what became of it; nothing is sent
+  until the person approves it in the mail app. Only the asker and that
+  person see the addresses and the text, which are erased a week after the
+  request closes. Actions `mail_ask`, `mail_asks` and `mail_ask_withdraw`;
+  the mail app reads them with an integration token's new `mail` scope, or a
+  connector sign-in allowed to act outside. Not in encrypted spaces.
+- **Repeating messages** (feature `scheduled.repeat`): a post or comment
+  the server sends again and again at a local time, with every app closed:
+  by day, week, month or year, with intervals, weekdays, "the first
+  Monday", and an end. The author's devices sign each one ahead; the server
+  still never writes for anyone. Fill-in words such as `{{month}}` are
+  written for the day of each, in eight languages. Times can be skipped and
+  a series paused. Without a sign of life from its author for 90 days it
+  asks, tells the admins and pauses. Space admins can pause and take over;
+  server admins can pause everything of one person. Actions
+  `schedule_repeat`, `schedule_preview`, `schedule_skip`, `schedule_pause`,
+  `schedule_space`, `schedule_take_over`, `schedule_pause_person` and
+  `still_here`. Apps can schedule and repeat posts too.
+- **Changing scheduled messages** (`scheduled` 3): `schedule_change` gives a
+  waiting or failed message other words or another time in one step.
+  Messages can wait ten years; for more than 90 days ahead the author says
+  whether it goes out even if they can't be reached. @furnace tells the
+  author about one that failed or went out late.
+- **Reminders by the calendar** (`reminders` 2): `remind` takes the same
+  `repeat` rule, and `remind_change` changes one.
 - **Hidden admins** (feature `accounts.hidden`): a server admin can hide
   their own account from the rest of the team. It leaves the lists of people
   and members, and its online status, and what it wrote is shown as written
@@ -66,6 +123,16 @@ All notable changes are recorded here. The format follows
   serves both, each under its person's own Basecamp sign-in. An account
   limited to areas has them only in its own support desks and communities. See
   [docs/protocol/bellows.md](docs/protocol/bellows.md#daily-reports-daily_reports).
+
+### Fixed
+- The translations kept for a post or comment are deleted when it is edited
+  or deleted. Until now they stayed in the server's database, where nobody
+  could ask for them any more.
+- An @name straight after Japanese, Chinese, Korean or Thai, as in
+  明日@aikoに, mentions that person now. Before, only one after a space or
+  punctuation did, and nobody was told.
+- The web client's links end where the address ends when such text follows it
+  without a space.
 
 ## [1.0.7] - 2026-12-29
 

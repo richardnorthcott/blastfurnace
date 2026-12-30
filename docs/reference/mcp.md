@@ -51,24 +51,24 @@ do what the connection may not do itself.
 <!-- generated:mcp-capabilities begin -->
 | Capability | What it covers | Over MCP | Actions |
 | --- | --- | --- | --- |
-| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 226 |
-| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 66 |
+| `read` | Read posts, threads, people, tasks, runs and files | scoped: always, in the connection's spaces | 239 |
+| `publish` | Post, comment and react | scoped: always, in the connection's spaces | 76 |
 | `report_work` | Report on its own agent runs | scoped: always, in the connection's spaces | 8 |
 | `notes` | Write memory notes and Library documents | scoped: always, in the connection's spaces | 5 |
-| `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 28 |
-| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 36 |
+| `own_settings` | Change your own read marks, follows, mutes and reminders | scoped: always, in the connection's spaces | 30 |
+| `tasks` | Change tasks, sprints, goals, lists and logged time | explicit grant | 47 |
 | `read_code` | Read pull requests, code changes and releases | explicit grant | 13 |
 | `change_code` | Merge, review, close and release code | explicit grant | 7 |
 | `agents` | Start and steer agent runs, sandboxes and workflows | explicit grant | 9 |
-| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 15 |
-| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 121 |
+| `outside` | Send mail to customers and change things in other connected tools | explicit grant | 17 |
+| `manage_space` | Manage spaces: members, roles, moderation, forms, connections and budgets | explicit grant | 123 |
 | `read_files` | Read files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 21 |
 | `write_files` | Write files on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 10 |
 | `control_app` | See and press the controls of the app on this computer | denied; a person may grant it to `blastfurnace mcp` on their own computer, never on a server | 4 |
 | `app_help` | Read the help of the app on this computer | scoped: always, in the connection's spaces | 1 |
 | `commands` | Let this computer run programs for others | denied | 12 |
-| `credentials` | Create, read or change tokens, keys and passwords | denied | 73 |
-| `administrators` | Change the server's settings, keys and administrators | denied | 90 |
+| `credentials` | Create, read or change tokens, keys and passwords | denied | 74 |
+| `administrators` | Change the server's settings, keys and administrators | denied | 93 |
 | `account` | Sign in or out, change devices and invite people | denied | 43 |
 | `person` | Answer in a person's place | denied | 65 |
 <!-- generated:mcp-capabilities end -->
@@ -158,12 +158,33 @@ don't edit by hand.
 | `task_find` | `{key, space?}` | the task a key names (WEB-12, web-12, or #12 / 12 within space) -> the task as tasks lists it, or not found |  | read-only | yes | yes |
 | `task_depend` | `{task, waits_for, lag_days?, remove?}` | make a task wait for another one in its space to finish (lag in days), or stop waiting (remove); loops are refused | `tasks` |  | no | yes |
 | `gantt` | `{space}` | what a Gantt chart needs: tasks (cancelled left out) with start, due, milestone, depends_on, owner, status, late, waiting, version and later (put off), and the space's goals and versions |  | read-only | yes | yes |
+| `task_lists` | `{space?, archived?}` | the task lists of a space (feature tasks.lists), in order, groups after the list they are in: [{id, space, name, note, color, parent, position, post, archived, tasks: {total, done}, hill, created_by, updated_at}]; tasks says which list each task is in (list, list_position) |  | read-only | yes | yes |
+| `task_list_save` | `{list?, space, name, note?, color?, parent?, before?, last?, archived?, discuss?}` | make a task list (space and name) or change one (list; left out keeps, null clears). parent makes it a group inside that list; before (a list) or last: true moves it; color is #rrggbb; discuss: true gives it a post to talk about it on -> {list, post} | `tasks` |  | yes | yes |
+| `task_list_remove` | `{list}` | take a task list away; its tasks stay, in no list | `tasks` |  | no | yes |
+| `task_place` | `{task, list, before?}` | put a task in a list, last or right before another task of it; list: null takes it out | `tasks` |  | no | yes |
+| `hill` | `{space}` | a space's hill chart (feature hills): {space, space_name, items: [{id, kind: list\|task\|version, ref, name, color, position, moved_at, tasks: {total, done}}], updated_at, stale, latest: update\|null, updates}; position is 0 (not begun) over 50 (the top: it is clear what to do) to 100 (done); stale after two weeks without a move; guests are refused |  | read-only | yes | yes |
+| `hills` |  | Every hill chart in your spaces, the freshest first; those not moved for three months are left out |  | read-only | no | yes |
+| `hill_history` | `{space, before?, limit?}` | a hill's moves, newest first: [{id, by, at, note, edited_at, post, comments, dots: [{item, name, position, was}]}]: each has the whole hill as it was then |  | read-only | yes | yes |
+| `hill_track` | `{space, list or task or version, off?}` | put a task list, a task or a version on the hill, or take it off (off: true); put back, it is where it was -> {item, on} | `tasks` |  | yes | yes |
+| `hill_move` | `{space, positions: {item: 0-100}, note?, tell?: [handles], discuss?, title?}` | move pieces of the hill and say why. tell mentions people on a post made for the update, and discuss: true makes that post without telling anyone -> {update, post} | `tasks` |  | yes | yes |
+| `hill_note` | `{update, note?, tell?, discuss?, title?}` | change the note of your own move, or give any move a post to talk about it on (discuss: true) -> {post} | `tasks` |  | no | yes |
+| `gauge` | `{space}` | how the project is going (feature gauges): {space, space_name, on, latest: {id, by, at, position: 0-100, status: on_track\|at_risk\|off_track, note, edited_at, post, comments}\|null, updates} |  | read-only | yes | yes |
+| `gauges` |  | Every gauge in your spaces that says something: off track first, then at risk, then on track |  | read-only | no | yes |
+| `gauge_history` | `{space, before?, limit?}` | a gauge's updates, newest first |  | read-only | yes | yes |
+| `gauge_set` | `{space, on}` | show a space's gauge or hide it (space admins); projects show theirs unless hidden | `tasks` |  | yes | yes |
+| `gauge_move` | `{space, position, status?, note?, tell?, discuss?, title?}` | say how far along the project is and how it is going; tell and discuss as hill_move -> {update, post} | `tasks` |  | yes | yes |
+| `gauge_note` | `{update, note?, tell?, discuss?, title?}` | change the note of your own gauge update (what it says of the project stays), or give any a post to talk about it on -> {post} | `tasks` |  | no | yes |
+| `gauge_remove` | `{update}` | take a gauge update back: your own, or anyone's with manage.posts; the post you made for it goes too while nobody has written on it | `tasks` |  | no | yes |
+| `boost` | `{target, text}` | say up to 16 characters about a post or comment (feature boosts); shown under it with your name, and nobody is notified -> {boost}. Posts and comments list theirs as boosts: [{id, by, at, text, mine}] |  |  | no | yes |
+| `boost_remove` | `{boost}` | take a boost back: your own, or anyone's with manage.posts |  |  | no | yes |
+| `boosts_received` | `{before?, limit?}` | the boosts others gave you, newest first: [{id, by, at, text, space, post, post_title, comment, about}] |  | read-only | no | yes |
 | `time_start` | `{task or post, note?}` | start a timer on a task or post; you have one running at a time, so a running one is stopped first (answered as stopped) | `tasks` |  | no | yes |
 | `time_stop` |  | Stop your running timer; answers {entry, minutes} (rounded, 1 to 1440) | `tasks` |  | no | yes |
-| `time_log` | `{task or post, minutes, at?, note?}` | log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago | `tasks` |  | no | yes |
-| `time_entries` | `{space?, person?, since?, until?}` | time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, minutes, note, running}]; since and until (ms) bound started_at; a running timer counts the minutes so far |  | read-only | yes | yes |
+| `time_log` | `{task or post or space, minutes, at?, day?, person?, note?}` | log time by hand: minutes 1-1440, at (ms) when it began, by default minutes ago, or day (YYYY-MM-DD) when only that matters; on the space itself, for a day or for someone else (person; not a guest) needs feature time 2 | `tasks` |  | no | yes |
+| `time_edit` | `{id, minutes?, at?, day?, person?, task or post or space?, note?}` | change a stopped time entry (left out keeps): your own, one you logged, or anyone's with manage.posts | `tasks` |  | no | yes |
+| `time_entries` | `{space?, person?, task?, post?, since?, until?}` | time entries in your spaces, newest first: [{id, person, task, task_title, post, post_title, space, space_name, started_at, day?, minutes, note, running, logged_by?}]; post is empty for time on the space itself; guests see only their own; since and until (ms) bound started_at; a running timer counts the minutes so far |  | read-only | yes | yes |
 | `time_delete` | `{id}` | delete a time entry: your own, or anyone's with manage.posts in its space | `tasks` |  | no | yes |
-| `time_report` | `{space?, by: person\|task\|space\|day, since, until, utc_offset?}` | minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC |  | read-only | yes | yes |
+| `time_report` | `{space?, person?, by: person\|task\|space\|day, since, until, utc_offset?}` | minutes logged in the range, [{key, label, minutes}]; by task, time on a post without a task is keyed by the post, and time on a space by the space; by day keys are YYYY-MM-DD, utc_offset minutes east of UTC |  | read-only | yes | yes |
 | `workload` | `{space?, since, until}` | per person, [{person, tasks: [{task, title, space, status, due, start, estimate_minutes, planned_minutes, logged_minutes}], planned_minutes, logged_minutes, capacity_minutes}]: each open task's estimate is spread evenly from start to due (only a due date or only a start: all on that day; neither: left out) and the part in the range is planned; logged is time entries in the range; capacity is the weekly capacity scaled to the range, null if unset or offline |  | read-only | yes | yes |
 | `workload_capacity_set` | `{person?, minutes_per_week}` | how many minutes a week someone can work (0-10080, null clears); yourself, or anyone if you're a server admin | `tasks` |  | no | yes |
 | `goal` | `{space or goal, title?, description?, target?, owner?, status?: on_track\|at_risk\|off_track\|done, progress?, archived?}` | make a goal (space and title) or change one (goal; fields left out keep); target in ms; progress 0-100 sets it by hand, null works it out from linked tasks | `tasks` |  | no | yes |
@@ -212,8 +233,9 @@ don't edit by hand.
 | `library_delete` | `{path}` | Maesters only |  | destructive | no | yes |
 | `maesters` |  | Who looks after the Library |  | read-only | no | yes |
 | `calendar` | `{from?: 2026-12-14, days?: 14, space?}` | the team's events and the calendars it brought in |  | read-only | yes | yes |
-| `calendar_add` | `{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?}` |  |  |  | yes | yes |
-| `calendar_delete` | `{id}` |  |  | destructive | no | yes |
+| `calendar_add` | `{title, start: 2026-12-14T09:00, end?, tz?: Asia/Tokyo, all_day?, kind?: gathering\|guildhall\|council\|huddle\|event\|deadline, space?, location?, notes?, repeat?, people?: [handles], post?, discuss?, tell?}` | (repeat, people, post and discuss: feature calendar.events) -> {id, post?}. repeat is {every: day\|week\|month\|year, interval?, days?: [mon..sun], month_day?, week?: 1-4 or -1 for the last, until?: 2027-03-31, count?}; discuss makes a post to talk about it, which mentions people unless tell is false |  |  | yes | yes |
+| `calendar_change` | `{id, only?, ...}` | change an event, giving all of it as for calendar_add; only: true with the id of one time of a repeating event makes that time an event of its own (whoever added it, or a checker) -> {id} |  |  | no | yes |
+| `calendar_delete` | `{id, only?}` | only: true with the id of one time of a repeating event leaves out that time |  | destructive | no | yes |
 | `calendars` |  | Calendars brought in from Google, Outlook, iCloud or a CalDAV server |  | read-only | no | yes |
 | `calendar_disconnect` | `{id}` |  | `manage_space` | destructive | no | yes |
 | `resources` | `{space?}` | (feature calendar.resources): rooms, vehicles and other things people book: [{id, kind: room\|vehicle\|other, name, space, location, capacity, feed, bookable, ics_url}] |  | read-only | yes | yes |
@@ -252,7 +274,8 @@ don't edit by hand.
 | `bellows` | `{space?}` | the Bellows: your setting, each project's level and heat (hot, warm, cooling, cold), charges, today's nudges with why, your reminders |  | read-only | yes | yes |
 | `bellows_set` | `{space or post, level: off\|gentle\|steady\|full}` | how hard Blastfurnace drives a project or a charge (Artisans and space admins; a post's author for their post) | `manage_space` |  | no | yes |
 | `bellows_me` | `{level?, quiet_start?: HH:MM, quiet_end?, digest_hour?, tz_offset?}` | your own Bellows, which caps how hard you're nudged |  |  | no | yes |
-| `remind` | `{text, at? (time) or in_minutes?, post?, comment?, for?: handle, kind?: at\|repeat\|no_reply\|until_resolved\|when_build, every_minutes?, ref?}` | a reminder; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha |  |  | yes | yes |
+| `remind` | `{text, at? (time) or in_minutes?, repeat?: a calendar rule as in schedule_repeat, post?, comment?, for?: handle, kind?: at\|repeat\|no_reply\|until_resolved\|when_build, every_minutes?, ref?}` | a reminder, which the server sends at its time: on the post, or as a direct message from @furnace without one; no_reply fires only if nobody else has replied by then; when_build (on a pull request's post) fires when its CI turns green or red, for ref: the PR (owner/repo#12), a branch or a commit sha |  |  | yes | yes |
+| `remind_change` | `{id, text?, at? \| in_minutes? \| repeat?}` | change the words or the time of a reminder you set (feature reminders 2) |  |  | no | yes |
 | `remind_cancel` | `{id}` |  |  |  | no | yes |
 | `nudge` | `{id, snooze_hours?, not_me?, done?}` | answer a nudge |  |  | no | yes |
 | `channel_identities` |  | Your linked messaging accounts, and the channels you can link: {identities: [{id, kind, external, name, linked_at, last_inbound}], available: [{kind, name}]} |  | read-only | no | yes |
@@ -273,6 +296,9 @@ don't edit by hand.
 | `mail_held` | `{space}` | mail held for moderation (space admins): [{id, from, name, subject, excerpt, spf, dkim, dmarc, at, expires_at, post (the thread it answers), files: [{name, mime, size}], skipped}]; held mail and its files go after 30 days |  | read-only | yes | yes |
 | `mail_moderate` | `{id, accept}` | post held mail as a guest's, with its files (accept: true), or drop it and delete its files | `manage_space` |  | no | yes |
 | `mail_outbox` | `{space, limit?}` | mail the space sent, newest first (space admins): [{id, post, to, subject, purpose: digest\|notification\|email_post\|approval, status: queued\|sent\|failed, reason, attempts, at, updated_at, delivery: null\|{status: delivered\|deferred\|bounced\|complained, code, detail, at}}]; delivery is what the relay reported |  | read-only | yes | yes |
+| `mail_ask` | `{post, to?, cc?, bcc?: [email], subject?, body?, send?, send_at? (ms since 1970), in_reply_to? (a Message-ID), comment?, run?}` | ask your own mail app (Butter) for an email about a post: a draft, or with send: true one ready to send, now or at send_at. Nothing goes out until you approve it there. An agent asks the person its run works for. comment: true puts the sent email on the post, without Bcc -> as an entry of mail_asks |  |  | yes | yes |
+| `mail_asks` | `{post?, space?, open?}` | emails asked of mail apps on a post, or your own: [{id, post, space, run, asker, by_agent, via, person, yours, subject, send, send_at, state: waiting\|draft\|scheduled\|sent\|declined\|failed\|withdrawn\|expired, due_at (when a scheduled one goes out), app, created_at, updated_at, mail?: {to, cc, bcc, body, in_reply_to?, comment}, note?}]. Only who asked and whose mail app it is see mail and note |  | read-only | yes | yes |
+| `mail_ask_withdraw` | `{id}` | take back an email you asked for, or were asked for; one already scheduled is stopped when the mail app next looks -> as an entry of mail_asks |  |  | no | yes |
 | `slag` | `{space?}` | the Slag list: what was cut, and why |  | read-only | yes | yes |
 | `slag_add` | `{space or post, title, reason}` |  |  |  | no | yes |
 | `slag_remove` | `{id}` |  |  |  | no | yes |
@@ -305,6 +331,9 @@ don't edit by hand.
 | `workflow_runs` | `{id}` | the last 50 runs and what each step did |  | read-only | no | yes |
 | `workflow_run` | `{id, post?, input?}` | run it now (space admins) | `agents` |  | yes | yes |
 | `workflow_simulate` | `{id?, space?, workflow?, event?, post?}` | try a saved workflow (id) or a draft (space and workflow) without acting: which conditions match and which steps would run, with their text filled in; without an event, the space's most recent one that fits the trigger (space admins) |  | read-only | yes | yes |
+| `client_approvals` | `{space?, post?, state?: pending\|approved\|declined\|cancelled}` | approvals asked of clients (feature approvals.clients), newest first -> {approvals: [{id, space, post, title, state, round, client: {email, name}, cc, due_at, late, asked_by, asked_at, answered_at, seen_at, mailed_at, link_copied, changed (the post is no longer what the client was shown), notes: [{at, round, who: client\|team, name, what: asked\|again\|approved\|declined\|reply\|cancelled\|copied, text}], brought?: {from, url}}], can_mail}; not for guests or agents |  | read-only | yes | yes |
+| `client_approval_ask` | `{post, email, name?, cc?: [handles], due_at?, lang?: en\|ja, message?}` | ask someone outside the team, who needs no account, to approve a post: they are mailed a link to a page with the post as it is now, where they answer yes or not yet and write back; answers go on the post -> the approval, with mail: sent\|no_mail\|suppressed\|limited (no_mail: get the link with client_approval_do and send it yourself) | `outside` |  | yes | yes |
+| `client_approval_do` | `{id, do: again\|remind\|reply\|cancel\|link\|new_link\|set, text?, due_at?, cc?}` | again shows the client the post as it is now and asks anew; reply writes to them; link answers {link} to send another way (kept on record: whoever has it can answer); new_link ends the old one; set changes the day and who is told | `outside` |  | no | yes |
 | `daily_reports` | `{space?}` | a space's daily reports (feature daily_reports) -> {settings: {on, days, ask_at, due_at, time_zone, who, questions, automatic, language}, can_edit, ai: {set, allowed}, me: {asked, automatic, include, away_until}, today?: {day, post, asked_at, due_at, mine, people: [{person, state: waiting\|sent\|none, how?: person\|automatic\|basecamp, comment}]}, basecamp: {connections, question?: {connection, id, title, project, url, error?}, me: {connected, name?, error?}}}; only space admins see who hasn't sent. Without space: your own open ones -> [{space, space_name, day, post, due_at, ready, automatic}] |  | read-only | yes | yes |
 | `daily_reports_set` | `{space, on?, days?: [mon…sun], ask_at?, due_at?, time_zone?, who?: [handle] (empty: everyone but guests and agents), questions? (up to 5; empty: the standard three), automatic?: whether people may have theirs sent by itself, language?}` | space admins ask people each chosen day what they did; each left out keeps -> as daily_reports | `manage_space` |  | yes | yes |
 | `daily_reports_ask` | `{space}` | space admins ask for today's reports now, not at the set time -> as daily_reports | `manage_space` |  | yes | yes |
@@ -367,9 +396,17 @@ don't edit by hand.
 | `usergroup_delete` | `{handle}` | delete a user group you made (server admins: any) |  |  | no | yes |
 | `keywords` |  | Your notification keywords (feature keywords) |  | read-only | no | yes |
 | `set_keywords` | `{keywords: [words or phrases]}` | new posts and comments with any of them show in Needs you |  |  | no | yes |
-| `schedule` | `{space, title, body?, type? \| post, body, parent?; at (ms or RFC 3339) \| in_minutes}` | sign a post or comment now to go out later; the server sends it then. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled) |  |  | yes | yes |
-| `scheduled` |  | Your scheduled messages: waiting, and sent or failed in the last week, and those held on this device for encrypted spaces: [{id, kind, space, post?, title?, body, at, state: pending\|held\|sent\|failed, error, on_device?}] |  | read-only | yes | yes |
-| `schedule_cancel` | `{id}` | cancel a scheduled message that hasn't gone out |  |  | no | yes |
+| `schedule` | `{space, title, body?, type? \| post, body, parent?; at (ms or RFC 3339) \| in_minutes, even_if_unreachable?}` | sign a post or comment now to go out later, at most ten years; the server sends it then. For more than 90 days ahead say even_if_unreachable: true, or false to send it only if you used the app in the 90 days before. In an encrypted space this device holds it and sends it, sealed, at its first sync after the time ({on_device: true}) (feature scheduled) |  |  | yes | yes |
+| `schedule_repeat` | `{space, title, body?, type? \| post, body, parent?; repeat: {every: day\|week\|month\|year, time: HH:MM, time_zone? (IANA, this device's unless set), interval?: 1-99, days?: [mon…sun] (week), month_day?: 1-31 \| week?: 1-4 or -1 for the last, with one of days (month), from? (YYYY-MM-DD, today unless set), until? (YYYY-MM-DD) \| count?}, fill?: {language: de\|en\|en-GB\|es\|fr\|ja\|ko\|zh, due_day?: 1-31}}` | a post or comment the server sends again and again at that local time, with every app closed; your devices sign it up to two years ahead. With fill, {{month}}, {{month.next}}, {{month.last}}, {{year}}, {{weekday}}, {{day}}, {{date}}, {{occurrence}} and, with a due_day, {{due.month}}, {{due.day}}, {{due.date}} in title and body are written for the day each is planned. It pauses when nobody hears from you for 90 days (still_here), and runs ten years at most without a change (feature scheduled.repeat; not in encrypted spaces) |  |  | yes | yes |
+| `scheduled` |  | Your scheduled messages: waiting, and sent or failed in the last week, those held on this device for encrypted spaces, and repeating ones (ids sr_…): [{id, kind, space, post?, title?, body, at, state: pending\|held\|sent\|failed\|repeating\|paused\|stopped\|ended, paused_by?: author\|admin\|quiet, error, even_if_unreachable?, fill?, runs_until?, on_device?, sent_at?, repeat?, next?: [{at, skipped}], signed_until?, last_at?}] |  | read-only | yes | yes |
+| `schedule_change` | `{id, title?, body?, at? \| in_minutes? \| repeat?, fill?, even_if_unreachable?}` | change a scheduled or repeating message; one that failed, stopped or paused waits again, and a repeating one is renewed, also with nothing but its id (feature scheduled 3) |  |  | no | yes |
+| `schedule_skip` | `{id, at (ms), skip?}` | leave out one time of a repeating message, or with skip: false send it after all (feature scheduled.repeat) |  |  | no | yes |
+| `schedule_preview` | `{title?, body?, repeat, fill?, times?: 3}` | how a repeating message would read the next times, before making it; sends and keeps nothing -> {repeat, next: [{at, title?, body?}], words: {month: January, …}} |  | read-only | no | yes |
+| `schedule_pause` | `{id, paused?: true}` | pause a repeating message, or with paused: false let it go on from its next time; what was skipped isn't sent. Its author, and admins of the space (who can only undo an admin's pause) (feature scheduled.repeat) |  |  | no | yes |
+| `schedule_space` | `{space}` | what repeats in a space, for its admins: as scheduled, with account; words_hidden while one hasn't gone out yet (feature scheduled.repeat) | `manage_space` |  | yes | yes |
+| `schedule_take_over` | `{id, space, title?, body?, repeat?, fill?}` | an admin of the space goes on with someone else's repeating message in their own name; theirs ends and they are told (feature scheduled.repeat) | `manage_space` |  | yes | yes |
+| `still_here` |  | Tells the server that you are using the app, so that your repeating messages go on. An app calls it when a person opens or uses it, never in the background and never for an agent -> {good_until} (feature scheduled.repeat) |  |  | no | yes |
+| `schedule_cancel` | `{id}` | cancel a scheduled message that hasn't gone out, or end a repeating one |  |  | no | yes |
 | `mute` | `{target: space or post, until? (ms) \| in_minutes?, mentions?: true}` | mute a space or post for yourself, the same on every device: it raises nothing in Needs you or off the app, except direct mentions of you unless mentions: false (feature mute) |  |  | no | yes |
 | `unmute` | `{target}` | end a mute |  |  | no | yes |
 | `noise_get` |  | Reduce noise: your setting, the same on every device -> {level: all\|less\|essential, until?, previous?, agents?, bots?, reactions?, threads_i_follow_only?, rules: {source id: mute\|digest\|results_only}, effective: {level, agents, bots, reactions, threads_i_follow_only}, expired, bot_accounts} (feature noise) |  | read-only | no | yes |
@@ -386,7 +423,9 @@ don't edit by hand.
 | `space_category` | `{space, category: id \| null, position?}` | put a space in a category or take it out (manage.space in that space, or a server admin) | `manage_space` |  | yes | yes |
 | `receipts` | `{post \| space}` | who in the space has read a post and how far down its comments: {shown, why?, readers: [{handle, name, upto, upto_kind, all, seen_at}], unread: [handles]}; with space, whether receipts show there (feature receipts) |  | read-only | no | yes |
 | `receipts_set` | `{space, on}` | turn read receipts on or off for a space (manage.space; in a direct message, anyone in it). Off by default, direct messages too; in an encrypted space they show only when every member turned theirs on | `manage_space` |  | yes | yes |
-| `translate` | `{target, to?: language tag (default: your translate_to)}` | a post or comment translated by the server's AI, kept per language -> {text, to, cached, model}; in an encrypted space it isn't asked ({skipped: "e2ee"}); refused where the space turned it off (feature translate) |  | read-only | no | yes |
+| `translate` | `{target, to?: language tag (default: your translate_to)}` | a post or comment translated by the server's AI, kept per language -> {text, to, cached, model, same: it was in that language already, title and body for a post}; code, links and @mentions stay as they are; in an encrypted space it isn't asked ({skipped: "e2ee"}); refused where the space turned it off (feature translate) |  | read-only | no | yes |
+| `translate_text` | `{space, text, to?: language tag (default: your translate_to)}` | words you're about to send to that space, in another language, by the server's AI; nothing is sent or kept -> {text, to, model, same}; in an encrypted space it isn't asked ({skipped: "e2ee"}) (feature translate 2) |  | read-only | yes | yes |
+| `translate_status` | `{}` | whether the server has an AI for translation, and where it can't be used -> {on, model, local: it runs on the server itself, off: [spaces that turned it off], closed: [spaces no server AI may read]} (feature translate 2) |  | read-only | no | yes |
 | `translate_set` | `{space, on}` | let the server's AI translate in this space or not (manage.space) | `manage_space` |  | yes | yes |
 | `space_export` | `{space, scope?: space \| mine}` | start an export: the whole space (manage.space) or your own posts, comments and files (any member) as a ZIP with Markdown, HTML, JSON, the files and a signed bundle -> {export, state} (feature space_export) | `manage_space` |  | yes | yes |
 | `space_exports` | `{export?}` | your exports (or one): [{export, space, scope, state: queued\|running\|done\|failed\|expired, size, digest, download, expires_at}] |  | read-only | no | yes |
@@ -672,24 +711,25 @@ A `tools/call` for one answers "no tool called …".
 `reach_use`, `reauthenticate`, `register`, `remove_forge`,
 `revoke_admin_key`, `revoke_device`, `rotate_admin_key`,
 `run_permission`, `sandbox_connect`, `sandbox_disconnect`,
-`sandbox_update`, `scim_token_create`, `scim_token_remove`,
-`scim_tokens`, `secret_answer`, `secret_decline`, `secret_request`,
-`secret_requests`, `secret_status`, `self_serve_policy`, `server_ai`,
-`server_ai_models`, `server_emoji_add`, `server_restart`,
-`server_update_check`, `server_upkeep`, `set_admin_anchor`,
-`set_admin_settings`, `set_channel_adapter`, `set_firewall`,
-`set_maester`, `set_server_ai`, `settings_restore`, `sign_in`,
-`sign_out`, `signoff_answer`, `signoff_change`, `signup_settings`,
-`skill_pull`, `skills_sync`, `slack_confirm`, `slack_connect`,
-`slack_disconnect`, `slack_link_me`, `slack_people`,
-`space_hook_create`, `space_security`, `spend_price`, `sso_finish`,
-`sso_providers`, `sso_settings`, `sso_start`, `standing_set`,
-`standing_track`, `t3_sign_in`, `teams_confirm`, `teams_connect`,
-`teams_disconnect`, `teams_link_me`, `teams_manifest`, `teams_people`,
-`terminal_allow`, `terminal_close`, `terminal_devices`, `terminal_open`,
-`terminal_read`, `terminal_resize`, `terminal_revoke`, `terminal_write`,
-`terminals`, `tool_projects`, `tool_update`, `tools_down_lift`,
-`tools_down_notice`, `tools_down_order`, `unlock`, `verify_clear`,
+`sandbox_update`, `schedule_pause_person`, `scim_token_create`,
+`scim_token_remove`, `scim_tokens`, `secret_answer`, `secret_decline`,
+`secret_request`, `secret_requests`, `secret_status`,
+`self_serve_policy`, `server_ai`, `server_ai_models`,
+`server_emoji_add`, `server_restart`, `server_update_check`,
+`server_upkeep`, `set_admin_anchor`, `set_admin_settings`,
+`set_channel_adapter`, `set_firewall`, `set_maester`, `set_server_ai`,
+`set_translate_ai`, `settings_restore`, `sign_in`, `sign_out`,
+`signoff_answer`, `signoff_change`, `signup_settings`, `skill_pull`,
+`skills_sync`, `slack_confirm`, `slack_connect`, `slack_disconnect`,
+`slack_link_me`, `slack_people`, `space_hook_create`, `space_security`,
+`spend_price`, `sso_finish`, `sso_providers`, `sso_settings`,
+`sso_start`, `standing_set`, `standing_track`, `t3_sign_in`,
+`teams_confirm`, `teams_connect`, `teams_disconnect`, `teams_link_me`,
+`teams_manifest`, `teams_people`, `terminal_allow`, `terminal_close`,
+`terminal_devices`, `terminal_open`, `terminal_read`, `terminal_resize`,
+`terminal_revoke`, `terminal_write`, `terminals`, `tool_projects`,
+`tool_update`, `tools_down_lift`, `tools_down_notice`,
+`tools_down_order`, `translate_ai`, `unlock`, `verify_clear`,
 `verify_confirm`, `verify_scan`, `voice_settings`, `weld_accept`,
 `weld_decline`, `weld_gateway`, `weld_requests`, `workflow_answer` and
 `worktree_remove`.

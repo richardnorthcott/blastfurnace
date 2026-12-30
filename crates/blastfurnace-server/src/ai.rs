@@ -232,8 +232,8 @@ pub fn has_key(s: &Store) -> Result<bool> {
     Ok(s.meta_get("ai_key")?.is_some_and(|k| !k.is_empty()))
 }
 
-/// Change the setting. `key`: None keeps it, Some("") forgets it.
-pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<()> {
+/// Whether a setting makes sense, and `actor` may choose it.
+pub(crate) fn check(actor: &str, cfg: &AiConfig) -> Result<()> {
     if !known(&cfg.provider) {
         bail!("invalid: provider is off, vibeproxy, claude-code, codex, custom, or one of the API-key providers server_ai_providers lists");
     }
@@ -264,6 +264,12 @@ pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<
         cfg.model.len() <= 200 && cfg.endpoint.len() <= 500,
         "invalid: too long"
     );
+    Ok(())
+}
+
+/// Change the setting. `key`: None keeps it, Some("") forgets it.
+pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<()> {
+    check(actor, cfg)?;
     s.meta_set("ai", &serde_json::to_string(cfg)?)?;
     if let Some(k) = key {
         s.meta_set("ai_key", k.trim())?;
@@ -290,6 +296,8 @@ pub struct Usage {
     pub model: String,
     pub input: i64,
     pub output: i64,
+    /// The answer stopped at the longest one allowed, so its end is missing.
+    pub cut: bool,
 }
 
 /// The model ids an OpenAI-compatible server offers (GET /models).
@@ -478,6 +486,7 @@ async fn complete_cli(cfg: &AiConfig, system: &str, prompt: &str) -> Result<(Str
             },
             input: 0,
             output: 0,
+            cut: false,
         },
     ))
 }
@@ -487,11 +496,24 @@ pub async fn ask(cfg: &AiConfig, key: &str, system: &str, prompt: &str) -> Resul
     complete(cfg, key, system, prompt).await
 }
 
+/// The longest answer asked of Anthropic when nobody says otherwise, in tokens.
+const USUAL_ANSWER: u32 = 2048;
+
 async fn complete(
     cfg: &AiConfig,
     key: &str,
     system: &str,
     prompt: &str,
+) -> Result<(String, Usage)> {
+    complete_up_to(cfg, key, system, prompt, USUAL_ANSWER).await
+}
+
+async fn complete_up_to(
+    cfg: &AiConfig,
+    key: &str,
+    system: &str,
+    prompt: &str,
+    longest: u32,
 ) -> Result<(String, Usage)> {
     let http = crate::hosting::fence(reqwest::Client::builder())
         .timeout(Duration::from_secs(180))
@@ -510,7 +532,7 @@ async fn complete(
                 .post("https://api.anthropic.com/v1/messages")
                 .header("x-api-key", key)
                 .header("anthropic-version", "2023-06-01")
-                .json(&json!({"model": model, "max_tokens": 2048, "system": system, "messages": [{"role": "user", "content": prompt}]}))
+                .json(&json!({"model": model, "max_tokens": longest, "system": system, "messages": [{"role": "user", "content": prompt}]}))
                 .send()
                 .await?;
             let ok = r.status().is_success();
@@ -534,6 +556,7 @@ async fn complete(
                     model: v["model"].as_str().unwrap_or(model).to_string(),
                     input: v["usage"]["input_tokens"].as_i64().unwrap_or(0),
                     output: v["usage"]["output_tokens"].as_i64().unwrap_or(0),
+                    cut: v["stop_reason"] == "max_tokens",
                 },
             ))
         }
@@ -582,6 +605,7 @@ async fn complete(
                     model: v["model"].as_str().unwrap_or(&model).to_string(),
                     input: v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
                     output: v["usage"]["completion_tokens"].as_i64().unwrap_or(0),
+                    cut: v["choices"][0]["finish_reason"] == "length",
                 },
             ))
         }
@@ -872,6 +896,11 @@ pub fn spawn(srv: Shared) {
 }
 
 pub(crate) fn within_limit(account: &str) -> bool {
+    within(account, crate::admin::ai_asks_per_hour())
+}
+
+/// Counts one more in the last hour for `who`, unless that makes more than `most`.
+fn within(who: &str, most: usize) -> bool {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     static SEEN: OnceLock<Mutex<HashMap<String, Vec<i64>>>> = OnceLock::new();
@@ -880,9 +909,9 @@ pub(crate) fn within_limit(account: &str) -> bool {
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let times = seen.entry(account.to_string()).or_default();
+    let times = seen.entry(who.to_string()).or_default();
     times.retain(|t| now - t < 3_600_000);
-    if times.len() >= crate::admin::ai_asks_per_hour() {
+    if times.len() >= most {
         return false;
     }
     times.push(now);
@@ -905,6 +934,48 @@ pub struct AskReq {
 /// prompt and answer pass the secret firewall and land in the encrypted log
 /// and on Spend.
 pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
+    answer_for(srv, account, req, Purpose::Ask).await
+}
+
+/// What the server's AI is asked for: it decides which AI answers, how often
+/// a person may ask, and how long the answer may be.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    Ask,
+    /// The AI for translation (`everyday::translate::ai`).
+    Translation,
+}
+
+impl Purpose {
+    fn ai(self, s: &Store) -> Result<(AiConfig, String)> {
+        match self {
+            Purpose::Ask => Ok((get(s)?, s.meta_get("ai_key")?.unwrap_or_default())),
+            Purpose::Translation => crate::everyday::translate::ai(s),
+        }
+    }
+    /// Reading a long thread asks for many short translations, so those are
+    /// counted apart, ten for each answer allowed.
+    fn count(self, account: &str) -> (String, usize) {
+        let asks = crate::admin::ai_asks_per_hour();
+        match self {
+            Purpose::Ask => (account.to_string(), asks),
+            Purpose::Translation => (format!("translate {account}"), asks * 10),
+        }
+    }
+    fn longest(self, prompt: &str) -> u32 {
+        match self {
+            Purpose::Ask => USUAL_ANSWER,
+            Purpose::Translation => (prompt.len() as u32).clamp(USUAL_ANSWER, 32_000),
+        }
+    }
+}
+
+pub(crate) async fn answer_for(
+    srv: &Shared,
+    account: &str,
+    req: AskReq,
+    purpose: Purpose,
+) -> Result<Value> {
     anyhow::ensure!(
         !req.prompt.trim().is_empty() && req.prompt.len() <= 200_000 && req.system.len() <= 20_000,
         "invalid: prompt is 1 to 200,000 bytes, system up to 20,000"
@@ -914,11 +985,12 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
         s.tools_up()?;
         let me = s.account(&acct)?.context("no such account")?;
         anyhow::ensure!(!me.agent, "forbidden: agents use runs, not ai_complete");
+        let (cfg, key) = purpose.ai(s)?;
         match &space {
             Some(sp) => {
                 anyhow::ensure!(s.role(sp, &acct)?.is_some(), "forbidden: not in that space");
                 crate::e2ee::refuse(s, sp, "the server's AI")?;
-                crate::guard::ai_allowed(s, sp, get(s)?.local())?;
+                crate::guard::ai_allowed(s, sp, cfg.local())?;
             }
             None => {
                 let n: i64 = s.conn().query_row(
@@ -932,29 +1004,32 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
                 );
             }
         }
-        let cfg = get(s)?;
         anyhow::ensure!(
             cfg.enabled(),
             "the server has no AI set; a server admin can set one"
         );
         Ok((
             cfg,
-            s.meta_get("ai_key")?.unwrap_or_default(),
+            key,
             crate::guard::outbound(s, &req.prompt),
             crate::guard::outbound(s, &req.system),
         ))
     })?;
+    let (who, most) = purpose.count(account);
     anyhow::ensure!(
-        within_limit(account),
-        "slow down: {} answers an hour each",
-        crate::admin::ai_asks_per_hour()
+        within(&who, most),
+        "slow down: {most} {} an hour each",
+        match purpose {
+            Purpose::Ask => "answers",
+            Purpose::Translation => "translations",
+        }
     );
     let system = if system.trim().is_empty() {
         "You are a helpful assistant. Answer briefly, in Markdown.".to_string()
     } else {
         system
     };
-    let answer = complete(&cfg, &key, &system, &prompt).await;
+    let answer = complete_up_to(&cfg, &key, &system, &prompt, purpose.longest(&prompt)).await;
     let space = req.space.unwrap_or_default();
     if let Ok((_, u)) = &answer {
         let _ = srv.with_store(|s| {
@@ -974,6 +1049,10 @@ pub async fn answer(srv: &Shared, account: &str, req: AskReq) -> Result<Value> {
         let _ = srv.with_store(|s| crate::logs::write(dir, s, &srv.bot.key, "ai", &rec));
     }
     let (text, u) = answer?;
+    anyhow::ensure!(
+        !(u.cut && purpose == Purpose::Translation),
+        "this is too long for the AI to translate in one go"
+    );
     let text = srv.with_store(|s| Ok(crate::guard::outbound(s, &text)))?;
     Ok(json!({"text": text, "provider": cfg.provider, "vendor": u.vendor, "model": u.model}))
 }

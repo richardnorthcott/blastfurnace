@@ -751,11 +751,19 @@ admin's switch alone isn't enough there.
 
 ## Translation
 
-`translate` sends a post's or comment's text to the server's AI
-(`ai.complete`, so the server's provider, hourly limit, prompt firewall
-and spend records apply), and keeps the answer per text and language
-(keyed by the text's SHA-256, so an edit translates again). Only people
-who can read it can ask. A space admin can turn it off for the space,
+`translate` sends a post's or comment's text to the server's AI for
+translation (as `ai.complete`, so the space's AI label, the prompt
+firewall and spend records apply, with an hourly limit of its own), and
+keeps the answer per text and language (keyed by the text's SHA-256, so an
+edit translates again) until the text is edited or deleted. Code, links
+and @mentions are taken out first and put back after. Only people who can
+read it can ask. By default that AI is the server's own provider and key;
+an admin can name another, whose key is kept the same way and never goes
+to a different provider or address, or turn it off for the server.
+`translate_text` does the same for words a member is about to send; they
+aren't kept, but like every request to the server's AI they are in its
+encrypted log. A message can try to talk the AI into answering something
+else, so apps mark translations as such and keep the original at hand. A space admin can turn it off for the space,
 which also deletes what was kept. It is refused for end-to-end encrypted
 spaces, and the client doesn't ask: there the apps translate on the
 device or not at all.

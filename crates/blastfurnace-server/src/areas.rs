@@ -296,6 +296,8 @@ const OPEN: &[(&[&str], &[&str])] = &[
             "GET /v1/receipts",
             "PUT /v1/spaces/{id}/translate",
             "POST /v1/translate",
+            "GET /v1/translate/status",
+            "POST /v1/translate/text",
             "GET /v1/spaces/{id}/emoji",
             "GET /v1/emoji",
             "GET /v1/polls/{id}",

@@ -549,6 +549,10 @@ mod tests {
             ("docs", "folder"),
             // In its answer: where the server put a team's backup.
             ("hosting_list", "folder"),
+            // In its answer: whether the AI runs on the server's own machine.
+            ("translate_ai", "local"),
+            ("set_translate_ai", "local"),
+            ("translate_status", "local"),
             // A federation peer's or a hub's public key.
             ("federation_block", "key"),
             ("hub_report", "key"),

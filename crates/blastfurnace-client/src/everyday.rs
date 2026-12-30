@@ -169,6 +169,29 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
             }
             c.post_long(&sess, "/v1/translate", &b, Duration::from_secs(180))
         }
+        "translate_text" => {
+            let (space, text) = (st(r, "space")?, st(r, "text")?);
+            if c.seal_needed(space)? {
+                return Ok(json!({"space": space, "skipped": "e2ee",
+                    "note": "end-to-end encrypted: translate on this device; the server never sees the words"}));
+            }
+            let mut b = json!({"space": space, "text": text});
+            if let Some(to) = r["to"].as_str() {
+                b["to"] = json!(to);
+            }
+            c.post_long(&sess, "/v1/translate/text", &b, Duration::from_secs(180))
+        }
+        "translate_status" => c.get(&sess, "/v1/translate/status", T),
+        "translate_ai" => c.get(&sess, "/v1/admin/translate-ai", T),
+        "set_translate_ai" => {
+            let mut b = json!({});
+            for k in ["provider", "model", "endpoint", "key"] {
+                if let Some(v) = r[k].as_str() {
+                    b[k] = json!(v);
+                }
+            }
+            c.put(&sess, "/v1/admin/translate-ai", &b)
+        }
         "translate_set" => {
             let space = st(r, "space")?;
             let on = r["on"].as_bool().context("invalid: on is true or false")?;
