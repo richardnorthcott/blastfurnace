@@ -822,6 +822,9 @@
           "ref": {
             "type": "string"
           },
+          "repeat": {
+            "description": "A calendar rule, in place of `every_minutes`."
+          },
           "text": {
             "type": "string"
           }
@@ -829,6 +832,20 @@
         "required": [
           "text"
         ],
+        "type": "object"
+      },
+      "bellows.RemChangeB": {
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "repeat": {
+            "description": "Rust type `Repeat`, not described here"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "bellows.SlagB": {
@@ -1111,6 +1128,20 @@
           "notes": {
             "type": "string"
           },
+          "people": {
+            "description": "Who it is for: account ids or handles.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "post": {
+            "description": "The post it is talked about on.",
+            "type": "string"
+          },
+          "repeat": {
+            "description": "When it happens again (feature `calendar.events`): a [`Repeat`](blastfurnace_proto::repeat::Repeat) without `time`, `time_zone` and `from`, which are the event's own."
+          },
           "space": {
             "type": "string"
           },
@@ -1128,7 +1159,8 @@
           "start",
           "title"
         ],
-        "type": "object"
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
       },
       "calendar.NewFeed": {
         "properties": {
@@ -1430,6 +1462,100 @@
           "until": {
             "description": "When the status clears itself (ms); null keeps it until changed.",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "client_approvals.Answer": {
+        "properties": {
+          "answer": {
+            "description": "`approve`, `not_yet`, or empty to only write something.",
+            "type": "string"
+          },
+          "round": {
+            "description": "The round the client read.",
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "round"
+        ],
+        "type": "object"
+      },
+      "client_approvals.Ask": {
+        "properties": {
+          "cc": {
+            "description": "People of the team who are told of the answer too: account ids.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "due_at": {
+            "description": "The last day to answer (ms).",
+            "type": "integer"
+          },
+          "email": {
+            "type": "string"
+          },
+          "lang": {
+            "description": "The language the client is written to in: `en` or `ja`.",
+            "type": "string"
+          },
+          "message": {
+            "description": "A few words for the mail.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "post"
+        ],
+        "type": "object"
+      },
+      "client_approvals.Change": {
+        "properties": {
+          "cc": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "do": {
+            "description": "`again` (show the post as it is now and ask anew), `remind`, `reply`, `cancel`, `link` (get the link, to send it another way), `new_link` (the old one stops working) or `set`.",
+            "type": "string"
+          },
+          "due_at": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "do"
+        ],
+        "type": "object"
+      },
+      "client_approvals.ListQ": {
+        "properties": {
+          "post": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -3274,6 +3400,21 @@
         ],
         "type": "object"
       },
+      "lib.CalEventQ": {
+        "description": "Which event, and whether only one time of it.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "only": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
       "lib.CalQ": {
         "properties": {
           "days": {
@@ -3744,6 +3885,94 @@
             "type": "integer"
           }
         },
+        "type": "object"
+      },
+      "mail_asks.AskB": {
+        "additionalProperties": true,
+        "properties": {
+          "by_agent": {
+            "description": "An AI wrote it with the person's own sign-in.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "`ma_` and 24 hex digits, made by the app, so a retry asks once.",
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          },
+          "run": {
+            "type": "string"
+          },
+          "send": {
+            "type": "boolean"
+          },
+          "send_at": {
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "post"
+        ],
+        "type": "object",
+        "x-blastfurnace-shape": "partly-loose"
+      },
+      "mail_asks.InboxQ": {
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mail_asks.ListQ": {
+        "properties": {
+          "open": {
+            "type": "boolean"
+          },
+          "post": {
+            "type": "string"
+          },
+          "space": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mail_asks.ReportB": {
+        "properties": {
+          "at": {
+            "description": "For `scheduled`: when it goes out.",
+            "type": "integer"
+          },
+          "by": {
+            "type": "string"
+          },
+          "device": {
+            "description": "The copy of the app: an id that stays, and a name people know.",
+            "type": "string"
+          },
+          "note": {
+            "description": "Why it failed or was declined, in the person's or the app's words.",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "take": {
+            "description": "Take it from another copy of the app: a person's choice there.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state"
+        ],
         "type": "object"
       },
       "mcp.AddReq": {
@@ -4788,8 +5017,37 @@
         ],
         "type": "object"
       },
+      "scheduled.EventsReq": {
+        "properties": {
+          "events": {
+            "items": {
+              "description": "Rust type `Signed`, not described here"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "events"
+        ],
+        "type": "object"
+      },
+      "scheduled.PauseReq": {
+        "properties": {
+          "paused": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paused"
+        ],
+        "type": "object"
+      },
       "scheduled.ScheduleReq": {
         "properties": {
+          "even_if_unreachable": {
+            "description": "The answer to \"Send this even if I can't be reached?\".",
+            "type": "boolean"
+          },
           "event": {
             "description": "Rust type `Signed`, not described here"
           }
@@ -4797,6 +5055,38 @@
         "required": [
           "event"
         ],
+        "type": "object"
+      },
+      "scheduled.SeriesReq": {
+        "properties": {
+          "events": {
+            "items": {
+              "description": "Rust type `Signed`, not described here"
+            },
+            "type": "array"
+          },
+          "replaces": {
+            "description": "The series of someone else that this one takes over.",
+            "type": "string"
+          },
+          "series": {
+            "description": "Rust type `Series`, not described here"
+          }
+        },
+        "required": [
+          "series"
+        ],
+        "type": "object"
+      },
+      "scheduled.SkipQ": {
+        "properties": {
+          "at": {
+            "type": "integer"
+          },
+          "skip": {
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "secrets.AnswerB": {
@@ -4815,7 +5105,7 @@
       "secrets.AskB": {
         "properties": {
           "request": {
-            "$ref": "#/components/schemas/standing.Ask"
+            "description": "Rust type `Ask`, not described here"
           }
         },
         "required": [
@@ -5432,59 +5722,6 @@
           "approve"
         ],
         "type": "object"
-      },
-      "standing.Ask": {
-        "description": "One step that waits for a yes.",
-        "properties": {
-          "ev": {},
-          "head": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "owner": {
-            "type": "string"
-          },
-          "run": {
-            "type": "string"
-          },
-          "space": {
-            "type": "string"
-          },
-          "step": {
-            "description": "Counted from 0.",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "text": {
-            "description": "The step's settings with the event filled in: what is approved.",
-            "type": "string"
-          },
-          "w": {
-            "$ref": "#/components/schemas/workflow.Workflow"
-          },
-          "workflow": {
-            "type": "string"
-          },
-          "would": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ev",
-          "name",
-          "owner",
-          "run",
-          "space",
-          "step",
-          "text",
-          "w",
-          "workflow",
-          "would"
-        ],
-        "type": "object",
-        "x-blastfurnace-shape": "partly-loose"
       },
       "standing.MaybeSpaceQ": {
         "properties": {
@@ -6704,7 +6941,7 @@
     "url": "http-api.md"
   },
   "info": {
-    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 783 operations on 623 paths. Of 366 request bodies, 229 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 152 query extractors, 137 are typed. Answers are built with `json!`, so 488 of 702 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
+    "description": "The HTTP API of the Blastfurnace reference server, generated from its Rust source (crates/blastfurnace-server/src) by `blastfurnace-conformance --openapi`. Don't edit it by hand: regenerate it with `BLASTFURNACE_WRITE_DOCS=1 cargo test -p blastfurnace-conformance --test openapi`.\n\nWhat is typed and what is loose: 808 operations on 641 paths. Of 377 request bodies, 240 are typed from the handler's `Json<…>`/`Form<…>` struct and its serde attributes; the rest (`Json<Value>`, raw bytes, text) are marked `x-blastfurnace-shape: loose` and described in the linked protocol section (`externalDocs`). Of 157 query extractors, 142 are typed. Answers are built with `json!`, so 494 of 725 JSON answers list the top-level keys the handler (or the one function it hands the answer to) returns (`x-blastfurnace-shape: keys`; none marked required, types only where the value is a literal); the others are loose. `x-blastfurnace-auth` says how a route is signed in to: `public`, `bearer` (a session token from /v1/login or /v1/register), `admin` (an admin's session token or admin key), `token` (another bearer token: an app's, an integration's or an interaction's), `server-signature` (federation's signed server-to-server requests, spec §14), `webhook-signature` (an HMAC of the body with the hook's secret, `x-blastfurnace-signature`, or a provider's signature or secret header) or `counter-token`.\n\nEach release freezes this file as openapi-<version>.json; scripts/release.sh fails when the API breaks against the previous one (`blastfurnace-conformance --openapi-diff`).",
     "license": {
       "identifier": "AGPL-3.0-or-later",
       "name": "AGPL-3.0-or-later"
@@ -7428,6 +7665,29 @@
         ],
         "x-blastfurnace-auth": "public",
         "x-blastfurnace-handler": "sandboxes::standin::usage"
+      }
+    },
+    "/approve": {
+      "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
+        "operationId": "get_approve",
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "tags": [
+          "client_approvals"
+        ],
+        "x-blastfurnace-auth": "public",
+        "x-blastfurnace-handler": "client_approvals::r_page"
       }
     },
     "/dashboard": {
@@ -11409,6 +11669,54 @@
         "x-blastfurnace-handler": "upkeep::restart_route"
       }
     },
+    "/v1/admin/scheduled/{account}/pause": {
+      "post": {
+        "operationId": "post_v1_admin_scheduled_account_pause",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "account": {},
+                    "paused": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "admin",
+        "x-blastfurnace-handler": "scheduled::pause_person_route"
+      }
+    },
     "/v1/admin/scim/tokens": {
       "get": {
         "externalDocs": {
@@ -14122,6 +14430,93 @@
         "x-blastfurnace-handler": "apps::r_read_post"
       }
     },
+    "/v1/app/scheduled": {
+      "get": {
+        "externalDocs": {
+          "description": "Apps",
+          "url": "../protocol/communities.md#apps"
+        },
+        "operationId": "get_v1_app_scheduled",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "What waits to go out for an app, as `scheduled` lists it.",
+        "tags": [
+          "apps"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "apps::r_app_scheduled"
+      }
+    },
+    "/v1/app/scheduled/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Apps",
+          "url": "../protocol/communities.md#apps"
+        },
+        "operationId": "delete_v1_app_scheduled_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "apps"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "apps::r_app_unschedule"
+      }
+    },
     "/v1/app/spaces/{space}/posts": {
       "post": {
         "externalDocs": {
@@ -15653,6 +16048,7 @@
                     "last_activity": {},
                     "level": {},
                     "me": {},
+                    "mine": {},
                     "name": {},
                     "not_me": {},
                     "nudges": {},
@@ -15661,6 +16057,7 @@
                     "project": {},
                     "reminder": {},
                     "reminders": {},
+                    "repeat": {},
                     "snoozed_until": {},
                     "space": {},
                     "spaces": {},
@@ -15958,6 +16355,67 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "bellows::del_reminder"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_bellows_reminders_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/bellows.RemChangeB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "bellows"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "bellows::put_reminder"
       }
     },
     "/v1/bellows/tick": {
@@ -16157,6 +16615,7 @@
                 "schema": {
                   "properties": {
                     "all_day": {},
+                    "brought": {},
                     "calendar": {},
                     "created_by": {},
                     "end": {},
@@ -16164,6 +16623,8 @@
                     "kind": {},
                     "location": {},
                     "notes": {},
+                    "people": {},
+                    "post": {},
                     "private": {},
                     "source": {
                       "type": "string"
@@ -16665,6 +17126,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -16750,6 +17219,73 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "lib::cal_add"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "HTTP API",
+          "url": "../protocol/basics.md#http-api"
+        },
+        "operationId": "put_v1_calendar_events",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/calendar.NewEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "core"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "lib::cal_change"
       }
     },
     "/v1/calendar/feeds": {
@@ -17961,6 +18497,181 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "chat::mine_route"
+      }
+    },
+    "/v1/client-approvals": {
+      "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
+        "operationId": "get_v1_client_approvals",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "post",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "approvals": {},
+                    "can_mail": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Client approvals of the spaces you're in, newest first.",
+        "tags": [
+          "client_approvals"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "client_approvals::r_list"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
+        "operationId": "post_v1_client_approvals",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/client_approvals.Ask"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Asks a client to approve a post.",
+        "tags": [
+          "client_approvals"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "client_approvals::r_ask"
+      }
+    },
+    "/v1/client-approvals/{id}": {
+      "post": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
+        "operationId": "post_v1_client_approvals_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/client_approvals.Change"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Asks again, reminds, replies, withdraws, or gets the client's link.",
+        "tags": [
+          "client_approvals"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "client_approvals::r_change"
       }
     },
     "/v1/commissions": {
@@ -27095,6 +27806,125 @@
         "x-blastfurnace-handler": "integration_events::r_ask"
       }
     },
+    "/v1/integration/mail": {
+      "get": {
+        "externalDocs": {
+          "description": "Integrations (integrations, rest.writes, space_hooks)",
+          "url": "../protocol/integrations.md#integrations-integrations-restwrites-space_hooks"
+        },
+        "operationId": "get_v1_integration_mail",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "by",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "device",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asks": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/integration/mail?device=&by=`: the mail app fetches its person's.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "mail_asks::r_inbox"
+      }
+    },
+    "/v1/integration/mail/{id}": {
+      "post": {
+        "externalDocs": {
+          "description": "Integrations (integrations, rest.writes, space_hooks)",
+          "url": "../protocol/integrations.md#integrations-integrations-restwrites-space_hooks"
+        },
+        "operationId": "post_v1_integration_mail_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mail_asks.ReportB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/integration/mail/{id} {state, device?, by?, at?, note?, take?}`: the mail app says what became of one.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "token",
+        "x-blastfurnace-handler": "mail_asks::r_report"
+      }
+    },
     "/v1/integration/rotate": {
       "post": {
         "operationId": "post_v1_integration_rotate",
@@ -29488,6 +30318,167 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "mail::post_approval"
+      }
+    },
+    "/v1/mail/asks": {
+      "get": {
+        "externalDocs": {
+          "description": "Email through a person's own mail app (mail.asks)",
+          "url": "../protocol/mail.md#email-through-a-persons-own-mail-app-mailasks"
+        },
+        "operationId": "get_v1_mail_asks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "open",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "post",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "space",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`GET /v1/mail/asks?post=&open=`: those on a post, or your own.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mail_asks::r_list"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Email through a person's own mail app (mail.asks)",
+          "url": "../protocol/mail.md#email-through-a-persons-own-mail-app-mailasks"
+        },
+        "operationId": "post_v1_mail_asks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/mail_asks.AskB"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/mail/asks`: ask for a draft, a send, or a send later.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mail_asks::r_ask"
+      }
+    },
+    "/v1/mail/asks/{id}/withdraw": {
+      "post": {
+        "externalDocs": {
+          "description": "Email through a person's own mail app (mail.asks)",
+          "url": "../protocol/mail.md#email-through-a-persons-own-mail-app-mailasks"
+        },
+        "operationId": "post_v1_mail_asks_id_withdraw",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "`POST /v1/mail/asks/{id}/withdraw`.",
+        "tags": [
+          "mail_asks"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "mail_asks::r_withdraw"
       }
     },
     "/v1/mail/held/{id}": {
@@ -33536,6 +34527,121 @@
         "x-blastfurnace-handler": "integrations::rest_task"
       }
     },
+    "/v1/public/approval": {
+      "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
+        "operationId": "get_v1_public_approval",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "What a client is asked about, by the token in their link.",
+        "tags": [
+          "client_approvals"
+        ],
+        "x-blastfurnace-auth": "webhook-signature",
+        "x-blastfurnace-handler": "client_approvals::r_seen"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
+        "operationId": "post_v1_public_approval",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/client_approvals.Answer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "A client's answer, or a few words.",
+        "tags": [
+          "client_approvals"
+        ],
+        "x-blastfurnace-auth": "webhook-signature",
+        "x-blastfurnace-handler": "client_approvals::r_answer"
+      }
+    },
+    "/v1/public/approval/file/{id}": {
+      "get": {
+        "externalDocs": {
+          "description": "Client approvals (approvals.clients)",
+          "url": "../protocol/progress.md#client-approvals-approvalsclients"
+        },
+        "operationId": "get_v1_public_approval_file_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success; the answer's type is set by the handler (see `x-blastfurnace-handler`)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [],
+        "summary": "A file a client is asked about, while it is still on the post.",
+        "tags": [
+          "client_approvals"
+        ],
+        "x-blastfurnace-auth": "webhook-signature",
+        "x-blastfurnace-handler": "client_approvals::r_file"
+      }
+    },
     "/v1/public/apps": {
       "get": {
         "externalDocs": {
@@ -36495,6 +37601,324 @@
         "x-blastfurnace-handler": "scheduled::post_route"
       }
     },
+    "/v1/scheduled/series": {
+      "get": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "get_v1_scheduled_series",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_list_route"
+      },
+      "post": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "post_v1_scheduled_series",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.SeriesReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_set_route"
+      }
+    },
+    "/v1/scheduled/series/{id}": {
+      "delete": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "delete_v1_scheduled_series_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "skip",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    },
+                    "id": {}
+                  },
+                  "type": "object",
+                  "x-blastfurnace-shape": "keys"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_cancel_route"
+      }
+    },
+    "/v1/scheduled/series/{id}/events": {
+      "post": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "post_v1_scheduled_series_id_events",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.EventsReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_more_route"
+      }
+    },
+    "/v1/scheduled/series/{id}/paused": {
+      "put": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "put_v1_scheduled_series_id_paused",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.PauseReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::series_pause_route"
+      }
+    },
+    "/v1/scheduled/spaces/{space}": {
+      "get": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "get_v1_scheduled_spaces_space",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::space_series_route"
+      }
+    },
     "/v1/scheduled/{id}": {
       "delete": {
         "externalDocs": {
@@ -36547,6 +37971,62 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "scheduled::cancel_route"
+      },
+      "put": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "put_v1_scheduled_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/scheduled.ScheduleReq"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "scheduled"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "scheduled::change_route"
       }
     },
     "/v1/search": {
@@ -41579,6 +43059,44 @@
         ],
         "x-blastfurnace-auth": "bearer",
         "x-blastfurnace-handler": "chat::status_put"
+      }
+    },
+    "/v1/still-here": {
+      "post": {
+        "externalDocs": {
+          "description": "Everyday chat (pins, saved, status, usergroups, keywords, scheduled, unfurl)",
+          "url": "../protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl"
+        },
+        "operationId": "post_v1_still_here",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "x-blastfurnace-shape": "loose"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "4XX": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "tags": [
+          "still_here"
+        ],
+        "x-blastfurnace-auth": "bearer",
+        "x-blastfurnace-handler": "still_here::here_route"
       }
     },
     "/v1/t3": {
@@ -47246,6 +48764,9 @@
       "name": "chat"
     },
     {
+      "name": "client_approvals"
+    },
+    {
       "name": "coderabbit"
     },
     {
@@ -47348,6 +48869,9 @@
       "name": "mail"
     },
     {
+      "name": "mail_asks"
+    },
+    {
       "name": "mcp"
     },
     {
@@ -47421,6 +48945,9 @@
     },
     {
       "name": "standing"
+    },
+    {
+      "name": "still_here"
     },
     {
       "name": "t3code"

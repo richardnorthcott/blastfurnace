@@ -106,6 +106,7 @@ spec doesn't specify yet are described here; the spec's §7.4 lists them.
   - [Coding-agent conversations and workspaces (`agent_transcripts`, `code_workspace`)](local-tools.md#coding-agent-conversations-and-workspaces-agent_transcripts-code_workspace)
 - [Project mail](mail.md)
   - [Project mail (`mail`)](mail.md#project-mail-mail)
+  - [Email through a person's own mail app (`mail.asks`)](mail.md#email-through-a-persons-own-mail-app-mailasks)
 - [Getting started: sign-in by email, invites, pairing and Git](onboarding.md)
   - [Tickets](onboarding.md#tickets)
   - [Signing in with an email address (`signin.email`)](onboarding.md#signing-in-with-an-email-address-signinemail)

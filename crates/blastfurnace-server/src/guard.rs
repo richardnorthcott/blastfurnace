@@ -172,6 +172,8 @@ pub const UNTRUSTED_CARDS: &[&str] = &[
     "email_approval",
     "kintone_comment",
     "kintone_record",
+    // Butter's "Send to" cards: a stranger may have written the mail.
+    "mail",
     "slack_message",
     "space_hook",
     "teams_message",

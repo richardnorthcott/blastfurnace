@@ -336,6 +336,10 @@ pub fn handle(c: &Client, msg: &Value, access: &Access) -> Option<Value> {
                 // The other machines decide what an agent may search.
                 req["agent"] = json!(true);
             }
+            if name == "mail_ask" {
+                // The person sees that an AI wrote it before it goes out.
+                req["agent"] = json!(true);
+            }
             let no = refusal(c, access, name, &req).or_else(|| {
                 // A card's button runs another action: that one is judged
                 // too, with what the card and the press give it.

@@ -291,3 +291,63 @@ held mail answering the thread; the top-level `held` all of the space's.
 `limit` is 1 to 200 (default 50); `next_before`, when not null, is the
 `before` for the next page.
 
+## Email through a person's own mail app (`mail.asks`)
+
+Project mail goes out from the server. This is the other way: a post asks
+the mail app of a person (Butter, say) for an email in that person's own
+name. The server keeps the request and its state and sends nothing.
+
+`POST /v1/mail/asks` (`mail_ask`), by a member of the post's space:
+
+```json
+{"id": "ma_…", "post": "p_…", "to": ["Mori <mori@kiln.example>"], "cc": [], "bcc": [],
+ "subject": "Delivery", "body": "When does it come?", "in_reply_to": "abc@kiln.example",
+ "send": true, "send_at": 1798700000000, "comment": true, "run": "r_…"}
+```
+
+- `id` is optional, `ma_` and 24 hex digits, made by the client: the same
+  id again answers with the request already made.
+- `send` false (the default) asks for a draft. True asks for one to send,
+  now or at `send_at`; that needs a recipient. `comment` asks the app to
+  put the sent email on the post, without its Bcc.
+- A person asks their own mail app. An agent names the `run` it works on,
+  and the person that run works for is asked, with a nudge to say so. An
+  agent with no such person is refused.
+- Refused in end-to-end encrypted spaces, as the server would see the text.
+
+**What became of it.** `GET /v1/mail/asks?post=&space=&open=` (`mail_asks`)
+lists those on a post, or the viewer's own: `[{id, post, space, run, asker,
+by_agent, via, person, yours, subject, send, send_at, state, due_at, app,
+created_at, updated_at, mail?, note?}]`. Members of the space see the
+subject and the state; `mail` (addresses and text) and `note` are only for
+the asker and the person. `POST /v1/mail/asks/{id}/withdraw`
+(`mail_ask_withdraw`) takes an open one back.
+
+| `state` | Meaning |
+|---|---|
+| `waiting` | the mail app hasn't got it, or the person hasn't decided |
+| `draft` | a draft in the mail app |
+| `scheduled` | goes out at `due_at` |
+| `sent`, `declined` | the end |
+| `failed` | couldn't be sent; `note` says why. It may still be sent later |
+| `withdrawn` | taken back in Blastfurnace |
+| `expired` | nobody dealt with it in 30 days |
+
+**The mail app's side**, with an integration token that has the `mail`
+scope, or a connector's access token whose sign-in allowed it to act
+outside Blastfurnace. Both only see requests to their own person, in their
+own spaces.
+
+- `GET /v1/integration/mail?device=&by=` → `{asks: [… + taken: no | here |
+  elsewhere]}`: what is open for the person, and what this copy of the app
+  took and was since taken back. `device` is an id the app gives itself and
+  `by` a name to show, as one token may be on two computers. Ask about once
+  a minute.
+- `POST /v1/integration/mail/{id}` `{state: draft | scheduled | sent |
+  declined | failed, device?, by?, at?, note?, take?}`: what became of it.
+  The first to answer takes it; another copy of the app is then refused,
+  unless it says `take: true`.
+
+A mail app must not send one on its own: `send: true` is a wish, and only
+the person's yes in the mail app sends it. Addresses and text are erased 7
+days after a request closes, the rest after a year.

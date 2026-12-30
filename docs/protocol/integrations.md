@@ -608,6 +608,7 @@ connector's.
 | `task` | `POST /v1/posts/{id}/tasks`, `POST /v1/spaces/{id}/tasks`, `POST /v1/tasks/{id}/status` |
 | `upload` | the upload routes, `/v1/files/uploads…` |
 | `read` | `GET /v1/posts/{id}` (the post and its comments) |
+| `mail` | `GET /v1/integration/mail`, `POST /v1/integration/mail/{id}`: emails the person asked their mail app for ([mail.asks](mail.md#email-through-a-persons-own-mail-app-mailasks)) |
 | `events` | `/v1/integration/events` and `/v1/integration/subscriptions…` ([below](#hearing-what-happens-integrationsevents)) |
 
 **Retrying safely.** `POST /v1/spaces/{id}/posts` and
