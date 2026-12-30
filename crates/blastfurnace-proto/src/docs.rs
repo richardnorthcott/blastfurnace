@@ -326,7 +326,7 @@ mod tests {
                 "document",
             ),
             (
-                "https://docs.google.com/a/enfour.co.jp/spreadsheets/d/1/edit#gid=0",
+                "https://docs.google.com/a/example.com/spreadsheets/d/1/edit#gid=0",
                 "google_sheets",
                 "spreadsheet",
             ),
