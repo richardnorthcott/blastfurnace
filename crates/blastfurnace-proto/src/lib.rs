@@ -22,6 +22,7 @@ pub mod capabilities;
 pub mod checks;
 pub mod devicelog;
 pub mod dht;
+pub mod docs;
 pub mod e2ee;
 pub mod features;
 pub mod federation;
@@ -37,6 +38,7 @@ pub mod mesh;
 pub mod netaddr;
 pub mod newer;
 pub mod noise;
+pub mod origin;
 pub mod pairing;
 pub mod perms;
 pub mod policy;
@@ -813,6 +815,46 @@ pub enum Op {
         unset_open: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         archived: bool,
+    },
+    /// Put a file or a link on the space's Docs & Files, or change what it
+    /// is called, its note or its folder (feature `docs`). The file itself
+    /// comes with a `doc_version`; `delete` takes it off again.
+    DocSet {
+        doc: String,
+        doc_kind: docs::DocKind,
+        name: String,
+        /// A link's address.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        /// Names joined by `/`; empty is the shelf itself.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        folder: String,
+        /// The post it is talked about on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        post: Option<String>,
+        /// Whose it was and when, when an integration brings it from another
+        /// tool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
+    },
+    /// A new version of a file on Docs & Files. The latest one not deleted
+    /// is the file as it is now. Bringing an earlier one back is a new
+    /// version with that one's file, named in `restores`.
+    DocVersion {
+        doc: String,
+        version: String,
+        file: FileRef,
+        /// What changed.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restores: Option<String>,
+        /// Whose it was and when, when an integration brings it from another
+        /// tool.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<origin::Origin>,
     },
     /// Create, change, archive or remove a custom task field of the space
     /// (feature `fields`). Removing one drops its values from every task.
@@ -1698,6 +1740,22 @@ impl Op {
             }
             Op::SprintSet { name, goal, .. } => vec![name, goal],
             Op::VersionSet { name, note, .. } => vec![name, note],
+            Op::DocSet {
+                name,
+                note,
+                folder,
+                from,
+                ..
+            } => [name, note, folder]
+                .into_iter()
+                .chain(from.iter_mut().map(|f| &mut f.name))
+                .collect(),
+            Op::DocVersion {
+                file, note, from, ..
+            } => [&mut file.name, note]
+                .into_iter()
+                .chain(from.iter_mut().map(|f| &mut f.name))
+                .collect(),
             Op::FieldDefSet { name, options, .. } => {
                 std::iter::once(name).chain(options.iter_mut()).collect()
             }
@@ -1813,6 +1871,8 @@ impl Op {
             Op::TaskSet { .. } => "task_set",
             Op::SprintSet { .. } => "sprint_set",
             Op::VersionSet { .. } => "version_set",
+            Op::DocSet { .. } => "doc_set",
+            Op::DocVersion { .. } => "doc_version",
             Op::FieldDefSet { .. } => "field_def_set",
             Op::StatusDefSet { .. } => "status_def_set",
             Op::GoalSet { .. } => "goal_set",
@@ -1878,6 +1938,7 @@ impl Op {
                 | Op::ListSet { .. }
                 | Op::ListItemSet { .. }
                 | Op::TimeSet { .. }
+                | Op::DocSet { .. }
         )
     }
 
@@ -1900,6 +1961,11 @@ impl Op {
                     if a.url.is_some() {
                         a.url = Some(e2ee::SEALED_URL.into());
                     }
+                }
+            }
+            Op::DocSet { url, .. } => {
+                if url.is_some() {
+                    *url = Some(e2ee::SEALED_URL.into());
                 }
             }
             Op::RunCheck { evidence, .. } => {
@@ -2168,6 +2234,46 @@ impl Op {
                 move_open_to.as_deref(),
                 *unset_open,
             ),
+            Op::DocSet {
+                doc,
+                doc_kind,
+                name,
+                url,
+                note,
+                folder,
+                post,
+                from,
+            } => {
+                post.as_deref().map(check_id).transpose()?;
+                from.iter().try_for_each(origin::Origin::validate)?;
+                docs::check_doc(doc, *doc_kind, name, url.as_deref(), note, folder)
+            }
+            Op::DocVersion {
+                doc,
+                version,
+                file,
+                note,
+                restores,
+                from,
+            } => {
+                from.iter().try_for_each(origin::Origin::validate)?;
+                check_id(doc)?;
+                check_id(version)?;
+                ensure!(
+                    version.starts_with("dv_"),
+                    "a doc version's id starts with dv_"
+                );
+                if let Some(r) = restores {
+                    check_id(r)?;
+                    ensure!(r != version, "a version can't restore itself");
+                }
+                ensure!(
+                    note.len() <= docs::MAX_NOTE,
+                    "a note is at most {} bytes",
+                    docs::MAX_NOTE
+                );
+                file.validate()
+            }
             Op::FieldDefSet {
                 field,
                 name,

@@ -51,6 +51,7 @@ Where each section of this file went:
 - [Chat and posts](protocol/chat.md)
   - [Meeting notes (`meetings`)](protocol/chat.md#meeting-notes-meetings)
   - [File attachments (`files.attachments`)](protocol/chat.md#file-attachments-filesattachments)
+  - [Docs & Files (`docs`)](protocol/chat.md#docs--files-docs)
   - [Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)](protocol/chat.md#everyday-chat-pins-saved-status-usergroups-keywords-scheduled-unfurl)
   - [More everyday chat (`mute`, `folders`, `categories`, `receipts`, `translate`, `space_export`, `saved` 2, `scheduled` 2, `search` 2)](protocol/chat.md#more-everyday-chat-mute-folders-categories-receipts-translate-space_export-saved-2-scheduled-2-search-2)
   - [Reduce noise (`noise`)](protocol/chat.md#reduce-noise-noise)

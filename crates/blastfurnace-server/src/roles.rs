@@ -43,7 +43,7 @@ fn timeout_perm(op: &Op) -> Option<&'static str> {
         Op::PostCreate { .. } | Op::Branch { .. } => "post.create",
         Op::CommentCreate { .. } => "comment.create",
         Op::React { on: true, .. } => "react",
-        Op::Attach { on: true, .. } => "attach",
+        Op::Attach { on: true, .. } | Op::DocSet { .. } | Op::DocVersion { .. } => "attach",
         Op::PollVote { .. } => "polls.vote",
         Op::PollSet { closed: false, .. } => "polls.create",
         _ => return None,

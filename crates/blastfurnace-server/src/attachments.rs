@@ -330,7 +330,8 @@ fn upload_open(srv: &Shared, account: &str) -> Result<String> {
                   + coalesce((SELECT sum(f.size) FROM srv_att_files f WHERE f.uploader = ?1 AND f.held = 0
                       AND f.created_at > ?2
                       AND NOT EXISTS (SELECT 1 FROM events e WHERE e.kind = 'attach'
-                          AND json_extract(e.json, '$.event.op.file.id') = f.id)), 0)",
+                          AND json_extract(e.json, '$.event.op.file.id') = f.id)
+                      AND NOT EXISTS (SELECT 1 FROM doc_versions v WHERE v.file = f.id)), 0)",
             params![account, now_ms() - TTL],
             |r| r.get(0),
         )?;
@@ -1281,12 +1282,10 @@ pub fn check_event(srv_store: &Store, ev: &Signed) -> Result<()> {
         }
         return Ok(());
     }
-    let Op::Attach { file, on, .. } = &ev.event.op else {
-        return Ok(());
+    let file = match &ev.event.op {
+        Op::Attach { file, on: true, .. } | Op::DocVersion { file, .. } => file,
+        _ => return Ok(()),
     };
-    if !*on {
-        return Ok(());
-    }
     // In a space shared with other companies the file goes to the host
     // before the event, and from there to the partners (§14.9).
     let shared = crate::federation::replica_link(srv_store, &ev.event.space)?.is_some()
@@ -1857,7 +1856,11 @@ fn info_json(srv: &crate::Server, s: &Store, account: &str, f: &FileRow) -> Resu
         .attachments(None, None, Some(&f.file.id))?
         .into_iter()
         .filter(|a| library::member(s, &a.space, account).unwrap_or(false))
-        .map(|a| json!({"space": a.space, "target": a.target, "post": a.post, "by": a.by, "at": a.at}))
+        .map(|a| match a.post.starts_with("dc_") {
+            // A file on Docs & Files, not on a post.
+            true => json!({"space": a.space, "doc": a.post, "by": a.by, "at": a.at}),
+            false => json!({"space": a.space, "target": a.target, "post": a.post, "by": a.by, "at": a.at}),
+        })
         .collect();
     let lib: Vec<String> = library_paths(srv, s, &f.file.id)?
         .into_iter()

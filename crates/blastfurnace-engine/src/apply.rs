@@ -15,7 +15,7 @@ use anyhow::{anyhow, bail, ensure, Result};
 use blastfurnace_proto::perms::{self, ModAction};
 use blastfurnace_proto::{
     derived_id,
-    e2ee::{Sealed, UNREADABLE},
+    e2ee::{Sealed, SEALED_URL, UNREADABLE},
     text, BranchMode, CommentKind, Event, Op, PostState, PostType, ReviewVerdict, Role,
     RunArtifact, RunState, Signed, SpaceKind, TaskDep,
 };
@@ -446,11 +446,12 @@ impl Store {
     /// - it carries `redaction`, a `delete` that verifies like any event,
     ///   in the same space;
     /// - the delete names the entry's post or comment, or the post a
-    ///   redacted comment is on;
+    ///   redacted comment is on, or its doc or version of one;
     /// - it is a `post_create`, `post_edit`, `comment_create`,
-    ///   `comment_edit` or `attach` (the only kinds a delete redacts) whose
-    ///   words (an attached file's name) are exactly `[deleted]` and that
-    ///   has no card, so the host can't put words in it;
+    ///   `comment_edit`, `attach`, `doc_set` or `doc_version` (the only
+    ///   kinds a delete redacts) whose words (an attached file's name) are
+    ///   exactly `[deleted]` and that has no card (a doc: no note, folder
+    ///   or address), so the host can't put words in it;
     /// - its id, author and device are well formed, and the device is the
     ///   author's and isn't revoked.
     ///
@@ -539,6 +540,41 @@ impl Store {
                     })
                     .optional()?;
                 std::iter::once(target.clone()).chain(post).collect()
+            }
+            Op::DocSet {
+                doc,
+                name,
+                url,
+                note,
+                folder,
+                from,
+                ..
+            } => {
+                ensure!(
+                    name == REDACTED
+                        && from.is_none()
+                        && note.is_empty()
+                        && folder.is_empty()
+                        && url.as_deref().is_none_or(|u| u == SEALED_URL),
+                    "unverified: redacted entry {} still has words",
+                    s.id
+                );
+                vec![doc.clone()]
+            }
+            Op::DocVersion {
+                doc,
+                version,
+                file,
+                note,
+                from,
+                ..
+            } => {
+                ensure!(
+                    file.name == REDACTED && note.is_empty() && from.is_none(),
+                    "unverified: redacted entry {} still has words",
+                    s.id
+                );
+                vec![version.clone(), doc.clone()]
             }
             Op::CommentEdit { comment, body } => {
                 ensure!(
@@ -1628,6 +1664,89 @@ fn apply(
                 },
             )?;
         }
+        Op::DocSet {
+            doc,
+            doc_kind,
+            name,
+            url,
+            note,
+            folder,
+            post,
+            from,
+        } => {
+            // The server's own account owns the spaces an import makes.
+            let agent = my_role == Some(Role::Agent) || commissions::is_integration(c, me)?;
+            crate::origin::may_bring(from.as_ref(), agent, host || enabled)?;
+            ensure!(
+                !e2ee || from.is_none(),
+                "e2ee: nothing is brought into an end-to-end encrypted space"
+            );
+            if let (true, Some(p)) = (host, post) {
+                ensure!(
+                    crate::docs::may_point_at(c, space, doc, p)?,
+                    "not found: no such post in this space"
+                );
+            }
+            ensure!(
+                !e2ee || *doc_kind == blastfurnace_proto::docs::DocKind::Link,
+                "e2ee: an end-to-end encrypted space keeps links, not files yet (the server would hold them readable)"
+            );
+            need(member, "you're not a member of this space")?;
+            chk(may("attach"), "you can't add files or links in this space")?;
+            muted("attach")?;
+            crate::docs::apply_doc(
+                c,
+                seq,
+                me,
+                space,
+                ts,
+                &crate::docs::DocSet {
+                    doc,
+                    kind: *doc_kind,
+                    name,
+                    url: url.as_deref(),
+                    note,
+                    folder,
+                    post: post.as_deref(),
+                    from: from.as_ref(),
+                },
+            )?;
+        }
+        Op::DocVersion {
+            doc,
+            version,
+            file,
+            note,
+            restores,
+            from,
+        } => {
+            // The server's own account owns the spaces an import makes.
+            let agent = my_role == Some(Role::Agent) || commissions::is_integration(c, me)?;
+            crate::origin::may_bring(from.as_ref(), agent, host || enabled)?;
+            ensure!(
+                !e2ee,
+                "e2ee: files can't be kept in an end-to-end encrypted space yet (the server would hold them readable)"
+            );
+            need(member, "you're not a member of this space")?;
+            chk(may("attach"), "you can't add files or links in this space")?;
+            muted("attach")?;
+            crate::docs::apply_doc_version(
+                c,
+                seq,
+                me,
+                space,
+                ts,
+                &crate::docs::DocVersionSet {
+                    doc,
+                    version,
+                    file,
+                    note,
+                    restores: restores.as_deref(),
+                    from: from.as_ref(),
+                    host,
+                },
+            )?;
+        }
         Op::FieldDefSet {
             field,
             name,
@@ -2606,6 +2725,23 @@ fn apply(
                 erase(c, space, target, &s.id)?;
                 erased(c)?;
                 out.post = Some(cr.post);
+            } else if let Some(d) = crate::docs::deletable(c, target)? {
+                ensure!(d.space == space, "no such file or link");
+                need(member, "you're not a member of this space")?;
+                let allowed = d.author == me
+                    || may("manage.posts")
+                    || (may("moderate.ban") && banned(c, space, &d.author)?);
+                need(
+                    allowed,
+                    "only whoever added it or an admin can delete it from Docs & Files",
+                )?;
+                need(
+                    !d.only_one,
+                    "that is the file's only version; delete the file instead",
+                )?;
+                backs_redactions(c, &s.id, allowed)?;
+                crate::docs::erase(c, space, target, &s.id)?;
+                erased(c)?;
             } else {
                 bail!("nothing to delete");
             }

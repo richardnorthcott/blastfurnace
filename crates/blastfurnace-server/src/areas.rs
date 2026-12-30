@@ -604,6 +604,9 @@ fn allowed_op(op: &Op) -> bool {
         | Op::SignoffAnswer { .. }
         | Op::SignoffPolicySet { .. }
         | Op::AnchoringSet { .. }
+        // Docs & Files.
+        | Op::DocSet { .. }
+        | Op::DocVersion { .. }
         // Agents and their work.
         | Op::RunSet { .. }
         | Op::NodeSet { .. }

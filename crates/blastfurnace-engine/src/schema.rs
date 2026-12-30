@@ -907,6 +907,48 @@ CREATE INDEX project_versions_space ON project_versions(space);
 ALTER TABLE tasks ADD COLUMN version TEXT;
 CREATE INDEX tasks_version ON tasks(version);
 "#,
+    // 32: Docs & Files (`docs`): files with their versions, and links to
+    // documents kept elsewhere. `n` counts a file's versions from 1; a
+    // deleted one keeps its number.
+    r#"
+CREATE TABLE docs(
+    id TEXT PRIMARY KEY,
+    space TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    url TEXT,
+    note TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    post TEXT,
+    brought TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_by TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    first_seq INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX docs_space ON docs(space);
+CREATE TABLE doc_versions(
+    id TEXT PRIMARY KEY,
+    doc TEXT NOT NULL,
+    space TEXT NOT NULL,
+    n INTEGER NOT NULL,
+    file TEXT NOT NULL,
+    record TEXT NOT NULL,
+    note TEXT NOT NULL,
+    restores TEXT,
+    brought TEXT,
+    deleted INTEGER NOT NULL DEFAULT 0,
+    by TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    seq INTEGER NOT NULL
+);
+CREATE INDEX doc_versions_doc ON doc_versions(doc, n);
+CREATE INDEX doc_versions_file ON doc_versions(file);
+CREATE INDEX doc_versions_space ON doc_versions(space);
+"#,
 ];
 
 pub fn migrate(conn: &Connection) -> Result<()> {

@@ -126,6 +126,26 @@ pub const NEEDS: &[Needs] = &[
         ],
     },
     Needs {
+        feature: "docs",
+        version: 1,
+        title: "Docs & Files",
+        server: NEXT,
+        app: Some(NEXT),
+        can_be_off: false,
+        // `doc_link` reads an address on the device, whatever the server.
+        actions: &[
+            "doc",
+            "doc_add",
+            "doc_delete",
+            "doc_edit",
+            "doc_restore",
+            "doc_version_add",
+            "docs",
+        ],
+        ops: &["doc_set", "doc_version"],
+        routes: &[],
+    },
+    Needs {
         feature: "hosting",
         version: 1,
         title: "Several teams on one server",

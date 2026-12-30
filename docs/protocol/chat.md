@@ -148,6 +148,59 @@ demand with a signed server-to-server request, checking the hash in the
 event; partners do the same for their readers. Bridges (Slack, Flux,
 the Tuyeres) carry a link to the post, not the bytes.
 
+## Docs & Files (`docs`)
+
+A space's files and links, in folders, apart from its posts. Everything is
+in the signed log, so every member's copy has it.
+
+- `doc_set {doc: "dc_…", doc_kind, name, url?, note?, folder?}` adds a
+  file's entry or a link, or replaces the words of one. `doc_kind` never
+  changes. A name is 1 to 255 bytes on one line, a note at most 2,000
+  bytes, and a folder a path such as `Contracts/2027`, at most 255 bytes
+  and 8 deep; a folder exists while something is in it.
+- `doc_version {doc, version: "dv_…", file, note?, restores?}` gives a file
+  its first or next version. The file is uploaded first and checked as for
+  `attach`. Versions are numbered from 1 in the host's order; a number is
+  never used twice, and a file has at most 500. `restores` names an
+  earlier version, and then `file` is that version's: bringing one back
+  makes a new version and loses none.
+- `post` on `doc_set` names a post of the space where the file or link is
+  talked about. A client leaves it out once that post is gone.
+- `from {person?, name?, at, url?}` on either op says whose it was and when
+  before an integration brought it from another tool: an account here or a
+  name, a time, and where it still is. Only an `agent`, or the server's own account, may sign it. A
+  client shows that person and time, and that they are the other tool's
+  word; who may delete goes by the signer. Encrypted spaces refuse it.
+- `delete {target}` with a doc's id deletes a link, or a file with all its
+  versions; with a version's id only that version, unless it is the last
+  one left. The words leave the log as a deleted post's do: the name
+  becomes `[deleted]`, the address `https://sealed.invalid/`, and note,
+  folder and `from` go. Files that nothing else holds go from the server at its next
+  sweep.
+
+A client shows no file entry before its first version arrives.
+
+**Who.** Members who may attach files (`attach`) add, change and give new
+versions, and every change says whose it was. Whoever added a file or link
+deletes it, whoever made a version deletes that version, and so may anyone
+with `manage.posts`. Every member of the space may open every version
+kept; what someone may not see must be deleted, not replaced. Versions
+count toward their uploader's storage.
+
+**Links.** `url` is `https`, at most 2,048 bytes, with a plain host name
+and no user name or password. Which service it is follows from the host
+name alone (`docs.google.com.example.net` is only a website), and clients
+show that host. **Servers and clients never fetch a link**, not for a
+title, an icon or a preview: that would show a private document's words to
+people it isn't shared with, or tell its owner who looked. A link gives
+nobody access; the service it opens decides that, and keeps the
+document's versions itself.
+
+**Encrypted spaces** take links, whose words and address are sealed like a
+post's, but no files yet, as with attachments. **Shared spaces**: partners
+get what was added from the link on, and files follow the rules of
+attachments, their size limit of 20 MB included.
+
 ## Everyday chat (`pins`, `saved`, `status`, `usergroups`, `keywords`, `scheduled`, `unfurl`)
 
 These are server-kept, outside the event log: none of them changes what a

@@ -427,7 +427,12 @@ comment (for a post, also those of every comment on it) it replaces
 `op.card`, and marks the entry `redacted: true`. It also redacts every
 `attach` entry ([§5.14](#514-attachments)) whose `target` is that post, one
 of its comments, or that comment, replacing `op.file.name` with
-`"[deleted]"`. Everything else stays as
+`"[deleted]"`. When a doc or one version of it is deleted
+([§5.21](#521-docs--files)), the host redacts the doc's `doc_set` and
+`doc_version` entries, or that version's `doc_version`: it replaces
+`op.name` and `op.file.name` with `"[deleted]"` and `op.url` (where
+present) with `"https://sealed.invalid/"`, and removes `op.note`,
+`op.folder` and `op.from`. Everything else stays as
 signed: the id, `v`, `space`, `author`, `device`, `ts`, the rest of the op
 and `sig`. A host MUST NOT redact entries of any other kind.
 
@@ -443,10 +448,12 @@ entry unless all hold:
 2. The delete's `target` is the entry's post (`post_create`, `post_edit`)
    or comment (`comment_create`, `comment_edit`), or the post that comment
    is on; for `attach`, its `target`, or the post that target (a comment)
-   is on.
-3. The entry is one of those five kinds; its `op.title` and `op.body`,
+   is on; for `doc_set`, its `doc`; for `doc_version`, its `version` or its
+   `doc`.
+3. The entry is one of those seven kinds; its `op.title` and `op.body`,
    where present, are exactly `"[deleted]"`; it has no `op.card`; and an
-   `attach` entry's `op.file.name` is exactly `"[deleted]"`. So a host
+   `attach` entry's `op.file.name` is exactly `"[deleted]"`; a `doc_set` or
+   `doc_version` entry's members are exactly as redaction leaves them. So a host
    can't put words in a redacted entry.
 4. Checks 1 to 4 of [§4.5](#45-verifying-an-event) hold for the entry: its
    version, ids and device are what an event of its author's would have.
@@ -1251,6 +1258,50 @@ threads get blockchain proofs ([§11.9](#119-which-threads)).
 | `mode` | string | omit when absent | `off`, `marked` or `all`. Absent: follow the level above again |
 | `note` | string | omit when empty | why, at most 500 bytes; refused in an end-to-end encrypted space, where it would travel in the clear |
 
+### 5.21 Docs & Files
+
+*Feature: `docs`.* A space's files, which keep their versions, and links to
+documents kept elsewhere. **`doc_set`**: create a doc, or replace the words
+of one.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `doc` | id | always | starts `dc_` |
+| `doc_kind` | string | always | `file` or `link`; never changes |
+| `name` | string | always | 1 to 255 bytes on one line |
+| `url` | string | a link always, a file never | `https`, at most 2048 bytes, a plain ASCII host name with a dot, no user name or password, no white space, quotes or hidden characters |
+| `note` | string | omit when empty | at most 2000 bytes |
+| `folder` | string | omit when empty | names joined by `/`, none empty, at most 255 bytes and 8 deep |
+| `post` | id | omit when absent | where it is talked about; the host checks that a newly named one is in the space and not deleted |
+| `from` | object | omit when absent | an origin, below |
+
+**`doc_version`**: give a doc of kind `file` its next version.
+
+| Member | Type | Presence | Rules |
+| --- | --- | --- | --- |
+| `doc` | id | always | |
+| `version` | id | always | starts `dv_`, not used before |
+| `file` | object | always | a file reference ([§5.14](#514-attachments)), checked by the host as for `attach` |
+| `note` | string | omit when empty | at most 2000 bytes |
+| `restores` | id | omit when absent | an earlier version of the same doc, not deleted, whose file `file` is |
+| `from` | object | omit when absent | an origin, below |
+
+An **origin** says whose something was, and when, before an integration
+brought it from another tool: `{person?, name?, at, url?}`. `person` is an
+account id; `name` is at most 200 bytes and MUST be there without `person`;
+`at` is a time in milliseconds, above 0; `url` starts with `https://`, has
+no white space and is at most 500 bytes. A host MUST refuse one whose author
+hasn't the role `agent` in the space and isn't the server's own account, and
+any in an end-to-end encrypted space. Readers show that person and time in place of the author's and `ts`,
+and MUST say that they come from another tool. Permissions go by the author.
+
+A version's number is one more than the highest the doc has had, deleted
+versions included; a host MUST refuse one past 500. The current version is
+the highest not deleted. A doc of kind `file` without a version isn't shown.
+In an end-to-end encrypted space `doc_set` is sealed, `url` included, and
+the host refuses docs of kind `file`. Servers and clients MUST NOT fetch a
+link's `url` except when a person opens it.
+
 ## 6. Applying events
 
 ### 6.1 Hosts and replicas
@@ -1317,7 +1368,8 @@ starts `forbidden:`.
 | `anchoring_set` | managers; checked by host and replica alike |
 | `run_sandbox` | the device of the node the run is placed on; see [§6.10](#610-runs-on-nodes) |
 | `agent_policy_set` | `admin` and `owner`, never an agent nor the agent named (refused by host and replica alike); the `agent` must be an agent in the space |
-| `delete` | the author of the post or comment while a member, or managers |
+| `delete` | the author of the post or comment while a member, or managers; for a doc, whoever made it, and for a version, whoever made that, while a member, or managers. A file's last version can't be deleted alone |
+| `doc_set`, `doc_version` | writers who may attach files, on any doc of the space |
 | `attach` | writers: with `on: true` the target's author; with `on: false` the target's author or managers ([§5.14](#514-attachments)) |
 | `branch` with mode `move` | also: the moved comment's author, the source post's author, or a manager of the source space; into another space, only a manager of the source space |
 | `task_set`, `goal_set` with `owner` | the owner must be a member of the space |
@@ -1842,6 +1894,7 @@ the core ops whether or not it does.
 | `flux` | A furnace's Nostr key and its attestation, for links with Buzz | [§10.7](#107-flux) |
 | `anchoring` | Anchoring threads on a chain | [§11](#11-anchoring) |
 | `anchoring.receipts` | One receipt per network for each batch, with states and evidence | [§11.5](#115-receipts) |
+| `docs` | `doc_set`, `doc_version`: files with their versions, and links to documents kept elsewhere | [§5.21](#521-docs--files) |
 | `anchoring.switches` | `anchoring_set`: proofs off, for marked threads or for every thread, by space and by a desk's sections | [§5.20](#520-proofs-switches), [§11.9](#119-which-threads) |
 | `anchoring.multi_provider` | Publishing to several networks, each on its own schedule | [§11.4](#114-destinations-and-proof-levels) |
 | `anchoring.hierarchical` | Proof levels from a batch's root to a published root | [§11.4](#114-destinations-and-proof-levels) |

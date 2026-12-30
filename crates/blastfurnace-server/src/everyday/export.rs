@@ -213,7 +213,29 @@ fn build(srv: &Shared, id: &str) -> Result<(u64, String)> {
             [&space],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let atts = s.attachments(Some(&space), None, None)?;
+        let mut atts = s.attachments(Some(&space), None, None)?;
+        // Docs & Files: every version kept, found by the version's id.
+        let mut shelf = vec![];
+        for d in s.doc_rows(&account, &space, None)? {
+            let versions: Vec<_> = s
+                .doc_versions(&d.id)?
+                .into_iter()
+                .filter(|v| !mine || v.by.id == account)
+                .collect();
+            if mine && d.created_by.id != account && versions.is_empty() {
+                continue;
+            }
+            atts.extend(versions.iter().map(|v| blastfurnace_engine::Attached {
+                space: space.clone(),
+                target: v.id.clone(),
+                post: d.id.clone(),
+                file: v.file.clone(),
+                by: v.by.id.clone(),
+                at: v.at,
+                seq: 0,
+            }));
+            shelf.push((d, versions));
+        }
         let mut files_bytes = 0u64;
         let mut files_of = |target: &str, zip: &mut Vec<(String, Vec<u8>)>| -> Result<Vec<Value>> {
             let mut out = vec![];
@@ -332,6 +354,42 @@ fn build(srv: &Shared, id: &str) -> Result<(u64, String)> {
             }
             out_posts.push(pv);
         }
+        let mut out_docs = vec![];
+        if !shelf.is_empty() {
+            md.push_str("## Docs & Files\n\n");
+            html.push_str("<h2>Docs &amp; Files</h2>");
+        }
+        for (d, versions) in &shelf {
+            let mut vs = vec![];
+            for v in versions {
+                let file = files_of(&v.id, &mut zip)?.pop();
+                vs.push(json!({"id": v.id, "n": v.n, "note": v.note, "by": v.by, "brought": v.brought,
+                               "at": v.at, "restores": v.restores, "file": file}));
+            }
+            let title = match d.folder.as_str() {
+                "" => d.name.clone(),
+                f => format!("{f}/{}", d.name),
+            };
+            let to = d
+                .url
+                .clone()
+                .or_else(|| vs.first().and_then(|v| v["file"]["path"].as_str().map(str::to_string)));
+            match to {
+                Some(p) => {
+                    md.push_str(&format!("- [{title}](<{p}>)\n"));
+                    html.push_str(&format!("<p><a href=\"{}\">{}</a></p>", esc(&p), esc(&title)));
+                }
+                None => {
+                    md.push_str(&format!("- {title}\n"));
+                    html.push_str(&format!("<p>{}</p>", esc(&title)));
+                }
+            }
+            out_docs.push(json!({
+                "id": d.id, "kind": d.kind, "name": d.name, "note": d.note, "folder": d.folder,
+                "url": d.url, "post": d.post, "brought": d.brought, "created_by": d.created_by, "created_at": d.created_at,
+                "versions": vs,
+            }));
+        }
         html.push_str("</body></html>\n");
         let pins: Vec<String> = s
             .conn()
@@ -359,7 +417,7 @@ fn build(srv: &Shared, id: &str) -> Result<(u64, String)> {
             "exported_by": person(s, &account),
             "server": {"name": srv.config.name, "url": srv.config.public_url},
             "space": {"id": space, "name": name, "topic": topic, "kind": kind},
-            "members": members, "pins": pins, "posts": out_posts,
+            "members": members, "pins": pins, "posts": out_posts, "docs": out_docs,
         });
         // The signed events, with the keys that signed them.
         let entries: Vec<_> = s

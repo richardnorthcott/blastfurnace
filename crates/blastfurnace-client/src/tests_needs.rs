@@ -14,6 +14,10 @@ use std::collections::BTreeSet;
 /// with why.
 const NEED_NO_SERVER: &[(&str, &str)] = &[
     (
+        "doc_link",
+        "names a link's service from its address, on this device alone",
+    ),
+    (
         "hosting_teams",
         "a server without the feature is one team, so the list is empty",
     ),

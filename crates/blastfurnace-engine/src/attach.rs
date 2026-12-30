@@ -109,7 +109,8 @@ pub(crate) fn files_of(c: &rusqlite::Connection, post: &str) -> Result<Vec<(Stri
 
 impl Store {
     /// Files on a space's posts and comments, oldest first; only those on
-    /// `post` (and its comments) when given, only `file` when given.
+    /// `post` (and its comments) when given, only `file` when given (then
+    /// also where Docs & Files holds it).
     pub fn attachments(
         &self,
         space: Option<&str>,
@@ -148,11 +149,16 @@ impl Store {
                 });
             }
         }
+        // Asked about one file: Docs & Files holds files too. There
+        // `target` and `post` are the doc's id.
+        if let (None, Some(f)) = (post, file) {
+            out.extend(self.docs_holding(space, f)?);
+        }
         Ok(out)
     }
 
-    /// Whether `account` may read the file: it is on a post or comment in
-    /// a space they belong to.
+    /// Whether `account` may read the file: it is on a post or comment, or
+    /// a version of a file on Docs & Files, in a space they belong to.
     /// Evidence on a run's checks counts too (feature `run.checks`).
     pub fn file_readable(&self, account: &str, file: &str) -> Result<bool> {
         if self.check_file_readable(account, file)? {
@@ -169,9 +175,10 @@ impl Store {
         }))
     }
 
-    /// Whether any attach event ever named the file (live or not).
+    /// Whether any attach event, or version of a file on Docs & Files,
+    /// ever named the file (live or not).
     pub fn file_ever_attached(&self, file: &str) -> Result<bool> {
-        if self.check_ever_named_file(file)? {
+        if self.check_ever_named_file(file)? || self.doc_ever_held(file)? {
             return Ok(true);
         }
         Ok(self.conn.query_row(

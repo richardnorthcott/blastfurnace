@@ -572,7 +572,7 @@ impl Store {
             None => Person {
                 id: id.to_string(),
                 handle: id.to_string(),
-                name: id.to_string(),
+                name: id.strip_prefix("name:").unwrap_or(id).to_string(),
                 agent: false,
                 avatar: None,
             },
