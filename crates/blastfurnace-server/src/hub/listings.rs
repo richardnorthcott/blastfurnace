@@ -42,6 +42,9 @@ fn on(s: &Store) -> bool {
 
 /// What this server wants listed now: `(kind, local id, listing)`.
 fn wanted(srv: &Server, s: &Store) -> Result<Vec<(String, String, Listing)>> {
+    if srv.hidden() {
+        return Ok(vec![]);
+    }
     let f = fed::settings(s);
     let now = now_ms();
     let base = |kind: &str, id: &str, v: &Value| Listing {

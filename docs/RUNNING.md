@@ -61,8 +61,11 @@ cargo build --release -j2 -p blastfurnace-server
 
   Whichever comes first wins: the token is spent and its file deleted, and
   the waiting listeners start within seconds, with no restart. After that,
-  people join with invite codes; `--open-registration` lets anyone make an
-  account. `blastfurnace-server admin grant --handle …` makes another admin.
+  people join with invite codes. To let anyone who can reach the server
+  make an account, with no invite and nobody's OK, set "New accounts" to
+  "Anyone" in the settings (it applies at once), or start with
+  `--open-registration`. They can then read and join every workspace that
+  isn't only for invited people. `blastfurnace-server admin grant --handle …` makes another admin.
 - `--memory-vault <folder>` and `--library-vault <folder>` keep the
   team's memory and the Library as plain Markdown files in that folder
   (an Obsidian vault, say) instead of in the encrypted database.
@@ -104,6 +107,11 @@ cargo build --release -j2 -p blastfurnace-server
   this needs UDP port 5353 open; `--no-bonjour` turns it off. The
   announcement carries the public URL, so devices on the network still
   need a way to reach that address (Tailscale, or a public name).
+- **Hidden.** The setting "Hidden server", or `--hidden`, keeps the server
+  from being announced or listed anywhere, so people need its address or an
+  invite. It is off by default, applies at once, and a team on a shared
+  server sets its own. What it can't hide:
+  [SECURITY.md](SECURITY.md#hidden-servers).
 
 ### Tailscale
 

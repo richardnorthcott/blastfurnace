@@ -323,6 +323,25 @@ fn servers_use_an_optional_hub() {
     assert_eq!(found["results"][0]["verified"], true, "{found}");
     assert_eq!(ok(&ken, json!({"action": "hub_status"}))["verified"], true);
 
+    // Hidden (`server.hidden`), Beta is no longer found by name; shown
+    // again, it is.
+    for hidden in [true, false] {
+        ok(
+            &ken,
+            json!({"action": "set_admin_settings", "values": {"hidden": hidden}}),
+        );
+        wait("the hub to follow", || {
+            let p = hub.profile("beta.test").unwrap();
+            p.listed != hidden && p.record.is_none() == hidden
+        });
+        let found = ok(&aiko, json!({"action": "hub_lookup", "name": "Beta Corp"}));
+        assert_eq!(
+            found["results"].as_array().unwrap().is_empty(),
+            hidden,
+            "{found}"
+        );
+    }
+
     // Federation with Beta reachable only through the relay. Ken hosts the
     // space; Alpha finds Beta at the hub, and everything Alpha sends Beta
     // (the accept, pulls, its people's posts) goes through the relay.

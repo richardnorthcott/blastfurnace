@@ -43,7 +43,7 @@ use axum::http::HeaderMap;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use blastfurnace_engine::Store;
-use blastfurnace_flux::{bech32, flux, now_secs, Event, Keys};
+use blastfurnace_flux::{bech32, flux, now_secs, Event, Keys, Unsigned};
 use blastfurnace_proto::{new_id, now_ms};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -687,7 +687,8 @@ pub fn public_record(s: &Store) -> Option<Value> {
 }
 
 /// Signs and queues the furnace's profile, relay list and announcement to
-/// every relay in use.
+/// every relay in use. On a hidden server (`unlisted`) the profile leaves
+/// the address out, and an announcement made before is deleted.
 pub(crate) fn publish_discovery(srv: &Shared) {
     let r = srv.with_store(|s| {
         let relays = wanted_relays(s)?;
@@ -698,9 +699,14 @@ pub(crate) fn publish_discovery(srv: &Shared) {
         let now = now_secs();
         let company = crate::dht::company_id(s)?;
         let ck = crate::dht::company_key(s)?;
-        let endpoint = srv.config.public_url.trim_end_matches('/').to_string();
+        let hidden = srv.hidden();
+        let endpoint = if hidden {
+            String::new()
+        } else {
+            srv.config.public_url.trim_end_matches('/').to_string()
+        };
         let att = flux::Attestation::new(&ck, "furnace", &k.public_hex(), None, now);
-        let evs = [
+        let mut evs = vec![
             flux::profile(
                 &srv.config.name,
                 &format!("Blastfurnace server {company}, linked through Flux."),
@@ -709,9 +715,40 @@ pub(crate) fn publish_discovery(srv: &Shared) {
             )
             .sign(&k),
             flux::relay_list(&relays, now).sign(&k),
-            flux::announcement(&srv.config.name, &company, &endpoint, &relays, &att, now).sign(&k),
         ];
-        s.meta_set("flux_announcement", &evs[2].to_json())?;
+        if hidden {
+            let old = s
+                .meta_get("flux_announcement")?
+                .and_then(|j| serde_json::from_str::<Value>(&j).ok());
+            if let Some(id) = old.as_ref().and_then(|v| v["id"].as_str()) {
+                // Not sent where it still waits to be.
+                s.conn().execute(
+                    "DELETE FROM srv_flux_outbox WHERE event = ?1 AND state = 'queued'",
+                    [id],
+                )?;
+                // NIP-09: asks each relay to delete it.
+                evs.push(
+                    Unsigned::new(5, "", now)
+                        .tag(&["e", id])
+                        .tag(&[
+                            "a",
+                            &format!(
+                                "{}:{}:{company}",
+                                blastfurnace_flux::kind::FLUX_ANNOUNCEMENT,
+                                k.public_hex()
+                            ),
+                        ])
+                        .tag(&["k", &blastfurnace_flux::kind::FLUX_ANNOUNCEMENT.to_string()])
+                        .sign(&k),
+                );
+            }
+            s.meta_delete("flux_announcement")?;
+        } else {
+            let ann = flux::announcement(&srv.config.name, &company, &endpoint, &relays, &att, now)
+                .sign(&k);
+            s.meta_set("flux_announcement", &ann.to_json())?;
+            evs.push(ann);
+        }
         for ev in &evs {
             for r in &relays {
                 relay::enqueue(s, r, ev, None)?;

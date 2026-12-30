@@ -12,6 +12,7 @@ Where each section of this file went:
   - [Several teams on one server (`hosting`)](protocol/admin.md#several-teams-on-one-server-hosting)
   - [Tools down (`tools_down`)](protocol/admin.md#tools-down-tools_down)
   - [Accounts limited to areas (`access.areas`)](protocol/admin.md#accounts-limited-to-areas-accessareas)
+  - [Hidden servers (`server.hidden`)](protocol/admin.md#hidden-servers-serverhidden)
   - [Hidden admins (`accounts.hidden`)](protocol/admin.md#hidden-admins-accountshidden)
   - [The dashboard (`dashboard`)](protocol/admin.md#the-dashboard-dashboard)
   - [Resource budgets (`quotas`)](protocol/admin.md#resource-budgets-quotas)

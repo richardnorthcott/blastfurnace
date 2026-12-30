@@ -14,7 +14,7 @@ item.
 | `GET /v1/admin/dashboard[?history=false]` | `dashboard` | the server's state in one document ([below](#the-dashboard-dashboard)) |
 | `POST /v1/admin/dashboard/link {embed?}` | `dashboard` | `{url, path, expires_in, read_only}`: a link that opens the page once |
 | `POST /v1/dashboard/session {code}` | `dashboard` | `{token, expires_at, read_only}`: what the page exchanges a link's code for (not signed in) |
-| `GET /v1/admin/settings` | `admin.settings` | `{settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, default, options?, help?, restart, flag?, min?, max?, step?}]}` (min/max/step on numbers) |
+| `GET /v1/admin/settings` | `admin.settings` | `{settings: [{key, label, group, kind: bool\|text\|number\|choice\|secret, value, default, options?, help?, restart, flag?, min?, max?, step?, confirm?}]}` (min/max/step on numbers; `confirm: {value: why}` is what to tell the admin before the setting takes that value, such as the workspaces that `registration: open` opens) |
 | `PUT /v1/admin/settings {values}` | `admin.settings` | `{restart_needed}` |
 | `POST /v1/admin/settings/restore {keys, confirm?}` | `admin.upkeep` | `{restart_needed, warnings}`; 409 `confirm_needed` with `warnings: [{key, why}]` until `confirm: true` ([below](#restart-defaults-and-new-versions-adminupkeep)) |
 | `GET /v1/admin/upkeep` | `admin.upkeep` | `{version, install, restart: {possible, by?, why?, by_hand?}, update: {check_on, checked_at, latest, newer, url, steps, automatic: false}}` |
@@ -89,7 +89,7 @@ lists `hosting`, and only it answers these routes (404 elsewhere).
 
 | Route | |
 |---|---|
-| `GET /v1/public/teams` | `{teams: [{name, url}]}`: this team and the others that run and are listed, for someone choosing where to sign in. Not signed in |
+| `GET /v1/public/teams` | `{teams: [{name, url}]}`: this team and the others that run, are listed and aren't [hidden](#hidden-servers-serverhidden), for someone choosing where to sign in. Not signed in |
 | `GET /v1/admin/teams` | `{teams, address: {needed, help, shared_port}, memory: {teams, teams_bytes, each_bytes}, backups: {folder, key_on_same_disk}, new_listed, most}` |
 | `POST /v1/admin/teams {name, address?, listed?}` | makes a team and starts it: `{team, setup_link, app_link, days}` |
 | `PUT /v1/admin/teams/{id} {listed}` | whether `/v1/public/teams` names it |
@@ -275,6 +275,31 @@ register, a limited person can make a second account.
 Client actions: `access`, `access_members`, `access_set`; `invite`,
 `invites_send` and `invite_link` take `areas`; `status` answers `areas`, and
 `sync` `access_changed`.
+
+## Hidden servers (`server.hidden`)
+
+With the setting `hidden` on (or `--hidden`; off by default) a server is
+announced and listed nowhere; whoever has its address or an invite reaches
+it as before. It applies at once, both ways. While it is on:
+
+- `POST /v1/dht` answers 404, and what the server asks other nodes carries
+  no `from`. When it is turned on, the server stores one last company record
+  with the nodes it knows, whose only endpoint is `https://hidden.invalid`
+  and which ends within a minute, and names itself to them once by that
+  address, so older copies go. No signpost is published;
+- the profile at the hub has `listed: false` and no `record`, and its
+  communities and apps are taken off;
+- `GET /v1/public/communities`, `/v1/public/apps` and `/v1/public/directory`
+  answer an empty list and `hidden: true` to anyone not signed in, and
+  `/v1/public/teams` leaves the server out;
+- the Flux announcement is deleted (NIP-09), and the furnace's Nostr profile
+  has no `website`;
+- Bonjour says goodbye, and every answer has `X-Robots-Tag: noindex,
+  nofollow, noarchive`.
+
+`/.well-known/blastfurnace` and `GET /v1/company` still answer, because
+signing in needs them. What hiding can't do:
+[SECURITY.md](../SECURITY.md#hidden-servers).
 
 ## Hidden admins (`accounts.hidden`)
 

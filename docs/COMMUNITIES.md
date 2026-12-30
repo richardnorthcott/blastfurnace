@@ -25,8 +25,8 @@ brew services start blastfurnace
 
 That starts a server on 127.0.0.1:8640. To serve the public, put it
 behind TLS on your domain ([RUNNING.md](RUNNING.md)). For a public
-community, start it with open registration, so people can make an
-account with your join link:
+community, let anyone make an account ("New accounts: Anyone" in the
+settings, or this flag):
 
 ```bash
 blastfurnace-server --data /var/lib/blastfurnace serve \

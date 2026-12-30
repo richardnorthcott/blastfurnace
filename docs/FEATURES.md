@@ -225,6 +225,11 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   shown, and what it wrote says "Server admin". Everyone can still see that
   an admin isn't listed, and reach them as `@server-admin`; other server
   admins see who it is. `account_hidden`, `account_hide`.
+- **Hidden servers** (`server.hidden`). One setting, off by default, keeps
+  a server from being announced or listed anywhere, so people need its
+  address or an invite. A team on a shared server sets its own.
+- **Open sign-up.** Off by default: an admin can let anyone who reaches the
+  server make an account, with no invite and nobody's OK ("New accounts").
 - **Who needs updating** (`needs`). When an app is older than what the
   server offers, it can say which features an update brings. When the
   server is the older one, its admins get one message from @furnace with

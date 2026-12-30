@@ -116,7 +116,7 @@ pub fn spawn(srv: Shared) {
                 .await;
                 let _ = dht::refresh(&srv).await;
             }
-            if on {
+            if on && !srv.hidden() {
                 let s2 = srv.clone();
                 let r =
                     tokio::task::spawn_blocking(move || -> Result<(SigningKey, Vec<String>)> {

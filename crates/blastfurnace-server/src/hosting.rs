@@ -168,6 +168,9 @@ pub struct Report {
     pub memory_bytes: Option<u64>,
     /// No admin yet: its first-admin link hasn't been used.
     pub needs_admin: bool,
+    /// Its admin hid it (`unlisted`), so it isn't named to anyone.
+    #[serde(default)]
+    pub hidden: bool,
     /// The loopback port that takes connections handed over by the main server.
     #[serde(default)]
     pub shared_port: Option<u16>,
@@ -221,6 +224,7 @@ fn report(srv: &Shared) -> Result<Report> {
         data_bytes: sizes.data,
         memory_bytes: memory_now(),
         needs_admin: srv.setup_needed(),
+        hidden: srv.hidden(),
         shared_port: crate::tls::behind().map(|a| a.port()),
     })
 }
@@ -242,7 +246,9 @@ pub fn follow_host(srv: Shared) {
         std::process::exit(0);
     });
     tokio::spawn(async move {
+        let mut hidden = srv.watch_hidden();
         loop {
+            hidden.borrow_and_update();
             let s2 = srv.clone();
             if let Ok(r) = blocking(move || report(&s2)).await {
                 use std::io::Write;
@@ -257,7 +263,11 @@ pub fn follow_host(srv: Shared) {
                     _ = srv.setup_finished() => {}
                 }
             } else {
-                tokio::time::sleep(REPORT_EVERY).await;
+                // And when it hides, so the host stops naming it.
+                tokio::select! {
+                    _ = tokio::time::sleep(REPORT_EVERY) => {}
+                    _ = hidden.changed() => {}
+                }
             }
         }
     });
@@ -1357,6 +1367,7 @@ fn shown(host: &Teams, t: &Team, person: bool) -> Value {
         "database_bytes": r.database_bytes, "data_bytes": r.data_bytes,
         "memory_bytes": r.memory_bytes,
         "listed": t.file.listed,
+        "hidden": here && r.hidden,
         "needs_admin": here && r.needs_admin,
         "forward_to": host.plan.forward_to(&t.file),
         "created_at": t.file.created_at,
@@ -1386,7 +1397,7 @@ fn listing(srv: &Shared, host: &Teams, person: bool) -> Result<Value> {
         "id": MAIN, "main": true, "name": r.name, "url": r.url, "state": "running",
         "reason": null, "health": r.health, "people": r.people,
         "database_bytes": r.database_bytes, "data_bytes": r.data_bytes,
-        "memory_bytes": r.memory_bytes, "listed": true, "needs_admin": false,
+        "memory_bytes": r.memory_bytes, "listed": true, "hidden": r.hidden, "needs_admin": false,
         "forward_to": null, "created_at": null,
         "backup": backup_shown(running, last.as_ref()), "next_backup": null,
         "can": if host.main_can_back_up() && !running { json!(["backup"]) } else { json!([]) },
@@ -1434,10 +1445,13 @@ async fn r_public(State(srv): State<Shared>) -> ApiResult {
     let mut rest: Vec<(&str, &str)> = l
         .values()
         .filter(|t| t.file.listed && t.now.state == "running")
-        .filter_map(|t| Some((t.file.name.as_str(), t.now.report.as_ref()?.url.as_str())))
+        .filter_map(|t| {
+            let r = t.now.report.as_ref().filter(|r| !r.hidden)?;
+            Some((t.file.name.as_str(), r.url.as_str()))
+        })
         .collect();
     rest.sort_by_key(|(n, _)| n.to_lowercase());
-    let mut teams = vec![main];
+    let mut teams = if srv.hidden() { vec![] } else { vec![main] };
     teams.extend(rest.iter().map(|(n, u)| json!({"name": n, "url": u})));
     Ok(Json(json!({ "teams": teams })))
 }

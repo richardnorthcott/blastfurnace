@@ -682,6 +682,49 @@ fn names_share_one_https_port() {
     assert_eq!(name("main.example.com"), Ok(json!("Main")));
 }
 
+/// A team that hides itself (`server.hidden`) goes from the list people
+/// choose from, on its own admin's word; the others stay.
+#[test]
+fn a_hidden_team_isnt_named() {
+    let (h, boss) = Host::new(&[]);
+    let made = h.team(&boss, "Kitchen");
+    let (id, url) = (text(&made["team"], "id"), text(&made["team"], "url"));
+    let chef = token(&register(url, "chef", &code_of(&made["setup_link"])));
+    let (c, v) = h.admin(
+        "PUT",
+        &format!("/{id}"),
+        &boss,
+        Some(json!({"listed": true})),
+    );
+    assert_eq!(c, 200, "{v}");
+    let named = || -> Vec<String> {
+        let v = call("GET", &format!("{}/v1/public/teams", h.url), "", None).1;
+        let t = v["teams"].as_array().unwrap();
+        t.iter().map(|t| text(t, "name").to_string()).collect()
+    };
+    let hide = |u: &str, t: &str, on: bool| {
+        let (c, v) = call(
+            "PUT",
+            &format!("{u}/v1/admin/settings"),
+            t,
+            Some(json!({"values": {"hidden": on}})),
+        );
+        assert_eq!(c, 200, "{v}");
+    };
+    assert_eq!(named(), ["Main", "Kitchen"]);
+    hide(url, &chef, true);
+    until("the team to go", 5, || (named() == ["Main"]).then_some(()));
+    assert_eq!(h.row(&boss, id)["hidden"], true);
+    // It is there as before for whoever has its address.
+    assert!(up(url).is_some());
+    // The first team hides on its own, and the other shows itself again.
+    hide(&h.url, &boss, true);
+    hide(url, &chef, false);
+    until("only the team", 5, || {
+        (named() == ["Kitchen"]).then_some(())
+    });
+}
+
 #[test]
 fn a_hidden_admin_stays_hidden_with_several_teams() {
     let (mut h, boss) = Host::new(&[]);

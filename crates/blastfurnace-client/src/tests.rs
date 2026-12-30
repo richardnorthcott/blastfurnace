@@ -3261,10 +3261,10 @@ fn admins_see_health_change_settings_and_hand_out_admin_keys() {
             .unwrap_or_else(|| panic!("no {k}"))
     };
     assert_eq!(field(&st, "registration")["value"], "open");
-    assert_eq!(field(&st, "registration")["restart"], true);
+    assert_eq!(field(&st, "registration")["restart"], false);
     assert_eq!(field(&st, "log_retention_days")["value"], 90);
     assert_eq!(field(&st, "signpost")["value"], false);
-    // Logs apply now; the name at the next start.
+    // Logs and who may join apply now; the name at the next start.
     let r = ok(
         &aiko,
         json!({"action": "set_admin_settings", "values": {"log_retention_days": 30}}),

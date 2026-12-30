@@ -17,14 +17,15 @@
 //! Anyone on the network can announce anything, so an app shows these as
 //! suggestions and the server's signed company record is what counts.
 
+use crate::{admin::set_status, Shared};
 use anyhow::Result;
 use mdns_sd::{ServiceDaemon, ServiceInfo};
+use serde_json::json;
 
 pub const SERVICE: &str = "_blastfurnace._tcp.local.";
 
-/// Starts announcing; keep the returned daemon alive for as long as the
-/// announcement should stay up.
-pub fn announce(name: &str, url: &str, company: &str, port: u16) -> Result<ServiceDaemon> {
+/// Starts announcing, until [`Announced::stop`].
+pub fn announce(name: &str, url: &str, company: &str, port: u16) -> Result<Announced> {
     let mdns = ServiceDaemon::new()?;
     let host = hostname();
     // Instance names are shown to people; keep them short and unique per host.
@@ -39,8 +40,57 @@ pub fn announce(name: &str, url: &str, company: &str, port: u16) -> Result<Servi
         &props[..],
     )?
     .enable_addr_auto();
+    let name = info.get_fullname().to_string();
     mdns.register(info)?;
-    Ok(mdns)
+    Ok(Announced { mdns, name })
+}
+
+/// A running announcement.
+pub struct Announced {
+    mdns: ServiceDaemon,
+    name: String,
+}
+
+impl Announced {
+    /// Says goodbye, so apps nearby drop the server at once.
+    pub fn stop(self) {
+        if let Ok(done) = self.mdns.unregister(&self.name) {
+            let _ = done.recv_timeout(std::time::Duration::from_secs(2));
+        }
+        let _ = self.mdns.shutdown();
+    }
+}
+
+/// Announces the server for as long as it runs and isn't hidden
+/// (`unlisted`).
+pub fn spawn(srv: Shared, url: String, company: String, port: u16) {
+    tokio::spawn(async move {
+        let mut rx = srv.watch_hidden();
+        let mut on: Option<Announced> = None;
+        loop {
+            if *rx.borrow_and_update() {
+                if let Some(a) = on.take() {
+                    let _ = tokio::task::spawn_blocking(move || a.stop()).await;
+                }
+                set_status("bonjour", json!({"on": false, "detail": "hidden"}));
+            } else if on.is_none() {
+                match announce(&srv.config.name, &url, &company, port) {
+                    Ok(a) => {
+                        on = Some(a);
+                        set_status("bonjour", json!({"on": true, "detail": SERVICE}));
+                        crate::report!("Announced on the local network as {SERVICE}");
+                    }
+                    Err(e) => {
+                        set_status("bonjour", json!({"on": false, "detail": format!("{e}")}));
+                        crate::report!("Not announced on the local network: {e}");
+                    }
+                }
+            }
+            if rx.changed().await.is_err() {
+                return;
+            }
+        }
+    });
 }
 
 fn hostname() -> String {

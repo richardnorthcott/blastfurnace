@@ -612,7 +612,8 @@ Windows 10 and later): service type `_blastfurnace._tcp`, TXT keys `v=1`,
 `url` (the public URL; connect there, not to the address the announcement
 came from), `id` (the company id) and `name`. Anyone on the network can
 announce anything, so the announcement is a hint and the server's signed
-company record decides. Servers started with `--no-bonjour` stay quiet.
+company record decides. Servers started with `--no-bonjour`, and
+[hidden](admin.md#hidden-servers-serverhidden) ones, stay quiet.
 
 `find_server` with an empty query lists the servers announced nearby and
 the machines on the device's Tailscale network that answer at

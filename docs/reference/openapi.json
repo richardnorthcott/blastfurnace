@@ -34681,8 +34681,8 @@
     "/v1/public/communities": {
       "get": {
         "externalDocs": {
-          "description": "Directories and templates",
-          "url": "../protocol/communities.md#directories-and-templates"
+          "description": "Hidden servers (server.hidden)",
+          "url": "../protocol/admin.md#hidden-servers-serverhidden"
         },
         "operationId": "get_v1_public_communities",
         "responses": {
