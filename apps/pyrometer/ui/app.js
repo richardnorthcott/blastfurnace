@@ -268,17 +268,19 @@ function teamCard(s, t) {
     el("div", { class: "row between" }, el("h3", {}, t.name), state(...teamState(t))),
     el("p", { class: "muted small" }, t.main ? "The main server, which runs the others." : t.url),
     t.state === "failed" && t.reason ? el("p", { class: "error" }, t.reason) : null,
+    t.hidden ? el("p", { class: "small muted" }, "Hidden: its admins keep it out of every list. People need its address or an invite.") : null,
     t.needs_admin ? el("p", {}, "Nobody runs this team yet. Send its first admin a setup link.") : null,
     t.forward_to ? el("p", { class: "small muted" }, "The proxy in front must pass this address on to ", el("code", {}, t.forward_to), ".") : null,
     t.people == null ? null : el("dl", { class: "trio" }, trio("People", num(t.people)), trio("Database", bytes(t.database_bytes)), trio("Memory", bytes(t.memory_bytes))),
     b.ok === false && !b.running ? el("p", { class: "error" }, `The last backup failed${b.at ? ` ${ago(b.at)}` : ""}${b.error ? `: ${b.error}` : "."}`)
       : el("p", { class: "small muted" }, b.running ? "Backing up now…" : b.at ? `Backed up ${ago(b.at)}${b.checked ? " and checked" : ""}` : "No backup made here yet"),
+    t.main && !b.running && (b.ok === false || !can("backup")) ? el("p", { class: "small muted" }, "To back the main server up from here, start it with ", el("code", {}, "BLASTFURNACE_BACKUP_DIR"), " and ", el("code", {}, "BLASTFURNACE_BACKUP_KEY_PLACE"), " set, both outside its data folder and apart from each other.") : null,
     el("div", { class: "row" },
       t.needs_admin ? act("setup-link", "New setup link", (r) => { setTimeout(() => secret(`Setup link for ${t.name}`, r.setup_link, setupHelp(r.days))); }) : null,
       b.running ? null : act("backup", "Back up"),
       t.state === "paused" ? act("resume", "Resume") : act("pause", "Pause", null, "Its people can't reach it until you resume it. Nothing is deleted."),
       t.state === "paused" ? null : act("restart", "Restart", null, "Its people are disconnected for a few seconds. Nothing is lost, and the other teams keep running."),
-      act("listed", t.listed ? "Hide at sign-in" : "Show at sign-in"),
+      t.hidden ? null : act("listed", t.listed ? "Hide at sign-in" : "Show at sign-in"),
       t.main ? null : own ? el("button", { class: "quiet", onclick: () => open(own.id) }, "Open its health")
         : sampling || !t.url ? null : el("button", { class: "quiet", "data-key": `${t.id}/watch`, onclick: () => addServer(t.url, el("p", { class: "muted small" }, "A team's health, log and settings need an admin key of its own, made by one of the team's admins. The main server's key doesn't open them.")) }, "Watch it by itself"),
       t.main || ["stopping", "removing"].includes(t.state) ? null : el("button", { class: "quiet", "data-key": `${t.id}/remove`, onclick: () => removeTeam(s, t) }, "Remove…")),
@@ -335,9 +337,11 @@ function people(s) {
       next = r.next;
       box.replaceChildren(table("People", [
         ["Name", (m) => el("span", {}, m.name, el("span", { class: "muted" }, ` @${m.handle}`))],
-        ["Kind", (m) => [m.agent ? "Agent" : m.admin ? "Admin" : "Member", m.disabled && "turned off"].filter(Boolean).join(", ")],
+        ["Kind", (m) => [m.agent ? "Agent" : m.admin ? "Admin" : "Member", m.hidden && "hidden from the team", m.disabled && "turned off"].filter(Boolean).join(", ")],
         ["May use", (m) => (m.areas ? names(m.areas) : "Everything")],
-        ["", (m) => (m.admin || m.agent ? null : el("button", { class: "quiet", "aria-label": `Change what ${m.name} may use`, onclick: () => limit(m) }, "Change"))],
+        ["", (m) => el("div", { class: "row together" },
+          m.admin || m.agent ? null : el("button", { class: "quiet", "aria-label": `Change what ${m.name} may use`, onclick: () => limit(m) }, "Change"),
+          s.repeats ? el("button", { class: "quiet", "aria-label": `Pause the repeating messages of ${m.name}`, onclick: () => pauseRepeats(m) }, "Pause repeats") : null)],
       ], rows, "Nobody by that name."),
       el("div", { class: "row between" }, el("p", { class: "muted small" }, `${num(rows.length)} of ${plural(r.total, "account")}`), next ? el("button", { class: "quiet", onclick: () => fill(true) }, "Show more") : null));
     } catch (x) { if (mine === asked) box.replaceChildren(el("p", { class: "error" }, said(x))); }
@@ -366,6 +370,12 @@ function people(s) {
     }
     tell(`${m.name} may now use: ${names(r.areas)}.`);
     fill();
+  }
+
+  async function pauseRepeats(m) {
+    let r;
+    const ok = await ask({ title: `Pause the repeating messages of ${m.name}?`, yes: "Pause", body: [el("p", {}, "Everything the server sends again and again for them stops until they, or an admin of the workspace, start it again. Nothing is deleted, and messages scheduled once still go out.")], send: async () => { r = await call("pause_repeats", { id: s.id, member: m.id }); } });
+    if (ok) tell(r.paused ? `Paused ${plural(r.paused, "repeating message")} of ${m.name}.` : `${m.name} has no repeating messages running.`);
   }
 
   async function invite() {
@@ -529,7 +539,8 @@ function settings(s) {
         el("button", { class: "quiet", onclick: () => call("open_dashboard", { id: s.id }).catch((x) => { out.className = "error"; out.textContent = said(x); }) }, "Open its dashboard page"),
         el("button", { class: "quiet", onclick: () => replaceKey(s) }, "Replace the key"),
         el("button", { class: "quiet", onclick: () => removeServer(s) }, "Remove from the list"))),
-    s.upkeep ? upkeepCard(s) : null, out, el("h2", {}, "On the server"), box];
+    s.upkeep ? upkeepCard(s) : null, out, el("h2", {}, "On the server"), box,
+    s.translate ? translateCard(s) : null, s.sms ? textsCard(s) : null];
 }
 
 // Restarting is for a person signed in with their password, which this app
@@ -544,6 +555,7 @@ function upkeepCard(s) {
         : `This server runs ${u.version}. It hasn't looked for a newer one.`;
     box.replaceChildren(...[el("h2", {}, "Version and restart"), el("p", {}, news),
       up.newer ? el("ol", { class: "steps" }, up.steps.map((t) => el("li", {}, el("code", {}, t)))) : null,
+      u.needs?.length ? el("div", {}, el("p", {}, "People here have apps with features this server is too old for:"), el("ul", {}, u.needs.map((n) => el("li", {}, n.feature.replace(/[._]/g, " "), n.release ? el("span", { class: "muted" }, `: from Blastfurnace ${n.release}`) : null)))) : null,
       r.possible ? null : el("p", { class: "muted" }, `${r.why} To restart it by hand: ${r.by_hand}`),
       el("div", { class: "row" },
         r.possible ? el("button", { onclick: () => restart(s, out) }, "Restart the server") : null,
@@ -573,10 +585,13 @@ async function removeServer(s) {
   if (ok) { at = { page: "all" }; load(); }
 }
 
+// What the server says an admin should know before a setting takes a value.
+const warned = (f, v) => (f.confirm?.[String(v)] ? el("p", { class: "caution" }, f.confirm[String(v)]) : null);
+
 async function restoreDefault(s, f, to, out, again) {
   let r;
   const send = (confirm) => async () => { r = await call("restore_setting", { id: s.id, key: f.key, confirm }); };
-  let ok = await ask({ title: `Restore the default of “${f.label}”?`, yes: "Restore", body: [el("p", {}, `It goes back to ${to} on ${s.name}.${f.restart ? " It takes effect when the server next starts." : ""}`)], send: send(false) });
+  let ok = await ask({ title: `Restore the default of “${f.label}”?`, yes: "Restore", body: [el("p", {}, `It goes back to ${to} on ${s.name}.${f.restart ? " It takes effect when the server next starts." : ""}`), warned(f, f.default)].filter(Boolean), send: send(false) });
   if (ok && r.confirm) {
     ok = await ask({ title: "This may cut you off", yes: "Restore anyway", body: r.confirm.warnings.map((w) => el("p", {}, w.why)), send: send(true) });
   }
@@ -611,7 +626,7 @@ function settingForm(s, f, out, again) {
     onsubmit: async (e) => {
       e.preventDefault();
       let r;
-      const ok = await ask({ title: `Change “${f.label}” on ${s.name}?`, yes: "Change", body: [el("p", {}, `From ${words(f.value)} to ${words(read())}.${f.restart ? " It takes effect when the server next starts." : ""}`)],
+      const ok = await ask({ title: `Change “${f.label}” on ${s.name}?`, yes: "Change", body: [el("p", {}, `From ${words(f.value)} to ${words(read())}.${f.restart ? " It takes effect when the server next starts." : ""}`), warned(f, read())].filter(Boolean),
         send: async () => { r = await call("set_setting", { id: s.id, key: f.key, value: read() }); } });
       if (!ok) return;
       out.className = "";
@@ -619,6 +634,112 @@ function settingForm(s, f, out, again) {
       again();
     },
   }, el("label", { for: id }, f.label), el("div", { class: "control" }, input, save, restore), help ? el("p", { class: "muted small", id: `${id}-help` }, help) : null);
+}
+
+// --- the AI for translation, and texts from apps ------------------------------------------------------
+
+// A card that asks the server, and says so when it can't.
+function asked(title, get, show) {
+  const box = el("div", { class: "stack" }, el("p", { class: "muted" }, "Asking the server…"));
+  const out = el("p", { role: "status" });
+  const fill = async () => {
+    try { box.replaceChildren(...show(await get(), (words) => { out.textContent = words; fill(); }).filter(Boolean)); } catch (x) { box.replaceChildren(el("p", { class: "error" }, said(x))); }
+  };
+  fill();
+  return el("section", { class: "card stack" }, el("h2", {}, title), box, out);
+}
+
+function translateCard(s) {
+  return asked("AI for translation", () => call("translate_ai", { id: s.id }), (ai, done) => {
+    const l = ai.providers, all = [...l.subscriptions, ...l.local, ...l.api_keys];
+    const name = (id) => all.find((p) => p.id === id)?.name || id;
+    const own = !ai.provider;
+    return [
+      el("p", {}, ai.uses.on ? `Messages are translated by ${name(ai.uses.provider)}${ai.uses.model ? `, with ${ai.uses.model}` : ""}${ai.uses.local ? ", on the server's own computer" : ""}.` : ai.provider === "off" ? "Translation is off." : "The server has no AI, so nothing is translated."),
+      own && !ai.uses.on ? null : el("p", { class: "muted small" }, own ? "It uses the server's own AI and key, and that provider's small model unless another is named." : "It is set apart from the server's own AI."),
+      el("div", { class: "row" }, el("button", { class: "quiet", "aria-label": "Change the AI for translation", onclick: () => changeTranslate(s, ai, all, done) }, "Change")),
+    ];
+  });
+}
+async function changeTranslate(s, ai, all, done) {
+  const which = el("select", { name: "provider" }, el("option", { value: "" }, "The server's own AI"), all.map((p) => el("option", { value: p.id }, p.name)), el("option", { value: "off" }, "None: turn translation off"));
+  // One this app doesn't know stays as it is.
+  if (ai.provider && ![...which.options].some((o) => o.value === ai.provider)) which.append(el("option", { value: ai.provider }, ai.provider));
+  which.value = ai.provider;
+  const model = field("Model (empty: the usual one)", { name: "model", value: ai.model, required: false });
+  const at = field("Address", { name: "endpoint", value: ai.endpoint, required: false, placeholder: "http://localhost:11434/v1" });
+  const key = field("", { name: "key", type: "password", required: false });
+  const show = () => {
+    const p = all.find((x) => x.id === which.value);
+    model.hidden = which.value === "off";
+    at.hidden = !["custom", "vibeproxy"].includes(which.value);
+    key.hidden = !p?.key;
+    key.firstChild.data = ai.has_key && which.value === ai.provider ? "Key (empty: keep the one it has)" : p?.key === "optional" ? "Key (if it needs one)" : "Key";
+  };
+  which.onchange = show;
+  show();
+  const ok = await ask({ title: `AI for translation on ${s.name}`, yes: "Save", body: [el("label", {}, "Translate with", which), model, at, key, el("p", { class: "muted small" }, "What people ask to have translated is sent to this AI. A key goes to the server and isn't kept in Pyrometer.")],
+    send: async (f) => {
+      const get = (n, box) => (box.hidden ? "" : f.get(n).trim());
+      const next = { provider: which.value, model: get("model", model), endpoint: get("endpoint", at) };
+      if (get("key", key)) next.key = get("key", key);
+      await call("set_translate_ai", { id: s.id, ai: next });
+    } });
+  if (ok) done("Saved.");
+}
+
+// Providers that carry texts from apps: [setting, label, secret, optional].
+const REPLIES = "opt_out";
+const TEXTS = {
+  sms: [], ntt_cpaas: [],
+  vonage: [["api_key", "API key"], ["api_secret", "API secret", true], ["from", "Sends from"]],
+  plivo: [["auth_id", "Auth ID"], ["auth_token", "Auth token", true], ["from", "Sends from"]],
+  aws_sms: [["access_key_id", "Access key ID"], ["secret_access_key", "Secret access key", true], ["region", "Region"], ["from", "Sends from (optional)", false, true], ["configuration_set", "Configuration set (optional)", false, true]],
+  solapi: [["api_key", "API key"], ["api_secret", "API secret", true], ["from", "Sends from (a Korean number registered there)"]],
+};
+const CARRIER = { sms: "Twilio", ntt_cpaas: "NTT CPaaS", vonage: "Vonage", plivo: "Plivo", aws_sms: "Amazon", solapi: "SOLAPI (Korea)" };
+const KEEPS_STOP = ["vonage", "plivo", "solapi"];
+
+function textsCard(s) {
+  return asked("Texts from apps", () => call("channels", { id: s.id }), (l, done) => {
+    const rows = l.filter((c) => TEXTS[c.kind]).map((c) => ({ ...c, name: CARRIER[c.kind] }));
+    const sends = (c) => c.enabled && c.config.api_send === true && (!KEEPS_STOP.includes(c.kind) || c.config[REPLIES] === "provider");
+    return [
+      el("p", { class: "muted small" }, "Which provider carries the texts that apps send through this server. The countries pick one; without any, it takes every number."),
+      table("Text providers", [
+        ["Provider", (c) => c.name],
+        ["State", (c) => (!c.configured ? state("off", "Not set up") : c.error ? state("error") : sends(c) ? state("ok", "Carries texts") : state("off", c.enabled ? "Not for apps" : "Off"))],
+        ["Countries", (c) => c.config?.countries?.join(", ") || (c.configured ? "Any" : "")],
+        ["", (c) => (c.configured || TEXTS[c.kind].length ? el("button", { class: "quiet", "aria-label": `${c.configured ? "Change" : "Set up"} ${c.name}`, onclick: () => changeTexts(s, c, done) }, c.configured ? "Change" : "Set up") : el("span", { class: "muted small" }, "Set up in your team's app"))],
+      ], rows, "This server has none."),
+    ];
+  });
+}
+async function changeTexts(s, c, done) {
+  const cfg = c.config || {}, has = c.secrets_set || [];
+  const tick = (name, on, label, about) => {
+    const i = el("input", { type: "checkbox", name });
+    i.checked = on;
+    return el("label", { class: "tick" }, i, el("span", {}, label, about ? el("span", { class: "muted small" }, about) : null));
+  };
+  const rows = TEXTS[c.kind].map(([key, label, secret, optional]) => field(secret && has.includes(key) ? `${label} (empty: keep the one it has)` : label, { name: key, type: secret ? "password" : "text", value: secret ? "" : cfg[key] ?? "", required: !optional && !(secret && has.includes(key)) }));
+  const ok = await ask({ title: `${c.name} on ${s.name}`, yes: "Save", body: [...rows,
+    field("Countries, as calling codes (empty: any)", { name: "countries", value: (cfg.countries || []).join(", "), placeholder: "+81, +82", required: false }),
+    el("div", { class: "ticks" },
+      tick("enabled", c.configured ? c.enabled : true, "On"),
+      tick("api_send", c.configured ? cfg.api_send === true : true, "Carries texts from apps"),
+      KEEPS_STOP.includes(c.kind) ? tick(REPLIES, cfg[REPLIES] === "provider", "The account itself stops texts to people who reply STOP", "Replies to it never reach this server, so it carries no texts from apps until you say this. Check it on your account first.") : null),
+    el("p", { class: "muted small" }, "The server checks the account before it saves. Keys go to the server and aren't kept in Pyrometer.")],
+  send: async (f) => {
+    const values = { enabled: f.has("enabled"), api_send: f.has("api_send") };
+    for (const [key, , secret] of TEXTS[c.kind]) if (!secret || f.get(key).trim()) values[key] = f.get(key).trim();
+    // Empty text takes a setting away.
+    values.countries = f.get("countries").split(/[\s,、]+/).filter(Boolean).map((x) => (x.startsWith("+") ? x : `+${x}`));
+    if (!values.countries.length) values.countries = "";
+    if (KEEPS_STOP.includes(c.kind)) values[REPLIES] = f.has(REPLIES) ? "provider" : "";
+    await call("set_channel", { id: s.id, kind: c.kind, values });
+  } });
+  if (ok) done(`Saved ${c.name}.`);
 }
 
 // --- start --------------------------------------------------------------------------------------------

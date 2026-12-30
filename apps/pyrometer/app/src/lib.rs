@@ -461,6 +461,35 @@ async fn invite(sh: App<'_>, id: String, areas: Option<Vec<String>>) -> Answer {
 }
 
 #[tauri::command]
+async fn translate_ai(sh: App<'_>, id: String) -> Answer {
+    let a = sh.api(&id)?;
+    let mut ai = a.translate_ai().await.map_err(words)?;
+    ai["providers"] = a.ai_providers().await.map_err(words)?;
+    Ok(ai)
+}
+
+#[tauri::command]
+async fn set_translate_ai(sh: App<'_>, id: String, ai: Value) -> Answer {
+    sh.api(&id)?.set_translate_ai(&ai).await.map_err(words)
+}
+
+#[tauri::command]
+async fn pause_repeats(sh: App<'_>, id: String, member: String) -> Answer {
+    sh.api(&id)?.pause_repeats(&member).await.map_err(words)
+}
+
+#[tauri::command]
+async fn channels(sh: App<'_>, id: String) -> Answer {
+    sh.api(&id)?.channels().await.map_err(words)
+}
+
+#[tauri::command]
+async fn set_channel(sh: App<'_>, id: String, kind: String, values: Value) -> Answer {
+    let r = sh.api(&id)?.set_channel(&kind, &values).await;
+    r.map_err(words)
+}
+
+#[tauri::command]
 async fn check_update(sh: App<'_>, id: String) -> Answer {
     let u = sh.api(&id)?.check_update().await.map_err(words)?;
     if let Some(l) = sh.book().live.get_mut(&id) {
@@ -596,6 +625,11 @@ pub fn run() {
             members,
             set_access,
             invite,
+            translate_ai,
+            set_translate_ai,
+            pause_repeats,
+            channels,
+            set_channel,
             open_release,
             open_dashboard,
         ])

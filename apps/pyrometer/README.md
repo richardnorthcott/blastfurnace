@@ -24,6 +24,12 @@ that reads a furnace's heat from outside. (Working name.)
   areas, such as support staff, and make invites that start limited. Giving
   access back, and removing a team, are for a person: Pyrometer opens the
   server's dashboard page at the right place.
+- **What came with Blastfurnace 1.1.0**, on servers that have it: the server's
+  own warning before anyone may sign up or the server is hidden, which teams
+  and admins are hidden, the AI that translates (`translate` 2), the providers
+  that carry texts from apps (`sms.send` 2), pausing someone's repeating
+  messages (`scheduled.repeat`), and what people's apps need that the server
+  is too old for. Older servers show none of it.
 - **Sample servers**, to look around without one.
 
 It is also a small example of an app on the public
@@ -45,6 +51,9 @@ The message test is off until you give it an integration token with the
 scopes `post`, `comment` and `read` for one workspace. It makes one thread
 there and replies to it each time, so its messages stay in one place.
 Every other test only reads.
+
+Keys you type for a translation AI or a text provider go to the server, which
+keeps them. Pyrometer doesn't, and the server never shows them again.
 
 ## How it is made
 

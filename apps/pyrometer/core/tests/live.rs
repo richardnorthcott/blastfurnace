@@ -6,7 +6,9 @@
 //!
 //!   BLASTFURNACE_SERVER_BIN=../../target/debug/blastfurnace-server cargo test -p pyrometer-core
 
-use pyrometer_core::api::{parse_address, Api, Fault, TeamAct, AREAS, HOSTING, UPKEEP};
+use pyrometer_core::api::{
+    parse_address, Api, Fault, TeamAct, AREAS, HOSTING, REPEATS, SMS, TRANSLATE, UPKEEP,
+};
 use pyrometer_core::checks::{self, Check, MessageTest, Outcome};
 use serde_json::json;
 use std::path::PathBuf;
@@ -419,5 +421,119 @@ async fn an_id_from_a_server_stays_one_part_of_the_path() {
     for id in ["", "../keys", "a/b", "a?b", "a%2fb"] {
         let r = api.team_do(id, TeamAct::Pause).await;
         assert!(matches!(r, Err(Fault::Answered(..))), "{id}: {r:?}");
+    }
+}
+
+fn setting<'a>(v: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+    let l = v["settings"].as_array().unwrap();
+    l.iter().find(|f| f["key"] == key).unwrap()
+}
+
+#[tokio::test]
+async fn open_and_hidden_with_their_warnings() {
+    let Some(bin) = bin() else { return };
+    let s = start(&bin).await;
+    let a = api(&s, Some(&s.key));
+    if a.well_known().await.unwrap()["features"]["server.hidden"].is_null() {
+        eprintln!("skipped: this server can't be hidden");
+        return;
+    }
+    let before = a.settings().await.unwrap();
+    let new = setting(&before, "registration");
+    assert_eq!(
+        (&new["value"], &new["restart"]),
+        (&json!("invite"), &json!(false))
+    );
+    assert!(new["confirm"]["open"]
+        .as_str()
+        .unwrap()
+        .contains("without an invite"));
+    let hidden = setting(&before, "hidden");
+    assert_eq!(
+        (&hidden["value"], &hidden["default"]),
+        (&json!(false), &json!(false))
+    );
+    assert!(hidden["confirm"]["true"].is_string());
+
+    let r = a.set_setting("registration", json!("open")).await.unwrap();
+    assert_eq!(r["restart_needed"], false);
+    a.set_setting("hidden", json!(true)).await.unwrap();
+    let now = a.settings().await.unwrap();
+    assert_eq!(setting(&now, "registration")["value"], "open");
+    assert_eq!(setting(&now, "hidden")["value"], true);
+    assert_eq!(a.teams().await.unwrap()["teams"][0]["hidden"], true);
+    for k in ["registration", "hidden"] {
+        a.restore_setting(k, false).await.unwrap();
+    }
+    let now = a.settings().await.unwrap();
+    assert_eq!(setting(&now, "registration")["value"], "invite");
+    assert_eq!(setting(&now, "hidden")["value"], false);
+    assert!(a.upkeep().await.unwrap()["needs"].is_array());
+}
+
+#[tokio::test]
+async fn translation_texts_and_repeats() {
+    let Some(bin) = bin() else { return };
+    let s = start(&bin).await;
+    let a = api(&s, Some(&s.key));
+    let has = a.well_known().await.unwrap()["features"].take();
+    let at_least = |f: &str, v: u64| has[f].as_u64().is_some_and(|n| n >= v);
+
+    if at_least(TRANSLATE, 2) {
+        let l = a.ai_providers().await.unwrap();
+        for group in ["subscriptions", "local", "api_keys"] {
+            assert!(l[group][0]["id"].is_string(), "{l}");
+        }
+        let t = a.translate_ai().await.unwrap();
+        assert_eq!((&t["provider"], &t["has_key"]), (&json!(""), &json!(false)));
+        let own = json!({"provider": "custom", "model": "small", "endpoint": "http://127.0.0.1:9/v1", "key": "made-up"});
+        let t = a.set_translate_ai(&own).await.unwrap();
+        assert_eq!(
+            (&t["has_key"], &t["uses"]["on"]),
+            (&json!(true), &json!(true))
+        );
+        // Without a key the server keeps its own.
+        let own =
+            json!({"provider": "custom", "model": "other", "endpoint": "http://127.0.0.1:9/v1"});
+        assert_eq!(a.set_translate_ai(&own).await.unwrap()["has_key"], true);
+        for p in ["off", ""] {
+            let t = json!({"provider": p, "model": "", "endpoint": ""});
+            let t = a.set_translate_ai(&t).await.unwrap();
+            assert_eq!(
+                (&t["uses"]["on"], &t["has_key"]),
+                (&json!(false), &json!(false))
+            );
+        }
+    } else {
+        eprintln!("skipped: this server's translation has no AI of its own");
+    }
+
+    if at_least(SMS, 2) {
+        let l = a.channels().await.unwrap();
+        for kind in ["sms", "ntt_cpaas", "vonage", "plivo", "aws_sms", "solapi"] {
+            let c = l.as_array().unwrap().iter().find(|c| c["kind"] == kind);
+            assert_eq!(c.unwrap()["configured"], false, "{kind}");
+        }
+        // Off, it is saved without asking the provider.
+        let new = json!({"enabled": false, "api_key": "k", "api_secret": "made-up", "from": "+15550100",
+            "countries": ["+1"], "api_send": true, "opt_out": "provider"});
+        let c = a.set_channel("vonage", &new).await.unwrap();
+        assert_eq!(c["secrets_set"], json!(["api_secret"]));
+        assert_eq!(c["config"]["countries"], json!(["+1"]));
+        assert!(!c.to_string().contains("made-up"));
+        let less = json!({"enabled": false, "countries": "", "opt_out": ""});
+        let c = a.set_channel("vonage", &less).await.unwrap();
+        assert!(c["config"]["countries"].is_null() && c["config"]["opt_out"].is_null());
+        assert_eq!(c["secrets_set"], json!(["api_secret"]));
+    } else {
+        eprintln!("skipped: this server sends texts through one provider");
+    }
+
+    if at_least(REPEATS, 1) {
+        let l = a.members("ben", None).await.unwrap();
+        let ben = l["members"][0]["id"].as_str().unwrap();
+        assert_eq!(a.pause_repeats(ben).await.unwrap()["paused"], 0);
+    } else {
+        eprintln!("skipped: nothing repeats on this server");
     }
 }

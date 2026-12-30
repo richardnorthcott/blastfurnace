@@ -68,23 +68,23 @@ function make(o, now) {
 
 function all(now) {
   return [
-    make({ id: "a", seed: 7, name: "Foundry", url: "https://foundry.example/", state: "ok", version: "1.0.3", busy: 420, disk: 412, ms: 18, up: 21, mem: 340, data: 61, key: "keychain", cert: 71, people: 46, failed: 0, errors: 0, bad: () => 0,
+    make({ id: "a", seed: 7, name: "Foundry", url: "https://foundry.example/", state: "ok", version: "1.1.0", busy: 420, disk: 412, ms: 18, up: 21, mem: 340, data: 61, key: "keychain", cert: 71, people: 46, failed: 0, errors: 0, bad: () => 0,
       alerts: [{ level: "ok", code: "all_well", message: "Nothing needs attention.", link: null }],
       queues: [queue("email", "Email"), queue("channels", "Messaging channels", 2), queue("webhooks", "Bot app deliveries")] }, now),
-    make({ id: "b", seed: 21, name: "Studio Osaka", url: "https://studio.example/", state: "warn", version: "1.0.2", busy: 150, disk: 38, ms: 64, up: 9, mem: 210, data: 18, key: "data", cert: 12, people: 14, failed: 2, errors: 0, bad: (i) => (i > 118 && i < 124 ? 2 : 0),
+    make({ id: "b", seed: 21, name: "Studio Osaka", url: "https://studio.example/", state: "warn", version: "1.0.7", busy: 150, disk: 38, ms: 64, up: 9, mem: 210, data: 18, key: "data", cert: 12, people: 14, failed: 2, errors: 0, bad: (i) => (i > 118 && i < 124 ? 2 : 0),
       alerts: [{ level: "warn", code: "certificate_expiring", message: "The certificate studio.example expires in 12 days.", link: null }, { level: "warn", code: "runs_failed", message: "2 agent runs failed in the last day.", link: null }],
       queues: [queue("email", "Email", 1), queue("channels", "Messaging channels"), queue("webhooks", "Bot app deliveries")] }, now),
-    make({ id: "c", seed: 33, name: "Community", url: "https://community.example/", state: "critical", version: "1.0.3", busy: 900, disk: 1.6, ms: 131, up: 3, mem: 890, data: 230, key: "file", cert: 54, people: 212, failed: 5, errors: 4, bad: (i) => (i > 200 && i < 214 ? 5 : i > 260 && i < 263 ? 3 : 0),
+    make({ id: "c", seed: 33, name: "Community", url: "https://community.example/", state: "critical", version: "1.1.0", busy: 900, disk: 1.6, ms: 131, up: 3, mem: 890, data: 230, key: "file", cert: 54, people: 212, failed: 5, errors: 4, bad: (i) => (i > 200 && i < 214 ? 5 : i > 260 && i < 263 ? 3 : 0),
       alerts: [{ level: "critical", code: "disk_low", message: "Only 1.6 GB of disk is free.", link: null }, { level: "critical", code: "queue_stuck", message: "Email: something has waited 3 hours to go out.", link: null }, { level: "warn", code: "queue_failed", message: "Email: 7 failed in the last day.", link: null }],
       queues: [queue("email", "Email", 31, 7, now - 3 * HOUR), queue("channels", "Messaging channels", 4), queue("webhooks", "Bot app deliveries")] }, now),
   ];
 }
 
-const upkeep = (install, version, more) => ({ version, install, restart: { possible: true, by: install }, update: { check_on: true, checked_at: Date.now() - 5 * HOUR, latest: "1.0.3", newer: false, url: null, steps: [], automatic: false }, ...more });
+const upkeep = (install, version, more) => ({ version, install, restart: { possible: true, by: install }, update: { check_on: true, checked_at: Date.now() - 5 * HOUR, latest: "1.1.0", newer: false, url: null, steps: [], automatic: false }, ...more });
 const UPKEEP = {
-  a: () => upkeep("homebrew", "1.0.3"),
-  b: () => upkeep("homebrew", "1.0.2", { update: { check_on: true, checked_at: Date.now() - 5 * HOUR, latest: "1.0.3", newer: true, url: "https://github.com/", steps: ["brew update", "brew upgrade blastfurnace", "brew services restart blastfurnace"], automatic: false } }),
-  c: () => upkeep("other", "1.0.3", { restart: { possible: false, why: "Nothing on this machine would start the server again, so it isn't stopped from here.", by_hand: "Stop the server and start it again where it runs" } }),
+  a: () => upkeep("homebrew", "1.1.0", { needs: [] }),
+  b: () => upkeep("homebrew", "1.0.7", { update: { check_on: true, checked_at: Date.now() - 5 * HOUR, latest: "1.1.0", newer: true, url: "https://github.com/", steps: ["brew update", "brew upgrade blastfurnace", "brew services restart blastfurnace"], automatic: false } }),
+  c: () => upkeep("other", "1.1.0", { needs: [{ feature: "polls.ranked", version: 1, release: "1.2.0" }], restart: { possible: false, why: "Nothing on this machine would start the server again, so it isn't stopped from here.", by_hand: "Stop the server and start it again where it runs" } }),
 };
 
 const team = (id, name, o) => ({ id, name, url: id === "main" ? "https://foundry.example" : `https://${id}.foundry.example`, main: id === "main", state: "running", reason: null, health: "ok", people: 0, database_bytes: 0, data_bytes: 0, memory_bytes: 0, listed: true, needs_admin: false, forward_to: null, next_backup: null,
@@ -92,7 +92,7 @@ const team = (id, name, o) => ({ id, name, url: id === "main" ? "https://foundry
 const TEAMS = () => ({ address: { needed: false, help: "Leave it empty for an address under this server's own." }, backups: { folder: "/var/backups/blastfurnace", key_on_same_disk: false }, memory: { each_bytes: .06 * GB }, teams: [
   team("main", "Foundry", { people: 46, database_bytes: 18.3 * GB, memory_bytes: .33 * GB }),
   team("bellows", "Bellows Design", { people: 12, database_bytes: 2.1 * GB, memory_bytes: .12 * GB }),
-  team("anvil", "Anvil Repairs", { people: 7, database_bytes: .4 * GB, memory_bytes: .08 * GB, health: "warn", backup: { ok: false, error: "the backup disk is full" } }),
+  team("anvil", "Anvil Repairs", { people: 7, database_bytes: .4 * GB, memory_bytes: .08 * GB, health: "warn", hidden: true, backup: { ok: false, error: "the backup disk is full" } }),
   team("archive", "Old Harbour project", { state: "paused", health: null, people: null, database_bytes: null, memory_bytes: null, backup: { at: Date.now() - 21 * DAY } }),
 ] });
 
@@ -100,7 +100,7 @@ const ACCESS = {
   areas: [{ id: "calendar", name: "Calendars", about: "Calendars and booking rooms." }, { id: "support", name: "Support", about: "The support desk and its user forum." }, { id: "community", name: "Communities", about: "Public community workspaces." }],
   presets: [{ id: "support_staff", name: "Support staff", about: "The calendar, the support desk and the communities, and nothing of the development work.", areas: ["calendar", "support", "community"] }],
 };
-const PEOPLE = [["aiko", "Aiko Mori", { admin: true }], ["ben", "Ben Okafor", {}], ["chitose", "Chitose Arai", { areas: ["calendar", "support", "community"] }], ["dana", "Dana Whitlock", { areas: ["support"] }], ["emil", "Emil Sand", {}], ["furnace-helper", "Build helper", { agent: true }], ["grace", "Grace Lindqvist", { disabled: true }]]
+const PEOPLE = [["aiko", "Aiko Mori", { admin: true }], ["ben", "Ben Okafor", {}], ["chitose", "Chitose Arai", { areas: ["calendar", "support", "community"] }], ["dana", "Dana Whitlock", { areas: ["support"] }], ["emil", "Emil Sand", {}], ["furnace-helper", "Build helper", { agent: true }], ["grace", "Grace Lindqvist", { disabled: true }], ["server-admin", "Hana Sato", { admin: true, hidden: true }]]
   .map(([handle, name, o]) => ({ id: `p_${handle}`, handle, name, admin: false, agent: false, disabled: false, areas: null, limited_by: null, limited_at: null, ...o }));
 
 function tests(s) {
@@ -126,17 +126,29 @@ function tests(s) {
 
 const SETTINGS = [
   { key: "name", label: "Server name", group: "Server", kind: "text", value: "Sample", default: "Blastfurnace", help: "Shown to people signing in.", restart: true },
+  { key: "hidden", label: "Hidden server", group: "Server", kind: "bool", value: false, default: false, help: "On: the server isn't announced or listed anywhere. People need its address or an invite.", restart: false, confirm: { true: "Anyone who has the address already still reaches the sign-in." } },
+  { key: "registration", label: "New accounts", group: "Server", kind: "choice", options: [{ value: "invite", label: "With an invite" }, { value: "open", label: "Anyone" }], value: "invite", default: "invite", help: "Who can create an account.", restart: false,
+    confirm: { open: "Whoever can reach this server can then make an account, without an invite or your OK, and see who is here. They can read and join “General” and “Website”." } },
   { key: "dashboard_page", label: "Dashboard page", group: "Server", kind: "bool", value: true, default: true, help: "The page at /dashboard.", restart: false },
   { key: "digest_hour", label: "Digest hour", group: "Server", kind: "number", value: 7, default: 9, min: 0, max: 23, step: 1, restart: false },
   { key: "sign_in_attempts", label: "Sign-in attempts per address, per 5 minutes", group: "Limits", kind: "number", value: 20, default: 20, min: 1, max: 10000, step: 1, restart: false },
 ];
+
+// A few of each, as a server lists them.
+const TRANSLATE = { provider: "", model: "", endpoint: "", has_key: false, uses: { on: true, provider: "anthropic", model: "claude-haiku-4-5", local: false }, providers: {
+  subscriptions: [{ id: "claude-code", name: "Claude Code", key: false }], local: [{ id: "custom", name: "OpenAI-compatible server", key: "optional" }],
+  api_keys: [{ id: "openai", name: "OpenAI", key: true }, { id: "anthropic", name: "Anthropic (Claude)", key: true }, { id: "google", name: "Google (Gemini)", key: true }] } };
+const channel = (kind, name, config, more) => ({ kind, name, configured: Boolean(config), ...(config && { enabled: true, config, secrets_set: [], error: null }), ...more });
+const CHANNELS = [channel("sms", "SMS", { api_send: true, countries: ["+1", "+44"] }), channel("ntt_cpaas", "SMS (NTT CPaaS, urgent alerts)"), channel("vonage", "SMS (Vonage, texts from apps)"), channel("plivo", "SMS (Plivo, texts from apps)"), channel("aws_sms", "SMS (Amazon, texts from apps)"),
+  channel("solapi", "SMS (SOLAPI, Korea, texts from apps)", { api_key: "sample", from: "+8225550100", api_send: true, countries: ["+82"], opt_out: "provider" }, { secrets_set: ["api_secret"] })];
 
 export function sampleApp(tell) {
   const list = all(Date.now());
   const one = (id) => list.find((s) => s.id === id);
   for (const s of list) s.upkeep = UPKEEP[s.id]();
   one("a").teams = TEAMS();
-  for (const id of ["a", "c"]) one(id).limits = true;
+  for (const id of ["a", "c"]) Object.assign(one(id), { limits: true, translate: true, repeats: true, sms: true });
+  const translate = structuredClone(TRANSLATE), channels = structuredClone(CHANNELS);
   const folk = structuredClone(PEOPLE);
   const settings = structuredClone(SETTINGS);
   const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -190,6 +202,19 @@ export function sampleApp(tell) {
       return { id: m.id, areas, left: [] };
     },
     invite: ({ areas }) => ({ code: "sample-invite", expires_in_days: 7, areas }),
+    pause_repeats: ({ member }) => ({ account: member, paused: member === "p_ben" ? 2 : 0 }),
+    translate_ai: () => structuredClone(translate),
+    set_translate_ai: ({ ai }) => {
+      const { key, ...rest } = ai;
+      Object.assign(translate, rest, { has_key: Boolean(key), uses: ai.provider ? { on: ai.provider !== "off", provider: ai.provider, model: ai.model, local: ai.provider === "custom" } : TRANSLATE.uses });
+    },
+    channels: () => structuredClone(channels),
+    set_channel: ({ kind, values }) => {
+      const c = channels.find((x) => x.kind === kind), { enabled, ...config } = values;
+      const secrets = ["api_secret", "auth_token", "secret_access_key"].filter((k) => delete config[k] && values[k]);
+      if (!config.countries) delete config.countries;
+      Object.assign(c, { configured: true, enabled, error: null, config: { ...c.config, ...config }, secrets_set: [...new Set([...(c.secrets_set || []), ...secrets])] });
+    },
     open_release: no,
     add_server: no, replace_key: no, remove_server: no, set_test_token: no, open_dashboard: no,
   };

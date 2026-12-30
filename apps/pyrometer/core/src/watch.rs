@@ -334,6 +334,7 @@ impl Book {
             .iter()
             .map(|s| {
                 let l = self.live.get(&s.id).cloned().unwrap_or_default();
+                let offers = |f: &str, v: u64| l.features[f].as_u64().is_some_and(|n| n >= v);
                 let (ok, bad) = s
                     .slots
                     .iter()
@@ -342,7 +343,10 @@ impl Book {
                     "id": s.id, "name": s.name, "url": s.url, "muted": s.muted,
                     "state": self.state(&s.id),
                     "doc": l.doc, "history": l.history, "upkeep": l.upkeep, "teams": l.teams,
-                    "limits": !l.features[crate::api::AREAS].is_null(),
+                    "limits": offers(crate::api::AREAS, 1),
+                    "translate": offers(crate::api::TRANSLATE, 2),
+                    "repeats": offers(crate::api::REPEATS, 1),
+                    "sms": offers(crate::api::SMS, 2),
                     "ok_at": l.ok_at, "ms": l.ms,
                     "fault": l.fault.map(|f| f.to_string()),
                     "slots": s.slots, "slot_ms": SLOT_MS,

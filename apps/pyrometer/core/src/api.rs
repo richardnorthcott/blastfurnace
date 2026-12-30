@@ -14,6 +14,11 @@ pub const KEY_PREFIX: &str = "bfadm_";
 pub const UPKEEP: &str = "admin.upkeep";
 pub const HOSTING: &str = "hosting";
 pub const AREAS: &str = "access.areas";
+/// From version 2 with an AI of its own.
+pub const TRANSLATE: &str = "translate";
+pub const REPEATS: &str = "scheduled.repeat";
+/// From version 2 through several providers.
+pub const SMS: &str = "sms.send";
 pub const TEST_TOKEN_PREFIX: &str = "bfit_";
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// A server answers for a team once it has started or stopped.
@@ -385,6 +390,49 @@ impl Api {
     pub async fn invite(&self, areas: Option<&[String]>) -> Result<Value, Fault> {
         self.post("/v1/admin/invites", areas.map(|a| json!({ "areas": a })))
             .await
+    }
+
+    /// The AI that translates (`translate` 2). Its key is never in here,
+    /// only whether there is one.
+    pub async fn translate_ai(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/translate-ai").await
+    }
+    /// Takes `{provider, model, endpoint, key?}`. Without `key` the one the
+    /// server has stays, unless the provider or endpoint changes.
+    pub async fn set_translate_ai(&self, ai: &Value) -> Result<Value, Fault> {
+        self.call(
+            reqwest::Method::PUT,
+            "/v1/admin/translate-ai",
+            Some(ai.clone()),
+        )
+        .await
+    }
+    pub async fn ai_providers(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/ai/providers").await
+    }
+
+    /// Pauses everything that repeats of one person (`scheduled.repeat`).
+    pub async fn pause_repeats(&self, member: &str) -> Result<Value, Fault> {
+        self.post(
+            &format!("/v1/admin/scheduled/{}/pause", id_part(member)?),
+            None,
+        )
+        .await
+    }
+
+    /// The messaging channels, with which secrets each has but not the secrets.
+    pub async fn channels(&self) -> Result<Value, Fault> {
+        self.get("/v1/admin/channels").await
+    }
+    /// Changes what `values` names. The server checks the account with the
+    /// provider before it saves.
+    pub async fn set_channel(&self, kind: &str, values: &Value) -> Result<Value, Fault> {
+        self.call(
+            reqwest::Method::PUT,
+            &format!("/v1/admin/channels/{}", id_part(kind)?),
+            Some(values.clone()),
+        )
+        .await
     }
 
     pub async fn set_setting(&self, key: &str, value: Value) -> Result<Value, Fault> {
