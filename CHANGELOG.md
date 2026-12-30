@@ -157,6 +157,14 @@ All notable changes are recorded here. The format follows
   punctuation did, and nobody was told.
 - The web client's links end where the address ends when such text follows it
   without a space.
+- **Pyrometer** ([apps/pyrometer](apps/pyrometer/README.md)), a first version
+  of the admin app on the roadmap: watches several servers side by side,
+  notifies about trouble while its window is closed, and tests a server on
+  demand. Where a server offers it, settings go back to their defaults, new
+  versions are announced, and hosted teams and members' areas are managed.
+  It shows the server's warning before sign-up is opened to anyone, and sets
+  the AI for translation and the providers for texts from apps.
+  macOS, Windows and Linux.
 
 ## [1.0.7] - 2026-12-29
 

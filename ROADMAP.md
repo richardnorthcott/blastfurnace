@@ -39,6 +39,9 @@ starting point for anyone writing a client.
 
 ### A multi-platform dashboard viewer
 
+Started: [apps/pyrometer](apps/pyrometer/README.md), for macOS, Windows and
+Linux first.
+
 An app for macOS, iOS, Windows, Linux and Android for people who look
 after servers. The server's built-in dashboard (`/dashboard`, also shown in
 Smithy) covers looking at one server; this covers the rest: several

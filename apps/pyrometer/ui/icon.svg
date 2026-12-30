@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<!-- SPDX-FileCopyrightText: 2026 Enfour, Inc. -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-Blastfurnace-app-store-exception -->
+<defs>
+<linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b3f47"/><stop offset="1" stop-color="#17191d"/></linearGradient>
+<radialGradient id="g" cx=".5" cy=".62" r=".6"><stop offset="0" stop-color="#fff3c4"/><stop offset=".28" stop-color="#ffc04a"/><stop offset=".62" stop-color="#f2621b"/><stop offset="1" stop-color="#8f1d08"/></radialGradient>
+<linearGradient id="r" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b929d"/><stop offset="1" stop-color="#4a4f58"/></linearGradient>
+</defs>
+<rect x="100" y="100" width="824" height="824" rx="186" fill="url(#b)"/>
+<circle cx="512" cy="512" r="318" fill="url(#r)"/>
+<circle cx="512" cy="512" r="276" fill="#111316"/>
+<circle cx="512" cy="512" r="258" fill="url(#g)"/>
+<g stroke="#2a1206" stroke-width="20" stroke-linecap="round" opacity=".8">
+<path d="M330 512h38M383 383l27 27M512 330v38M641 383l-27 27M694 512h-38"/></g>
+<g transform="rotate(24 512 512)"><path d="M484 512 512 312 540 512z" fill="#1b0d06" stroke="#1b0d06" stroke-width="14" stroke-linejoin="round"/></g>
+<circle cx="512" cy="512" r="42" fill="#1b0d06"/><circle cx="512" cy="512" r="15" fill="#ffc04a"/>
+</svg>
