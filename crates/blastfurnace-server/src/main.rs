@@ -55,6 +55,11 @@ enum Cmd {
         /// Let anyone create an account (default: first account, then invites).
         #[arg(long)]
         open_registration: bool,
+        /// Hide the server: it isn't announced or listed anywhere (local
+        /// network, discovery table, hub, public lists), so people need its
+        /// address or an invite. An admin can also turn this on in Settings.
+        #[arg(long)]
+        hidden: bool,
         /// Base URL people and forges reach this server at.
         #[arg(long)]
         public_url: Option<String>,
@@ -550,6 +555,7 @@ fn main() -> Result<()> {
             tls_key,
             pq_only,
             open_registration,
+            hidden,
             public_url,
             name,
             insecure_http,
@@ -656,6 +662,7 @@ fn main() -> Result<()> {
                 (name != "Blastfurnace", "name"),
                 (public_url.is_some(), "public_url"),
                 (open_registration, "registration"),
+                (hidden, "hidden"),
                 (tailscale != "auto", "tailscale"),
                 (tailscale_port.is_some(), "tailscale_port"),
                 (no_bonjour, "bonjour"),
@@ -845,6 +852,9 @@ fn main() -> Result<()> {
                     signpost_keys: signpost_key,
                 },
             )?;
+            if hidden {
+                srv.set_hidden(true);
+            }
             // The other teams here, each a server of its own.
             if !hosted {
                 use blastfurnace_server::hosting;
@@ -1019,26 +1029,7 @@ fn main() -> Result<()> {
                         let company: String = s2
                             .with_store(|s| blastfurnace_server::dht::company_id(s))
                             .unwrap_or_default();
-                        match blastfurnace_server::bonjour::announce(
-                            &s2.config.name,
-                            &public_url,
-                            &company,
-                            port,
-                        ) {
-                            Ok(d) => {
-                                blastfurnace_server::admin::set_status("bonjour", serde_json::json!({"on": true, "detail": blastfurnace_server::bonjour::SERVICE}));
-                                report!(
-                                    "Announced on the local network as {}",
-                                    blastfurnace_server::bonjour::SERVICE
-                                );
-                                // Announced for as long as the server runs.
-                                std::mem::forget(d);
-                            }
-                            Err(e) => {
-                                blastfurnace_server::admin::set_status("bonjour", serde_json::json!({"on": false, "detail": format!("{e}")}));
-                                report!("Not announced on the local network: {e}");
-                            }
-                        }
+                        blastfurnace_server::bonjour::spawn(s2.clone(), public_url, company, port);
                     }
                     out
                 };

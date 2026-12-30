@@ -475,8 +475,8 @@ fn profile(srv: &Server, s: &Store) -> Result<Profile> {
         rotations: fed::recent_rotations(s),
         relay_key,
         services: st.services.names(),
-        listed: st.services.directory,
-        record,
+        listed: st.services.directory && !srv.hidden(),
+        record: record.filter(|_| !srv.hidden()),
         at: now_ms(),
         company_sig: String::new(),
         sig: String::new(),
@@ -1450,7 +1450,7 @@ fn due(s: &Store, key: &str, every: i64) -> bool {
     now_ms() - last > every
 }
 
-fn usable(s: &Store) -> bool {
+pub(crate) fn usable(s: &Store) -> bool {
     let f = fed::settings(s);
     !settings(s).url.is_empty() && valid_domain(&f.domain) && !f.url.is_empty()
 }

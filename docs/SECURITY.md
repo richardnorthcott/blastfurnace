@@ -53,6 +53,37 @@ What is guaranteed, and which test proves it, is in
   are zeroized in memory when dropped. Revoking a device (Settings ▸
   Security) ends its sign-in and the server stops accepting its events.
 
+## Hidden servers
+
+A server with the setting `hidden` on (feature `server.hidden`; off by
+default) isn't announced or listed:
+
+- it takes its record and its own entry back from the discovery table,
+  answers no other node there, and publishes no signpost. Nodes that can't be
+  reached at that moment drop the record within a day of its signing;
+- it isn't announced with Bonjour, listed at the hub, or announced on Nostr
+  relays (an earlier announcement gets a deletion request, which a relay may
+  ignore; one made with a Flux key replaced since stays);
+- `/v1/public/communities`, `/v1/public/apps` and `/v1/public/directory` are
+  empty for anyone who isn't signed in, `/v1/public/teams` leaves it out, and
+  every answer carries `X-Robots-Tag: noindex`.
+
+This is about being found, not about getting in: accounts, invites and
+permissions are what keep people out. It can't hide:
+
+- **the server from someone who has its address**, or who tries every address
+  and port on the internet. They reach the sign-in, and can read the server's
+  name and address there. Only a private network such as Tailscale, or a
+  firewall, prevents that;
+- **its name in certificate logs.** Public authorities (Let's Encrypt, also
+  for Tailscale) publish every certificate with its names, for good. A
+  wildcard certificate or one from your own authority avoids it;
+- **its DNS name** from whoever can read or guess it;
+- **what others already know**: linked servers, the hub whose services you
+  use, relays, other networks' carriers (a Reticulum helper announces its
+  destination there, without the server's name or address), and copies made
+  while it was listed.
+
 ## At rest
 
 - The server's database and every client library are **SQLCipher**
@@ -98,7 +129,11 @@ What is guaranteed, and which test proves it, is in
 - Registration: nobody becomes admin by registering first (see "First
   administrator"). After setup, only by invite, or by an address or Git
   account the admin's rules let in (next section; none until an admin sets
-  them), unless the server runs with `--open-registration`.
+  them), unless an admin sets "New accounts" to "Anyone" (or the server
+  runs with `--open-registration`). Then anyone who reaches the server gets
+  an ordinary account: they see who is here and can read and join every
+  open workspace, so make those for your team only "closed" first. Attempts
+  are limited per network.
 
 ### First administrator
 

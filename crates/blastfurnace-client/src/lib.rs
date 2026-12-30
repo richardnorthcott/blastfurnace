@@ -233,6 +233,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("scheduled", 2),
     ("scim", 1),
     ("search", 2),
+    ("server.hidden", 1),
     ("signin.code", 1),
     ("signin.email", 1),
     ("signin.mfa", 1),
@@ -889,6 +890,8 @@ mod tests_terminals;
 mod tests_time;
 #[cfg(test)]
 mod tests_tools_down;
+#[cfg(test)]
+mod tests_unlisted;
 #[cfg(test)]
 mod tests_upgrade_050;
 #[cfg(test)]

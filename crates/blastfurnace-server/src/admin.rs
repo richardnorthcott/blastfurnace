@@ -861,7 +861,8 @@ const FIELDS: &[Field] = &[
     Field { key: "newcomer_app_name", label: "App for newcomers", group: "Server", kind: "text", restart: false, help: "The app an invite link's page suggests to people who have none yet, such as the one your team uses. Empty: the page suggests no app.", options: &[] },
     Field { key: "newcomer_app_url", label: "Where to get it", group: "Server", kind: "text", restart: false, help: "Its download or web page (https://…).", options: &[] },
     Field { key: "dashboard_page", label: "Dashboard page", group: "Server", kind: "bool", restart: false, help: "The status page this server shows admins at /dashboard. Off: the page, its links and their sessions stop working; apps still read the same numbers through the API.", options: &[] },
-    Field { key: "registration", label: "New accounts", group: "Server", kind: "choice", restart: true, help: "Who can create an account.", options: &[("invite", "With an invite"), ("open", "Anyone")] },
+    Field { key: "hidden", label: "Hidden server", group: "Server", kind: "bool", restart: false, help: "On: the server isn't announced or listed anywhere (local network, discovery table, hub, public lists, search engines). People need its address or an invite; anyone who has the address still reaches the sign-in. Certificates from public authorities name the server in public logs.", options: &[] },
+    Field { key: "registration", label: "New accounts", group: "Server", kind: "choice", restart: false, help: "Who can create an account. Anyone: whoever can reach this server makes one without an invite or an admin's OK. They see who is here, and can read and join every workspace that isn't only for invited people.", options: &[("invite", "With an invite"), ("open", "Anyone")] },
     Field { key: "tailscale", label: "Tailscale", group: "Network", kind: "choice", restart: true, help: "Serve HTTPS on this machine's tailnet with Tailscale's certificate.", options: &[("auto", "When connected"), ("on", "Always (fail if it can't)"), ("off", "Off")] },
     Field { key: "tailscale_port", label: "Tailscale port", group: "Network", kind: "number", restart: true, help: "Empty: the same port as the main address.", options: &[] },
     Field { key: "bonjour", label: "Announce on the local network", group: "Network", kind: "bool", restart: true, help: "Bonjour (mDNS), so apps nearby find the server.", options: &[] },
@@ -933,14 +934,12 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
     Ok(match key {
         "name" => pick(key, json!(srv.config.name)),
         "public_url" => pick(key, json!(srv.config.public_url)),
-        "registration" => pick(
-            key,
-            json!(if srv.config.open_registration {
-                "open"
-            } else {
-                "invite"
-            }),
-        ),
+        "registration" => json!(if srv.open_registration() {
+            "open"
+        } else {
+            "invite"
+        }),
+        "hidden" => json!(srv.hidden()),
         "tailscale" => pick(key, net.get("tailscale").cloned().unwrap_or(json!("auto"))),
         "tailscale_port" => pick(
             key,
@@ -996,7 +995,7 @@ fn current(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
 }
 
 pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
-    let flags: Vec<String> = serde_json::from_value(status_of("flags")).unwrap_or_default();
+    let flags = flags();
     let mut out = vec![];
     for f in FIELDS {
         if crate::hosting::locked(f.key) {
@@ -1009,6 +1008,10 @@ pub fn settings(srv: &crate::Server, s: &Store) -> Result<Value> {
         });
         if flags.iter().any(|k| k == f.key) {
             v["flag"] = json!(true);
+        }
+        let why = confirm(srv, s, f.key)?;
+        if !why.is_null() {
+            v["confirm"] = why;
         }
         if f.kind == "number" {
             let (min, max) = range(f.key);
@@ -1067,7 +1070,9 @@ pub fn default_of(key: &str) -> Value {
         "tailscale" => json!("auto"),
         "bonjour" | "dashboard_page" => json!(true),
         "tailscale_port" => Value::Null,
-        "pq_only" | "signpost" | "counter_gravatar_default" | "update_check" => json!(false),
+        "pq_only" | "signpost" | "hidden" | "counter_gravatar_default" | "update_check" => {
+            json!(false)
+        }
         "admin_mfa" => json!("optional"),
         "link_schemes" => json!(blastfurnace_proto::links::DEFAULT_LINK_SCHEMES.join(", ")),
         "upload_limit_mb" => json!(4),
@@ -1322,6 +1327,9 @@ pub fn set_settings(
             k if crate::quotas::BUDGETS.iter().any(|b| b.0 == k) => {
                 saved.insert(k.to_string(), clean.clone());
             }
+            "registration" | "hidden" => {
+                saved.insert(k.clone(), clean.clone());
+            }
             "counter_gravatar_default" | "dashboard_page" | "admin_mfa" | "update_check" => {
                 saved.insert(k.clone(), clean.clone());
             }
@@ -1386,8 +1394,61 @@ pub fn set_settings(
         crate::anchor::set_config(s, &anchor)?;
     }
     s.meta_set("admin_settings", &Value::Object(saved).to_string())?;
+    // At once, unless a flag given at start decides.
+    let flags = flags();
+    let live = |k: &str| values.get(k).filter(|_| !flags.iter().any(|f| f == k));
+    if let Some(v) = live("registration") {
+        srv.set_open_registration(v == "open");
+    }
+    if let Some(v) = live("hidden") {
+        srv.set_hidden(v == true);
+    }
     crate::sessions::load(s);
     Ok(json!({"restart_needed": restart}))
+}
+
+/// What an admin should know before a setting takes a value: `{value: why}`,
+/// or null.
+fn confirm(srv: &crate::Server, s: &Store, key: &str) -> Result<Value> {
+    Ok(match key {
+        "registration" => {
+            let mut why = String::from("Whoever can reach this server can then make an account, without an invite or your OK, and see who is here.");
+            let open = s.joinable_spaces("")?;
+            if open.is_empty() {
+                why.push_str(" Every workspace here is only for invited people, so they get into none by themselves.");
+            } else {
+                let names: Vec<String> = open
+                    .iter()
+                    .take(5)
+                    .map(|x| format!("“{}”", x.name))
+                    .collect();
+                let more = open.len() - names.len();
+                why.push_str(&format!(
+                    " They can read and join {}{}.",
+                    names.join(", "),
+                    if more > 0 {
+                        format!(" and {more} more")
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
+            if !srv.limits.borrow().is_empty() {
+                why.push_str(
+                    " Someone whose account you limited could make a second one without the limit.",
+                );
+            }
+            json!({"open": why})
+        }
+        crate::unlisted::SETTING => {
+            json!({"true": crate::unlisted::notes(srv, s)?.join(" ")})
+        }
+        _ => Value::Null,
+    })
+}
+
+fn flags() -> Vec<String> {
+    serde_json::from_value(status_of("flags")).unwrap_or_default()
 }
 
 // MARK: admin keys

@@ -190,6 +190,18 @@ pub const NEEDS: &[Needs] = &[
         routes: &["/v1/needs"],
     },
     Needs {
+        feature: "server.hidden",
+        version: 1,
+        title: "Hidden servers",
+        server: NEXT,
+        // A server setting: any app that shows those has it.
+        app: None,
+        can_be_off: false,
+        actions: &[],
+        ops: &[],
+        routes: &[],
+    },
+    Needs {
         feature: "space_hooks.frontierstack",
         version: 1,
         title: "FrontierStack alerts as posts",

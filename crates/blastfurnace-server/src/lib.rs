@@ -121,6 +121,7 @@ pub mod tools;
 pub mod tools_down;
 pub mod tuyeres;
 pub mod unfurl;
+pub mod unlisted;
 pub mod upkeep;
 pub mod voice;
 pub mod web;
@@ -182,6 +183,11 @@ pub struct Server {
     pub config: Config,
     limiter: Mutex<Buckets>,
     pub(crate) dht: Mutex<Option<dht::State>>,
+    /// Whether anyone may make an account now: `open_registration` at start,
+    /// then the admin's setting.
+    open: std::sync::atomic::AtomicBool,
+    /// Whether the server is hidden (`unlisted`).
+    hidden: watch::Sender<bool>,
     /// What this server speaks, sent at `/.well-known/blastfurnace`.
     pub capabilities: Capabilities,
     /// A plain-HTTP address of this server on this machine, for clients the
@@ -217,6 +223,8 @@ impl Server {
         let limits = watch::channel(areas::load(&store)?).0;
         let last = store.last_seq()?;
         let _ = &mut store;
+        let hidden = watch::channel(unlisted::saved(&store)).0;
+        let open = config.open_registration.into();
         let (seq, _) = watch::channel(last);
         let capabilities = server_capabilities(&config);
         let srv = Arc::new(Self {
@@ -227,6 +235,8 @@ impl Server {
             config,
             limiter: Mutex::new(HashMap::new()),
             dht: Mutex::new(None),
+            open,
+            hidden,
             capabilities,
             self_url: Mutex::new(None),
             voice: voice::Live::default(),
@@ -244,6 +254,30 @@ impl Server {
     /// Whether the server still waits for its first admin (`setup`).
     pub fn setup_needed(&self) -> bool {
         !*self.setup.borrow()
+    }
+
+    /// Whether anyone may make an account, without an invite.
+    pub fn open_registration(&self) -> bool {
+        self.open.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) fn set_open_registration(&self, on: bool) {
+        self.open.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether the server is hidden (`unlisted`).
+    pub fn hidden(&self) -> bool {
+        *self.hidden.borrow()
+    }
+
+    pub fn set_hidden(&self, on: bool) {
+        self.hidden
+            .send_if_modified(|v| std::mem::replace(v, on) != on);
+    }
+
+    /// Tells of changes to [`Self::hidden`].
+    pub fn watch_hidden(&self) -> watch::Receiver<bool> {
+        self.hidden.subscribe()
     }
 
     /// Lets this server run other teams beside its own (`hosting`).
@@ -649,6 +683,10 @@ pub fn router(srv: Shared) -> Router {
         ))
         .layer(axum::middleware::from_fn(apps::tokens_only_where_allowed))
         .layer(axum::middleware::from_fn(anonymous_limit))
+        .layer(axum::middleware::from_fn_with_state(
+            srv.clone(),
+            unlisted::guard,
+        ))
         .layer(axum::middleware::from_fn(errors::json_errors))
         .with_state(srv)
 }
@@ -834,6 +872,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("scheduled", 2),
     ("scim", 1),
     ("search", 2),
+    ("server.hidden", 1),
     ("signin.code", 1),
     ("signin.email", 1),
     ("signin.mfa", 1),
@@ -911,7 +950,12 @@ fn capabilities_now(srv: &Server) -> Capabilities {
     if srv.hosting.get().is_none() {
         off.push("hosting");
     }
-    if off.is_empty() {
+    // As the setting stands, which may have changed since the start.
+    let open = srv.open_registration();
+    if !open {
+        off.push("open_registration");
+    }
+    if off.is_empty() && srv.config.open_registration {
         return srv.capabilities.clone();
     }
     let f = srv
@@ -919,7 +963,8 @@ fn capabilities_now(srv: &Server) -> Capabilities {
         .features
         .iter()
         .filter(|(k, _)| !off.contains(&k.as_str()))
-        .map(|(k, v)| (k.as_str(), *v));
+        .map(|(k, v)| (k.as_str(), *v))
+        .chain(open.then_some(("open_registration", 1)));
     Capabilities::new(&srv.capabilities.software, f)
 }
 
@@ -933,7 +978,7 @@ async fn well_known(State(srv): State<Shared>) -> Json<Value> {
         v["onboarding"] = o;
     }
     v["server"] = json!(srv.config.name);
-    v["registration"] = json!(if srv.config.open_registration {
+    v["registration"] = json!(if srv.open_registration() {
         "open"
     } else {
         "invite"
@@ -1034,7 +1079,7 @@ async fn register(
                 Some(t) => (onboarding::by_rule(s, t)?, onboarding::may_register(s, t)?),
                 None => (false, false),
             };
-            if !(first || s2.config.open_registration || invite.is_some() || link || proved) {
+            if !(first || s2.open_registration() || invite.is_some() || link || proved) {
                 anyhow::bail!("forbidden: you need an invite to join this server");
             }
             anyhow::ensure!(
@@ -1075,7 +1120,7 @@ async fn register(
             if let (true, Some(code)) = (link, &invite_code) {
                 // A community's join link: a lightweight account.
                 community::note_registered(s, &a.id, code)?;
-            } else if !(first || s2.config.open_registration || by_rule) {
+            } else if !(first || s2.open_registration() || by_rule) {
                 onboarding::invites::note_registered(s, &invites, &a.id)?;
             }
             let device = db::register_device(s, &a.id, &req.device.public, &req.device.name)?;
@@ -1989,7 +2034,7 @@ async fn get_company(State(srv): State<Shared>) -> ApiResult {
     let r = blocking(move || {
         srv.with_store(|s| {
         let id = dht::company_id(s)?;
-        let signpost = srv.config.signpost.then(|| signpost::key_for(s).ok()).flatten();
+        let signpost = (srv.config.signpost && !srv.hidden()).then(|| signpost::key_for(s).ok()).flatten();
         Ok(json!({ "id": id, "record": dht::own_record(&srv, s).ok(), "signpost_key": signpost, "flux": flux::public_record(s) }))
     })
     })
@@ -2612,6 +2657,7 @@ pub async fn serve_staged(
     calendar::spawn(srv.clone());
     anchor::spawn(srv.clone());
     dht::spawn(srv.clone());
+    unlisted::spawn(srv.clone());
     tools_down::spawn(srv.clone());
     workflow::spawn(srv.clone());
     daily_reports::spawn(srv.clone());

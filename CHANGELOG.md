@@ -8,6 +8,17 @@ All notable changes are recorded here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Hidden servers** (feature `server.hidden`): the admin setting "Hidden
+  server" (or `--hidden`), off by default, stops a server from being
+  announced or listed anywhere: the discovery table, the signpost, the local
+  network, the hub, Nostr relays, its own public lists, the list of teams on
+  one machine, and search engines. People need its address or an invite. It
+  applies at once, and takes back what was announced before. Each team on a
+  shared server decides for itself. [SECURITY.md](docs/SECURITY.md#hidden-servers)
+  says what it can't hide.
+- **Open sign-up applies at once.** Changing "New accounts" between "With an
+  invite" (the default) and "Anyone" needs no restart, and the dashboard says
+  first which workspaces anyone could then read and join.
 - **Hidden admins** (feature `accounts.hidden`): a server admin can hide
   their own account from the rest of the team. It leaves the lists of people
   and members, and its online status, and what it wrote is shown as written

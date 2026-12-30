@@ -1003,7 +1003,8 @@ function settingForm(f) {
       e.preventDefault();
       const v = read();
       const off = f.key === "dashboard_page" && v === false ? " This page stops working at once, for every admin. An app or the API can turn it on again." : "";
-      act(save, `Change “${f.label}”?`, `From ${words(f.value)} to ${words(v)}.${f.restart ? " It takes effect when the server next starts." : ""}${off}`, "Change", async () => {
+      const why = f.confirm?.[String(v)] ? ` ${f.confirm[String(v)]}` : "";
+      act(save, `Change “${f.label}”?`, `From ${words(f.value)} to ${words(v)}.${f.restart ? " It takes effect when the server next starts." : ""}${off}${why}`, "Change", async () => {
         const r = await api("PUT", "/v1/admin/settings", { values: { [f.key]: v } });
         showSettings((await api("GET", "/v1/admin/settings")).settings);
         return `Changed “${f.label}”.${r.restart_needed ? " Restart the server to use it." : ""}`;

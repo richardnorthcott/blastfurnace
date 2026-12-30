@@ -856,6 +856,40 @@ fn flux_links_a_space_with_a_buzz_channel() {
         ok(&aiko, json!({"action": "flux_links", "space": space}))[0]["state"],
         "pending"
     );
+    // Hidden (`server.hidden`): the announcement is deleted, and the newest
+    // profile leaves the address out. Shown again, it is announced again.
+    let hide = |on: bool| {
+        ok(
+            &aiko,
+            json!({"action": "set_admin_settings", "values": {"hidden": on}}),
+        );
+    };
+    let all_of = |k: u32| -> Vec<_> {
+        let all = relay.received();
+        all.into_iter()
+            .filter(|e| e.kind == k && rot["pubkey"] == e.pubkey.as_str())
+            .collect()
+    };
+    // The new key's announcement.
+    let before = until("the rotated key's announcement", || {
+        Some(all_of(kind::FLUX_ANNOUNCEMENT)).filter(|a| !a.is_empty())
+    });
+    hide(true);
+    until("the deletion", || {
+        let last = before.last().unwrap();
+        all_of(5)
+            .iter()
+            .any(|e| e.values("e").any(|id| id == last.id))
+            .then_some(())
+    });
+    let p = all_of(0);
+    assert!(!p.last().unwrap().content.contains("website"), "{p:?}");
+    assert_eq!(all_of(kind::FLUX_ANNOUNCEMENT).len(), before.len());
+    hide(false);
+    until("the new announcement", || {
+        (all_of(kind::FLUX_ANNOUNCEMENT).len() > before.len()).then_some(())
+    });
+
     ok(&aiko, json!({"action": "flux_unlink", "link": link_id}));
     assert_eq!(
         ok(&aiko, json!({"action": "flux_links", "space": space})),

@@ -487,7 +487,7 @@ pub(crate) fn ticket_answer(
             .map(|(_, handle, name)| json!({"handle": handle, "name": name}))
             .collect::<Vec<_>>(),
         "invites": invites,
-        "may_register": !setup && (srv.config.open_registration || may_register(s, &t)?),
+        "may_register": !setup && (srv.open_registration() || may_register(s, &t)?),
         "setup_needed": setup,
     }))
 }

@@ -111,6 +111,12 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
         if !st.is_success() {
             bail!("{}", v["error"].as_str().unwrap_or("refused"));
         }
+        // A hidden server lists nothing to strangers, only to its people.
+        if v["hidden"] == true {
+            if let Some(sess) = c.session()?.filter(|x| x.server == base) {
+                return c.get(&sess, &path, T);
+            }
+        }
         return Ok(v);
     }
     if action == "community_from_template" {

@@ -93,7 +93,12 @@ pub fn good_contacts(s: &Store, n: usize) -> Result<Vec<String>> {
     Ok(v)
 }
 
+/// How this node names itself to others; not at all while it is hidden
+/// (`unlisted`).
 pub fn me(srv: &Server, s: &Store) -> Result<Option<Contact>> {
+    if srv.hidden() {
+        return Ok(None);
+    }
     let url = srv.config.public_url.trim_end_matches('/').to_string();
     if url.is_empty() {
         return Ok(None);
@@ -269,6 +274,8 @@ fn saw(srv: &Server, s: &Store, c: &Contact) -> Result<()> {
 
 /// Answers another node.
 pub fn handle(srv: &Server, s: &Store, ip: IpAddr, m: Message) -> Result<Reply> {
+    // To the table, a hidden server isn't there.
+    ensure!(!srv.hidden(), "not found");
     {
         let mut g = state(srv, s)?;
         let st = g.as_mut().context("no discovery table")?;
@@ -606,7 +613,13 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
         s2.with_store(|s| s.meta_set("peer_capabilities", &Value::Object(seen_caps).to_string()))
     })
     .await;
+    if srv.hidden() {
+        withdraw(srv, &lan).await?;
+        return Ok(0);
+    }
     let Some(rec) = rec else { return Ok(0) };
+    let s2 = srv.clone();
+    tokio::task::spawn_blocking(move || s2.with_store(|s| s.meta_set(PUBLISHED, "1"))).await??;
     let my_node = me_c.map(|c| c.id).unwrap_or_default();
     let _ = lookup(srv, &my_node, false).await;
     let (closest, _) = lookup(srv, &rec.id, false).await?;
@@ -646,6 +659,110 @@ pub async fn refresh(srv: &Shared) -> Result<usize> {
         }
     }
     Ok(stored)
+}
+
+/// Set once this server named itself in the table, until it is withdrawn.
+const PUBLISHED: &str = "dht_published";
+/// Stands in for the address of a server that hid itself. It never resolves
+/// (RFC 2606).
+const NOWHERE: &str = "https://hidden.invalid";
+/// How long the record that replaces ours lasts.
+const WITHDRAWN_MS: i64 = 60_000;
+
+/// Takes back what others hold about this server after it hid itself: a
+/// newer record without its address, which ends within a minute, and the
+/// same for its entry in the tables of the nodes it knows. Any node takes
+/// these, whatever its version; one that can't be reached now drops the
+/// record when it ends, a day after it was signed at most.
+async fn withdraw(srv: &Shared, lan: &Lan) -> Result<()> {
+    let s2 = srv.clone();
+    let Some((rec, node, mut to)) = tokio::task::spawn_blocking(move || {
+        s2.with_store(|s| {
+            if s.meta_get(PUBLISHED)?.is_none() {
+                return Ok(None);
+            }
+            let seq = s
+                .meta_get("company_seq")?
+                .and_then(|v| v.parse::<i64>().ok())
+                .unwrap_or(0)
+                + 1;
+            let now = blastfurnace_proto::now_ms();
+            // A record lasts a day from the time given: this one a minute.
+            let rec = CompanyRecord::new(
+                &company_key(s)?,
+                &s2.config.name,
+                vec![NOWHERE.into()],
+                seq,
+                now - dht::RECORD_TTL_MS + WITHDRAWN_MS,
+            );
+            s.meta_set("company_seq", &seq.to_string())?;
+            // The next one signed, for whoever asks here, is newer still.
+            s.meta_delete("company_record")?;
+            let known: Vec<Contact> = s
+                .conn()
+                .prepare("SELECT id, url FROM srv_dht_contacts ORDER BY seen_at DESC LIMIT 200")?
+                .query_map([], |r| {
+                    Ok(Contact {
+                        id: r.get(0)?,
+                        url: r.get(1)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(Some((rec, node_id(s)?, known)))
+        })
+    })
+    .await??
+    else {
+        return Ok(());
+    };
+    // The nodes that keep the record, by its id and by its name.
+    to.extend(lookup(srv, &rec.id, false).await?.0);
+    if !dht::normalize_name(&rec.name).is_empty() {
+        to.extend(lookup(srv, &dht::name_key(&rec.name), false).await?.0);
+    }
+    to.sort_by(|a, b| a.id.cmp(&b.id));
+    to.dedup_by(|a, b| a.id == b.id);
+    let from = Some(Contact {
+        id: node,
+        url: NOWHERE.into(),
+    });
+    let mut told = 0;
+    for some in to.chunks(16) {
+        let mut set = tokio::task::JoinSet::new();
+        for c in some {
+            let (c, lan, rec, from) = (c.clone(), lan.clone(), rec.clone(), from.clone());
+            set.spawn(async move {
+                let store = Message {
+                    from,
+                    req: Request::Store {
+                        record: rec.clone(),
+                    },
+                };
+                if ask(&lan, &c, &store).await.is_err() {
+                    return false;
+                }
+                let _ = ask(
+                    &lan,
+                    &c,
+                    &Message {
+                        from: None,
+                        req: Request::StoreName { record: rec },
+                    },
+                )
+                .await;
+                true
+            });
+        }
+        while let Some(r) = set.join_next().await {
+            told += u32::from(r.unwrap_or(false));
+        }
+    }
+    // None reached: tried again at the next refresh.
+    if told > 0 {
+        let s2 = srv.clone();
+        tokio::task::spawn_blocking(move || s2.with_store(|s| s.meta_delete(PUBLISHED))).await??;
+    }
+    Ok(())
 }
 
 pub fn spawn(srv: Shared) {

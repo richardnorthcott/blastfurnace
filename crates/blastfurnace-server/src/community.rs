@@ -274,7 +274,7 @@ impl Settings {
 
 /// The server's self-serve policy for communities and apps.
 pub fn policy(srv: &crate::Server, s: &Store) -> Result<Value> {
-    let dflt = if srv.config.open_registration {
+    let dflt = if srv.open_registration() {
         "open"
     } else {
         "approval"
@@ -961,7 +961,7 @@ pub fn link_info(srv: &crate::Server, s: &Store, base: &str, code: &str) -> Resu
     let mut v = info(srv, s, &c, None)?;
     v["role"] = json!(l.role);
     v["code"] = json!(code);
-    v["registration"] = json!(if srv.config.open_registration {
+    v["registration"] = json!(if srv.open_registration() {
         "open"
     } else {
         "link"
