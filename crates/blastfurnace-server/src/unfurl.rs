@@ -99,8 +99,8 @@ fn test_allowed(addr: &SocketAddr) -> bool {
     }
 }
 
-/// The checked address to connect to for a link, or why not.
-async fn resolve(url: &reqwest::Url) -> Result<SocketAddr> {
+/// The checked addresses to connect to for a link, or why not.
+async fn resolve(url: &reqwest::Url) -> Result<Vec<SocketAddr>> {
     ensure!(
         matches!(url.scheme(), "http" | "https"),
         "invalid: only http and https links unfurl"
@@ -147,7 +147,7 @@ async fn resolve(url: &reqwest::Url) -> Result<SocketAddr> {
             "forbidden: only ports 80 and 443 unfurl"
         );
     }
-    Ok(addrs[0])
+    Ok(addrs)
 }
 
 /// Fetches a link safely; answers (final URL, content type, body).
@@ -155,19 +155,18 @@ async fn fetch(start: &str, accept: &str) -> Result<(reqwest::Url, String, Vec<u
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     let mut url = reqwest::Url::parse(start).context("invalid: that isn't a link")?;
     for _ in 0..=MAX_REDIRECTS {
-        let addr = resolve(&url).await?;
+        let found = resolve(&url).await?;
         let host = url.host_str().unwrap_or("").to_string();
-        let client = reqwest::Client::builder()
+        let b = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
-            .resolve(&host, addr)
             .connect_timeout(Duration::from_secs(3))
             .timeout(TIMEOUT)
             .user_agent(concat!(
                 "Blastfurnace-Unfurl/",
                 env!("CARGO_PKG_VERSION"),
                 " (link previews)"
-            ))
-            .build()?;
+            ));
+        let client = crate::outbound::pin(b, &host, &found).build()?;
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         ensure!(!left.is_zero(), "unreachable: the site took too long");
         let mut resp = tokio::time::timeout(

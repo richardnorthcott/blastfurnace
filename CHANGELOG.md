@@ -173,6 +173,10 @@ All notable changes are recorded here. The format follows
   "connected" with nobody signed in, and Sign In couldn't work afterwards.
   Its published metadata is read now, so it asks for the sign-in when it is
   added; signing in repairs one that was added before.
+- The server tries all of a site's addresses when it connects out, for
+  webhooks, MCP servers, link previews and the like. It used the first one
+  only, so on a network where IPv6 is offered but doesn't work it reached
+  nothing that has an IPv6 address.
 - An @name straight after Japanese, Chinese, Korean or Thai, as in
   明日@aikoに, mentions that person now. Before, only one after a space or
   punctuation did, and nobody was told.

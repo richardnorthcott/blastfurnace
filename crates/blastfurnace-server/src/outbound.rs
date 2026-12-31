@@ -320,14 +320,15 @@ pub fn check_url(u: &str, dev: bool, lan: &Lan) -> Result<reqwest::Url> {
     }
 }
 
-/// The checked address to connect to for `url`, or why not.
-pub async fn resolve(url: &reqwest::Url, dev: bool, lan: &Lan) -> Result<Option<SocketAddr>> {
+/// The checked addresses to connect to for `url` (none to pin when it names
+/// one itself), or why not.
+pub async fn resolve(url: &reqwest::Url, dev: bool, lan: &Lan) -> Result<Vec<SocketAddr>> {
     let url = check_url(url.as_str(), dev, lan)?;
     let host = clean_host(url.host_str().unwrap_or(""));
     let port = url.port_or_known_default().unwrap_or(443);
     if host.parse::<IpAddr>().is_ok() {
         // Checked above; nothing to look up or pin.
-        return Ok(None);
+        return Ok(vec![]);
     }
     let found: Vec<SocketAddr> = tokio::time::timeout(
         Duration::from_secs(5),
@@ -346,10 +347,24 @@ pub async fn resolve(url: &reqwest::Url, dev: bool, lan: &Lan) -> Result<Option<
             );
         }
     }
-    Ok(Some(found[0]))
+    Ok(found)
 }
 
-/// A client for one checked address: pinned to the address [`resolve`]
+/// Keeps a client to the checked addresses of `host`. All of them: where
+/// IPv6 is offered but doesn't work, the first one answers nothing, and
+/// the client goes on to the next.
+pub(crate) fn pin(
+    b: reqwest::ClientBuilder,
+    host: &str,
+    found: &[SocketAddr],
+) -> reqwest::ClientBuilder {
+    if found.is_empty() {
+        return b;
+    }
+    b.resolve_to_addrs(host, found)
+}
+
+/// A client for one checked host: pinned to the addresses [`resolve`]
 /// found, no redirects, no proxy.
 pub async fn client(
     url: &reqwest::Url,
@@ -357,20 +372,18 @@ pub async fn client(
     lan: &Lan,
     timeout: Duration,
 ) -> Result<reqwest::Client> {
-    let mut b = reqwest::Client::builder()
+    let b = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .connect_timeout(Duration::from_secs(5))
         .timeout(timeout);
-    if let Some(addr) = resolve(url, dev, lan).await? {
-        b = b.resolve(url.host_str().unwrap_or(""), addr);
-    }
-    Ok(b.build()?)
+    let found = resolve(url, dev, lan).await?;
+    Ok(pin(b, url.host_str().unwrap_or(""), &found).build()?)
 }
 
 /// [`client`] for an address someone gave the server, with the admin's
 /// list of private hosts: for modules that build their own requests. It
-/// is pinned to that address, so use it for that host only.
+/// is pinned to that host's addresses, so use it for that host only.
 pub async fn client_to(
     srv: &crate::Shared,
     url: &str,
@@ -559,6 +572,51 @@ mod tests {
         let u = reqwest::Url::parse("https://localhost.:9/").unwrap();
         assert!(resolve(&u, false, &none()).await.is_err());
         let u = reqwest::Url::parse("https://metadata.google.internal./").unwrap();
+        assert!(resolve(&u, false, &none()).await.is_err());
+    }
+
+    /// A name whose first address refuses the connection, as every IPv6
+    /// one does on a network where IPv6 doesn't work, is reached at another.
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_is_not_the_end() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut c, _)) = l.accept().await {
+                let _ = c.read(&mut [0u8; 1024]).await;
+                let _ = c
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi",
+                    )
+                    .await;
+            }
+        });
+        let v6 = SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], port));
+        let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+        let get = |found: Vec<SocketAddr>| async move {
+            pin(reqwest::Client::builder().no_proxy(), "two.example", &found)
+                .build()
+                .unwrap()
+                .get(format!("http://two.example:{port}/"))
+                .send()
+                .await
+        };
+        assert!(get(vec![v6]).await.is_err());
+        let r = get(vec![v6, v4]).await.unwrap();
+        assert_eq!(r.text().await.unwrap(), "hi");
+    }
+
+    /// Every address of a name is kept, and one that isn't allowed refuses
+    /// the name.
+    #[tokio::test]
+    async fn all_addresses_of_a_name_are_checked_and_kept() {
+        let u = reqwest::Url::parse("http://localhost:9/").unwrap();
+        let all: Vec<SocketAddr> = tokio::net::lookup_host(("localhost", 9))
+            .await
+            .unwrap()
+            .collect();
+        assert_eq!(resolve(&u, true, &none()).await.unwrap(), all);
         assert!(resolve(&u, false, &none()).await.is_err());
     }
 
