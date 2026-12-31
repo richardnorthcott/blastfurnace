@@ -9,7 +9,7 @@
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY . .
-RUN cargo build --release -p blastfurnace-server
+RUN cargo build --release --locked -p blastfurnace-server
 
 FROM debian:bookworm-slim
 RUN apt-get update \
@@ -23,4 +23,5 @@ ENV BLASTFURNACE_DATA=/data
 VOLUME ["/data"]
 EXPOSE 8640
 ENTRYPOINT ["blastfurnace-server"]
-CMD ["serve", "--listen", "0.0.0.0:8640"]
+# Plain HTTP on every address of the container: put TLS in front.
+CMD ["serve", "--listen", "0.0.0.0:8640", "--insecure-http", "--tailscale", "off", "--no-bonjour"]

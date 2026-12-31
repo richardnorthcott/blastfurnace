@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 Enfour, Inc.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Opens the server to the web with HTTPS, with no proxy in front: it gets
+# its own certificate from Let's Encrypt and renews it.
+#
+# 1. Point a name (chat.example.com) at this machine and open port 443.
+# 2. Put the name and a contact address in a file called .env beside this one:
+#      FURNACE_DOMAIN=chat.example.com
+#      FURNACE_EMAIL=you@example.com
+# 3. docker compose -f compose.yaml -f compose.https.yaml up -d --build
+# 4. Make the admin, as in compose.yaml. HTTPS opens a few seconds after it.
+#
+# --acme-agree-tos below accepts Let's Encrypt's subscriber agreement for
+# you: read it first, at https://letsencrypt.org/repository/. To try things
+# out, add --acme-staging to the command (browsers don't trust its
+# certificates).
+
+services:
+  furnace:
+    command:
+      - serve
+      # Plain HTTP stays inside the container, for the health check and
+      # `docker compose exec`.
+      - --listen
+      - 127.0.0.1:8640
+      - --https-listen
+      - 0.0.0.0:8443
+      - --acme-domain
+      - ${FURNACE_DOMAIN:?put FURNACE_DOMAIN in .env}
+      - --acme-email
+      - ${FURNACE_EMAIL:?put FURNACE_EMAIL in .env}
+      - --acme-agree-tos
+      - --tailscale
+      - "off"
+      - --no-bonjour
+      - --public-url
+      - https://${FURNACE_DOMAIN}
+      - --name
+      - ${FURNACE_NAME:-Blastfurnace}
+    ports: !override
+      - "443:8443"

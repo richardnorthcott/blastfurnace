@@ -34,6 +34,10 @@ services:
       - serve
       - --listen
       - 0.0.0.0:8640
+      - --insecure-http # TLS is in front, see above
+      - --tailscale
+      - "off"
+      - --no-bonjour
       - --public-url
       - https://furnace.example.com
       - --name

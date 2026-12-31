@@ -17,3 +17,4 @@ blastfurnace-data
 **/.DS_Store
 web/blastfurnace.wasm
 db_key
+backup_key

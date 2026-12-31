@@ -30,7 +30,28 @@ The first start makes the database key, `db.key`, in the volume. To keep
 it out of the volume, as a Docker secret, add `compose.secrets.yaml`; its
 first lines say how.
 
-To open it to others, put a TLS proxy (Caddy, nginx, a tunnel) in front
+To open it to others, there are two ways. **With HTTPS of its own**, for a
+machine whose port 443 people can reach: `compose.https.yaml` has the
+server get a certificate from Let's Encrypt for your name and renew it.
+Point the name at the machine, then put it in a file called `.env` beside
+`compose.yaml`:
+
+```bash
+printf 'FURNACE_DOMAIN=chat.example.com\nFURNACE_EMAIL=you@example.com\n' > .env
+```
+
+```bash
+docker compose -f compose.yaml -f compose.https.yaml up -d --build
+```
+
+That accepts [Let's Encrypt's subscriber
+agreement](https://letsencrypt.org/repository/). HTTPS opens once the
+first admin exists (step 2), and the first certificate can take a minute.
+Give both `-f` files in the later commands on this page too, or put
+`COMPOSE_FILE=compose.yaml:compose.https.yaml` in `.env` and leave them
+out. `compose.secrets.yaml` can be added the same way.
+
+**Behind a TLS proxy** (Caddy, nginx, a tunnel): put it in front
 of port 8640, and change `--public-url` in `compose.yaml` to the address
 people reach it at (`https://blastfurnace.example.com`). The image's own
 default command, for `docker run`, is the same without `--public-url`:
