@@ -590,11 +590,18 @@ fn bellows_digest_arrives_as_a_message_from_furnace() {
         json!({"action": "remind", "post": post, "kind": "until_resolved", "every_minutes": 60, "text": "check the glaze results", "at": at}),
     );
     // Digest hour 0: the digest is due as soon as anything is waiting.
-    ok(&aiko, json!({"action": "bellows_me", "digest_hour": 0}));
+    // Each change says the zone too (this device's when left out), so the
+    // quiet hours above stay in UTC wherever the test runs.
+    ok(
+        &aiko,
+        json!({"action": "bellows_me", "digest_hour": 0, "tz_offset": 0}),
+    );
     std::thread::sleep(std::time::Duration::from_millis(1_500));
-    let t = ok(&aiko, json!({"action": "bellows_tick"}));
-    assert_eq!(t["in_digest"], 1, "{t}");
-    assert_eq!(t["digests_sent"], 1, "{t}");
+    // The server's own two-second round may fire it first; either way it
+    // goes to the digest, and the digest goes out.
+    ok(&aiko, json!({"action": "bellows_tick"}));
+    let b = ok(&aiko, json!({"action": "bellows"}));
+    assert_eq!(b["nudges"][0]["delivered"], "digest_sent", "{b}");
     // Only once a day.
     let t = ok(&aiko, json!({"action": "bellows_tick"}));
     assert_eq!(t["digests_sent"], 0, "{t}");
