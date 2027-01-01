@@ -7,6 +7,8 @@ All notable changes are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-31
+
 ### Added
 - **Docs & Files** (feature `docs`): every space has a place for its files
   and for links to documents kept in Google Docs, Google Drive, Dropbox,
@@ -166,6 +168,11 @@ All notable changes are recorded here. The format follows
   that allow only models on the machine don't use it. The provider list no
   longer names a proxy app; a server set to one keeps working, as `custom`
   at its address with `relays`.
+- "Back up" for the main team on the dashboard is offered only when both
+  `BLASTFURNACE_BACKUP_DIR` and `BLASTFURNACE_BACKUP_KEY_PLACE` are set, so
+  its key is never kept beside the backups. In 1.0.7 it failed with only the
+  first set. The command-line backups and a default Homebrew install are
+  unchanged ([RUNNING.md](docs/RUNNING.md)).
 
 ### Fixed
 - What the server sends one person on Telegram or Matrix (reminders, nudges,
@@ -2184,7 +2191,8 @@ release candidate, and the outside security review is in progress).
   stores and anchors made under the old names don't verify or open under the
   new ones.
 
-[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.7...HEAD
+[Unreleased]: https://github.com/richardnorthcott/blastfurnace/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.7...v1.1.0
 [1.0.7]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.6...v1.0.7
 [1.0.6]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.5...v1.0.6
 [1.0.5]: https://github.com/richardnorthcott/blastfurnace/compare/v1.0.4...v1.0.5

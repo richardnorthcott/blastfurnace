@@ -7,9 +7,9 @@ latest.
 ## 1.0: the protocol, the server and the CLI (released)
 
 1.0.0 came out on 23 December 2026, 1.0.1 on 24 December, 1.0.2 and
-1.0.3 on 27 December, 1.0.4, 1.0.5 and 1.0.6 on 28 December, and 1.0.7
-on 29 December. 1.0 is the first version whose protocol and HTTP API
-we promise to keep compatible. It brought:
+1.0.3 on 27 December, 1.0.4, 1.0.5 and 1.0.6 on 28 December, 1.0.7
+on 29 December, and 1.1.0 on 31 December. 1.0 is the first version
+whose protocol and HTTP API we promise to keep compatible. It brought:
 
 - The protocol specification as its own versioned document, with a
   conformance suite any client or server can run.
