@@ -7930,7 +7930,7 @@
             "bearer": []
           }
         ],
-        "summary": "The models the configured provider offers (OpenAI-compatible and VibeProxy), so an app can offer a list instead of a text field.",
+        "summary": "The models the configured provider offers (OpenAI-compatible ones), so an app can offer a list instead of a text field.",
         "tags": [
           "core"
         ],
@@ -11675,7 +11675,7 @@
             "bearer": []
           }
         ],
-        "summary": "The models the configured provider offers (OpenAI-compatible and VibeProxy), so an app can offer a list instead of a text field.",
+        "summary": "The models the configured provider offers (OpenAI-compatible ones), so an app can offer a list instead of a text field.",
         "tags": [
           "core"
         ],
