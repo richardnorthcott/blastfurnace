@@ -92,6 +92,13 @@ pub struct TranslateAi {
     pub model: String,
     #[serde(default)]
     pub endpoint: String,
+    /// For custom, in place of endpoint: a port on the server's machine.
+    /// It is kept as the address it stands for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// For custom: it passes prompts on to the internet ([`AiConfig::relays`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relays: bool,
 }
 
 /// A provider's small, cheap model, good enough to translate with. The
@@ -104,7 +111,7 @@ fn small_model(c: &AiConfig) -> Option<&'static str> {
         "claude-code" => Some("haiku"),
         "openai" if c.endpoint.is_empty() => Some("gpt-6-luna"),
         "google" if c.endpoint.is_empty() => Some("gemini-3.1-flash-lite"),
-        "vibeproxy" if c.model.starts_with("claude-") => Some("claude-haiku-5-5"),
+        "custom" if c.model.starts_with("claude-") => Some("claude-haiku-5-5"),
         _ => None,
     }
 }
@@ -124,12 +131,14 @@ pub fn ai(s: &Store) -> Result<(AiConfig, String)> {
             s.meta_get("ai_key")?.unwrap_or_default(),
         )
     } else {
+        let c = AiConfig {
+            provider: t.provider,
+            endpoint: t.endpoint,
+            relays: t.relays,
+            ..Default::default()
+        };
         (
-            AiConfig {
-                provider: t.provider,
-                model: String::new(),
-                endpoint: t.endpoint,
-            },
+            crate::ai::normalize(&c).unwrap_or(c),
             s.meta_get("ai_translate_key")?.unwrap_or_default(),
         )
     };
@@ -144,9 +153,30 @@ pub fn ai(s: &Store) -> Result<(AiConfig, String)> {
 /// Change the setting. `key`: None keeps it, Some("") forgets it. Another
 /// provider or address never gets the key that was meant for the last one.
 fn set_ai(s: &Store, actor: &str, t: &TranslateAi, key: Option<&str>) -> Result<()> {
+    let kept;
+    let t = if t.provider.is_empty() {
+        t
+    } else {
+        // A port or the old local proxy name is kept as the address.
+        let n = crate::ai::normalize(&AiConfig {
+            provider: t.provider.clone(),
+            endpoint: t.endpoint.clone(),
+            port: t.port,
+            relays: t.relays,
+            ..Default::default()
+        })?;
+        kept = TranslateAi {
+            provider: n.provider,
+            model: t.model.clone(),
+            endpoint: n.endpoint,
+            port: None,
+            relays: n.relays,
+        };
+        &kept
+    };
     if t.provider.is_empty() {
         ensure!(
-            t.endpoint.is_empty() && key.unwrap_or("").is_empty(),
+            t.endpoint.is_empty() && t.port.is_none() && key.unwrap_or("").is_empty(),
             "invalid: an endpoint or key needs its provider; without one it's the server's own AI"
         );
         ensure!(t.model.len() <= 200, "invalid: too long");
@@ -157,6 +187,8 @@ fn set_ai(s: &Store, actor: &str, t: &TranslateAi, key: Option<&str>) -> Result<
                 provider: t.provider.clone(),
                 model: t.model.clone(),
                 endpoint: t.endpoint.clone(),
+                port: None,
+                relays: t.relays,
             },
         )?;
     }
@@ -184,9 +216,21 @@ fn public_ai(s: &Store) -> Result<Value> {
     let has_key = s
         .meta_get("ai_translate_key")?
         .is_some_and(|k| !k.is_empty());
+    // As it is used: an older setting shows as what it stands for.
+    let own = if t.provider.is_empty() {
+        AiConfig::default()
+    } else {
+        let c = AiConfig {
+            provider: t.provider.clone(),
+            endpoint: t.endpoint.clone(),
+            relays: t.relays,
+            ..Default::default()
+        };
+        crate::ai::normalize(&c).unwrap_or(c)
+    };
     Ok(json!({
-        "provider": t.provider, "model": t.model, "endpoint": t.endpoint, "has_key": has_key,
-        "uses": {"on": cfg.enabled(), "provider": cfg.provider, "model": cfg.model, "local": cfg.local()},
+        "provider": own.provider, "model": t.model, "endpoint": own.endpoint, "relays": own.relays, "has_key": has_key,
+        "uses": {"on": cfg.enabled(), "provider": cfg.provider, "model": cfg.model, "relays": cfg.relays, "local": cfg.local()},
     }))
 }
 

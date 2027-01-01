@@ -341,15 +341,17 @@ blastfurnace-server --data /var/lib/blastfurnace logs --retention 90 --escrow fr
 blastfurnace-server --data /var/lib/blastfurnace ai --provider claude
 ```
 
-To use the Claude, ChatGPT or Gemini subscriptions you already pay for
-instead of an API key, run [VibeProxy](https://github.com/automazeio/vibeproxy)
-on the server's Mac and pick `vibeproxy` (it listens on
-`http://127.0.0.1:8317/v1`; pass `--endpoint` if it's elsewhere). Without
-`--model` the first model VibeProxy offers is used; apps list them with
-`server_ai_models`.
+For an AI on the server's own machine, such as Ollama (port 11434) or
+LM Studio (port 1234), pick `custom` and give its port alone; it is kept
+as `http://127.0.0.1:<port>/v1`. Give `--endpoint` instead for any other
+OpenAI-compatible address. Without `--model` the first model it offers is
+used; apps list them with `server_ai_models`. If what listens on that port
+passes prompts on to a service on the internet, add `--relays true` (or
+`relays: true` in `set_server_ai`), so spaces that allow only models on
+this machine don't use it.
 
 ```bash
-blastfurnace-server --data /var/lib/blastfurnace ai --provider vibeproxy --model claude-sonnet-5-5
+blastfurnace-server --data /var/lib/blastfurnace ai --provider custom --port 11434 --model llama3.3
 ```
 
 Or use Claude Code or Codex, signed in on the server's Mac (`claude auth

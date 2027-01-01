@@ -589,6 +589,31 @@ fn translation_has_an_ai_of_its_own() {
         json!({"action": "set_translate_ai", "model": "mine"}),
     );
     assert_eq!(t["uses"]["model"], "mine", "{t}");
+    // An AI on the server's machine by its port, said to relay: an app
+    // reads relays back, so its next save keeps it.
+    let t = ok(
+        &aiko,
+        json!({"action": "set_translate_ai", "provider": "custom", "port": 11434, "relays": true}),
+    );
+    assert_eq!(t["endpoint"], "http://127.0.0.1:11434/v1", "{t}");
+    assert_eq!(
+        (&t["relays"], &t["uses"]["relays"], &t["uses"]["local"]),
+        (&json!(true), &json!(true), &json!(false)),
+        "{t}"
+    );
+    let t = ok(
+        &aiko,
+        json!({"action": "set_translate_ai", "provider": "custom", "port": 11434}),
+    );
+    assert_eq!(
+        (&t["relays"], &t["uses"]["local"]),
+        (&json!(false), &json!(true)),
+        "{t}"
+    );
+    ok(
+        &aiko,
+        json!({"action": "set_translate_ai", "model": "mine"}),
+    );
     err(&ken, json!({"action": "translate_ai"}));
     err(
         &ken,

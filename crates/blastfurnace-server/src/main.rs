@@ -283,8 +283,9 @@ enum Cmd {
     /// The server's own AI (separate from each app's). When set, the server
     /// answers Apprentice runs placed on it, in spaces @furnace belongs to.
     Ai {
-        /// off; vibeproxy, claude-code or codex (your subscriptions, no key);
-        /// custom (any OpenAI-compatible server); or an API-key provider:
+        /// off; claude-code or codex (your subscriptions, no key); custom
+        /// (an AI on this machine by --port, or any OpenAI-compatible server
+        /// by --endpoint); or an API-key provider:
         /// openai, anthropic, google, xai, deepseek, openrouter, mistral, groq, …
         /// (`GET /v1/ai/providers` lists all 30, in FrontierStack's order).
         #[arg(long)]
@@ -295,6 +296,15 @@ enum Cmd {
         /// API-key provider: another address of its own (a region).
         #[arg(long)]
         endpoint: Option<String>,
+        /// For custom: an AI on this machine by its port alone (11434 for
+        /// Ollama, 1234 for LM Studio), in place of --endpoint.
+        #[arg(long)]
+        port: Option<u16>,
+        /// For custom: true when what answers there passes prompts on to a
+        /// service on the internet (a proxy for a subscription), so spaces
+        /// that allow only models on this machine don't use it.
+        #[arg(long)]
+        relays: Option<bool>,
         /// Read a new API key from BLASTFURNACE_AI_KEY or the first line of stdin.
         #[arg(long)]
         key: bool,
@@ -1366,19 +1376,43 @@ fn main() -> Result<()> {
             provider,
             model,
             endpoint,
+            port,
+            relays,
             key,
         } => {
             let store = open(&at)?;
-            if provider.is_some() || model.is_some() || endpoint.is_some() || key {
+            if provider.is_some()
+                || model.is_some()
+                || endpoint.is_some()
+                || port.is_some()
+                || relays.is_some()
+                || key
+            {
                 let mut cfg = blastfurnace_server::ai::get(&store)?;
                 if let Some(p) = provider {
+                    // Another provider starts from its own address.
+                    if p != cfg.provider {
+                        cfg.endpoint.clear();
+                        cfg.relays = false;
+                    }
                     cfg.provider = p;
+                }
+                if let Some(r) = relays {
+                    cfg.relays = r;
+                } else if port.is_some() {
+                    eprintln!(
+                        "note: this counts as a model on this machine; if it passes prompts on to the internet, add --relays true"
+                    );
                 }
                 if let Some(m) = model {
                     cfg.model = m;
                 }
                 if let Some(e) = endpoint {
                     cfg.endpoint = e;
+                }
+                if let Some(p) = port {
+                    cfg.endpoint.clear();
+                    cfg.port = Some(p);
                 }
                 let k = if key {
                     Some(match std::env::var("BLASTFURNACE_AI_KEY") {

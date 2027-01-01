@@ -156,6 +156,17 @@ All notable changes are recorded here. The format follows
   the AI for translation and the providers for texts from apps.
   macOS, Windows and Linux.
 
+### Changed
+
+- An AI on the server's own machine is set by its port alone (`custom`
+  with `port`, kept as `http://127.0.0.1:<port>/v1`; `--port` on
+  `blastfurnace-server ai`), for the server's AI and for translation
+  (feature `ai.providers` 2).
+  `relays` marks one that passes prompts on to the internet, so spaces
+  that allow only models on the machine don't use it. The provider list no
+  longer names a proxy app; a server set to one keeps working, as `custom`
+  at its address with `relays`.
+
 ### Fixed
 - What the server sends one person on Telegram or Matrix (reminders, nudges,
   digests, mentions and answers) goes only to their private chat with the
@@ -1684,9 +1695,9 @@ release candidate, and the outside security review is in progress).
   `ai_complete`, feature `ai.complete`, 60 an hour each), so apps with no
   AI of their own can use the server's plan or key; on Spend, in the
   encrypted log, through the secret firewall.
-- The server's AI can use your subscriptions through VibeProxy
-  (`provider=vibeproxy`, default `http://127.0.0.1:8317/v1`, no API key),
-  and lists the models an OpenAI-compatible provider offers
+- The server's AI can use a local proxy for your subscriptions (at
+  `http://127.0.0.1:8317/v1`, no API key), and lists the models an
+  OpenAI-compatible provider offers
   (`GET /v1/admin/ai/models`, `server_ai_models`). Client actions
   `server_ai` and `set_server_ai`. Worker docs show Codex
   (`runner=codex command='codex exec'`) next to Claude Code.

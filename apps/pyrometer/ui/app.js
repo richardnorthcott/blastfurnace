@@ -667,12 +667,12 @@ async function changeTranslate(s, ai, all, done) {
   if (ai.provider && ![...which.options].some((o) => o.value === ai.provider)) which.append(el("option", { value: ai.provider }, ai.provider));
   which.value = ai.provider;
   const model = field("Model (empty: the usual one)", { name: "model", value: ai.model, required: false });
-  const at = field("Address", { name: "endpoint", value: ai.endpoint, required: false, placeholder: "http://localhost:11434/v1" });
+  const at = field("Port on the server's computer, or address", { name: "endpoint", value: ai.endpoint, required: false, placeholder: "11434, or http://localhost:11434/v1" });
   const key = field("", { name: "key", type: "password", required: false });
   const show = () => {
     const p = all.find((x) => x.id === which.value);
     model.hidden = which.value === "off";
-    at.hidden = !["custom", "vibeproxy"].includes(which.value);
+    at.hidden = which.value !== "custom";
     key.hidden = !p?.key;
     key.firstChild.data = ai.has_key && which.value === ai.provider ? "Key (empty: keep the one it has)" : p?.key === "optional" ? "Key (if it needs one)" : "Key";
   };
@@ -681,7 +681,9 @@ async function changeTranslate(s, ai, all, done) {
   const ok = await ask({ title: `AI for translation on ${s.name}`, yes: "Save", body: [el("label", {}, "Translate with", which), model, at, key, el("p", { class: "muted small" }, "What people ask to have translated is sent to this AI. A key goes to the server and isn't kept in Pyrometer.")],
     send: async (f) => {
       const get = (n, box) => (box.hidden ? "" : f.get(n).trim());
-      const next = { provider: which.value, model: get("model", model), endpoint: get("endpoint", at) };
+      const where = get("endpoint", at);
+      // A number alone is a port on the server's own computer.
+      const next = { provider: which.value, model: get("model", model), ...(/^\d+$/.test(where) ? { port: Number(where) } : { endpoint: where }) };
       if (get("key", key)) next.key = get("key", key);
       await call("set_translate_ai", { id: s.id, ai: next });
     } });

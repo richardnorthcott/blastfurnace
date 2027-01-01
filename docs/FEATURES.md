@@ -694,8 +694,9 @@ A tour of the parts beyond posts, replies and tasks, with the action names
   and a Zapier app built on it are in
   [integrations/](../integrations/README.md). Feature `integrations.events`.
 - **The server's AI, any way you pay.** Your Claude or ChatGPT plan
-  through Claude Code or Codex signed in on the server's machine, or
-  VibeProxy; an OpenAI-compatible server; or an API key for any of 30
+  through Claude Code or Codex signed in on the server's machine; an AI
+  on that machine by its port alone, or any OpenAI-compatible server; or
+  an API key for any of 30
   providers in FrontierStack's order. Members can ask it directly
   (`ai_complete`), so apps without their own AI use it. Features
   `ai.providers`, `ai.complete`.

@@ -491,7 +491,7 @@ pub const ACTIONS: &[Action] = &[
     ("translate_text", "{space, text, to?: language tag (default: your translate_to)}: words you're about to send to that space, in another language, by the server's AI; nothing is sent or kept -> {text, to, model, same}; in an encrypted space it isn't asked ({skipped: \"e2ee\"}) (feature translate 2)", &[Cap::ReadMessages]),
     ("translate_status", "{}: whether the server has an AI for translation, and where it can't be used -> {on, model, local: it runs on the server itself, off: [spaces that turned it off], closed: [spaces no server AI may read]} (feature translate 2)", &[Cap::ReadMessages]),
     ("translate_ai", "The AI the server translates with (admins): {provider, model, endpoint, has_key, uses: {on, provider, model, local}}; an empty provider is the server's own AI, an empty model that provider's small, cheap one (feature translate 2)", &[Cap::ManageAdministrators]),
-    ("set_translate_ai", "{provider?, model?, endpoint?, key?}: choose the AI the server translates with (admins), apart from its own: provider empty (the server's own), off, or one server_ai_providers lists; model empty for its small, cheap one -> as translate_ai (feature translate 2)", &[Cap::ManageAdministrators, Cap::ManageCredentials]),
+    ("set_translate_ai", "{provider?, model?, endpoint?, port?, relays?, key?}: choose the AI the server translates with (admins), apart from its own: provider empty (the server's own), off, or one server_ai_providers lists (custom takes port for an AI on the server's machine); model empty for its small, cheap one -> as translate_ai (feature translate 2)", &[Cap::ManageAdministrators, Cap::ManageCredentials]),
     ("translate_set", "{space, on}: let the server's AI translate in this space or not (manage.space)", &[Cap::ManageSpace]),
     ("space_export", "{space, scope?: space | mine}: start an export: the whole space (manage.space) or your own posts, comments and files (any member) as a ZIP with Markdown, HTML, JSON, the files and a signed bundle -> {export, state} (feature space_export)", &[Cap::ManageSpace]),
     ("space_exports", "{export?}: your exports (or one): [{export, space, scope, state: queued|running|done|failed|expired, size, digest, download, expires_at}]", &[Cap::ReadMessages]),
@@ -510,7 +510,7 @@ pub const ACTIONS: &[Action] = &[
     ("radicle_connections", "{space?}: the Radicle repositories followed in your spaces: [{hook, space, rid, name, httpd, url, write, last_sync, error, can_manage}]", &[Cap::ReadSourceCode]),
     ("forge_sync", "{hook}: read a polled forge connection (Radicle) now -> {events}", &[Cap::ManageSpace]),
     ("server_ai", "The server's own AI (admins): {provider, model, endpoint, has_key}", &[Cap::ManageAdministrators]),
-    ("set_server_ai", "{provider, model?, endpoint?, key?}: set the server's AI (admins). provider: off; a subscription with no API key: vibeproxy (VibeProxy on the server's machine, default http://127.0.0.1:8317/v1), claude-code or codex (the app signed in on the server's machine, used as a model with no tools); custom (any OpenAI-compatible endpoint, such as Ollama); or an API-key provider id from server_ai_providers (openai, anthropic, google, xai, …; endpoint overrides its address, say for a region). key \"\" forgets a stored key", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
+    ("set_server_ai", "{provider, model?, endpoint?, port?, relays?, key?}: set the server's AI (admins). provider: off; a subscription with no API key: claude-code or codex (the app signed in on the server's machine, used as a model with no tools); custom (an AI on the server's machine by port alone, say 11434 for Ollama or 1234 for LM Studio, kept as http://127.0.0.1:<port>/v1; or any OpenAI-compatible endpoint; relays true when it passes prompts on to the internet, so it isn't a local model); or an API-key provider id from server_ai_providers (openai, anthropic, google, xai, …; endpoint overrides its address, say for a region). key \"\" forgets a stored key", &[Cap::ManageCredentials, Cap::ManageAdministrators]),
     ("server_ai_models", "The models the server's AI provider offers: {provider, models}", &[Cap::ManageAdministrators]),
     ("mcp_add", "{space, name, url, token?, client_id?, client_secret?, changes?: read|ask|allow}: add a remote MCP server (Cloudflare's, say) for the space's agents (space admins). changes: as in mcp_changes, allow if not given. When it wants a sign-in the answer has sign_in, a link to open in a browser; tokens stay on the server", &[Cap::ManageCredentials]),
     ("mcp_servers", "{space?}: the MCP servers you can see: [{id, space, name, url, status: connected|needs sign-in, granted_to, changes, signed_in_by}]", &[Cap::ReadMessages]),
@@ -577,7 +577,7 @@ pub const ACTIONS: &[Action] = &[
     ("flux_policy", "{space, buzz?, native_only?}: a space's approval policy for Buzz; with buzz or native_only, set it (space admins). Buzz approvals are classical-signed; actions in native_only (default release, merge_main, money, delete) need an approval in Blastfurnace -> {space, policy: {buzz, native_only}}", &[Cap::ManageSpace]),
     ("flux_approval_request", "{post, approval, summary?}: ask the post's linked Buzz channel to approve an action (reviewers and up); approval names the action (release, merge_main, money, delete, deploy, …) -> {request, event, action, native, link}", &[Cap::ActOutside]),
     ("flux_approvals", "{request?, post?}: answers from Buzz: [{request, post, action, native, request_event, event, pubkey, account, approve, assurance, satisfies, reason, sig, at}]; satisfies is false for unlinked people and for actions that need a native approval", &[Cap::ReadMessages]),
-    ("server_ai_providers", "{}: every provider the server's AI can use, grouped as the apps show them: subscriptions (vibeproxy, claude-code, codex), local (custom OpenAI-compatible), api_keys (in FrontierStack's order, ids as KeyRotate's)", &[Cap::ReadMessages]),
+    ("server_ai_providers", "{}: every provider the server's AI can use, grouped as the apps show them: subscriptions (claude-code, codex), local (custom: by port on the server's machine, or any OpenAI-compatible address), api_keys (in FrontierStack's order, ids as KeyRotate's)", &[Cap::ReadMessages]),
     ("ai_complete", "{prompt, system?, space?}: one answer from the server's AI, for members (60 an hour). Lets an app with no AI of its own use the plan or key the server's admin set; prompt and answer pass the secret firewall. -> {text, provider, vendor, model}", &[Cap::PublishMessages]),
     ("connectors", "Claude, ChatGPT and other MCP connectors signed in as you through <server>/mcp: [{id, space?, name, device, live, created_at, last_used, grants: [what you gave it beyond the defaults]}]", &[Cap::ReadMessages]),
     ("connector_permissions", "What a connector always has, what you can give it and what it never gets -> {always, grantable, never: [{name, words}]}", &[Cap::ReadMessages]),
@@ -3985,6 +3985,15 @@ From The Counter, ticket #{} (blastfurnace://post/{}). The customer's report:
                 "server_ai_models" => c.get(&sess, "/v1/admin/ai/models", t),
                 _ => {
                     let mut b = json!({"provider": s(r, "provider")?, "model": os(r, "model").unwrap_or_default(), "endpoint": os(r, "endpoint").unwrap_or_default()});
+                    if let Some(p) = r.get("port").and_then(Value::as_u64) {
+                        b["port"] = json!(p);
+                    }
+                    if let Some(v) = r.get("relays").and_then(Value::as_bool) {
+                        b["relays"] = json!(v);
+                    }
+                    if b.get("port").is_some() || b.get("relays").is_some() {
+                        crate::needs::feature(c, "ai.providers", 2)?;
+                    }
                     if let Some(k) = r.get("key").and_then(Value::as_str) {
                         b["key"] = json!(k);
                     }

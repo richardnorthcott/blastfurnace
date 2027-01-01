@@ -107,7 +107,7 @@ pub const CLIENT_FEATURES: &[(&str, u32)] = &[
     ("agents.secret_requests", 1),
     ("ai.complete", 1),
     ("ai.lend", 1),
-    ("ai.providers", 1),
+    ("ai.providers", 2),
     ("anchoring", 1),
     ("anchoring.export", 1),
     ("anchoring.hierarchical", 1),

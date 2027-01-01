@@ -190,6 +190,15 @@ pub(crate) fn action(c: &Client, action: &str, r: &Value) -> Result<Value> {
                     b[k] = json!(v);
                 }
             }
+            if let Some(p) = r["port"].as_u64() {
+                b["port"] = json!(p);
+            }
+            if let Some(v) = r["relays"].as_bool() {
+                b["relays"] = json!(v);
+            }
+            if b.get("port").is_some() || b.get("relays").is_some() {
+                crate::needs::feature(c, "ai.providers", 2)?;
+            }
             c.put(&sess, "/v1/admin/translate-ai", &b)
         }
         "translate_set" => {

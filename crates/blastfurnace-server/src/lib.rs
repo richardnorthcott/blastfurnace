@@ -751,7 +751,7 @@ pub const FEATURES: &[(&str, u32)] = &[
     ("agents.secret_requests", 1),
     ("ai.complete", 1),
     ("ai.lend", 1),
-    ("ai.providers", 1),
+    ("ai.providers", 2),
     ("anchoring", 1),
     ("anchoring.export", 1),
     ("anchoring.hierarchical", 1),
@@ -2585,8 +2585,8 @@ async fn get_ai(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     Ok(Json(out))
 }
 
-/// The models the configured provider offers (OpenAI-compatible and
-/// VibeProxy), so an app can offer a list instead of a text field.
+/// Every provider the server's AI can use, so an app can offer a list
+/// instead of a text field.
 async fn ai_providers(State(srv): State<Shared>, h: HeaderMap) -> ApiResult {
     auth(&srv, &h).await?;
     Ok(Json(ai::providers()))

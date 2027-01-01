@@ -81,6 +81,17 @@ pub const NEEDS: &[Needs] = &[
         routes: &["/v1/account/hidden"],
     },
     Needs {
+        feature: "ai.providers",
+        version: 2,
+        title: "A local AI set by its port",
+        server: NEXT,
+        app: Some(NEXT),
+        can_be_off: false,
+        actions: &[],
+        ops: &[],
+        routes: &[],
+    },
+    Needs {
         feature: "approvals.clients",
         version: 1,
         title: "Client approvals",

@@ -109,12 +109,11 @@ fn vendor(id: &str) -> Option<&'static (&'static str, &'static str, &'static str
 pub fn providers() -> Value {
     json!({
         "subscriptions": [
-            {"id": "vibeproxy", "name": "VibeProxy", "detail": "Your Claude, ChatGPT or Gemini plan through VibeProxy on the server's machine", "key": false},
             {"id": "claude-code", "name": "Claude Code", "detail": "Your Claude plan, through Claude Code signed in on the server's machine (claude auth login)", "key": false},
             {"id": "codex", "name": "Codex", "detail": "Your ChatGPT plan, through Codex signed in on the server's machine (codex login)", "key": false},
         ],
         "local": [
-            {"id": "custom", "name": "OpenAI-compatible server", "detail": "Ollama, LM Studio or any OpenAI-compatible address (endpoint=…)", "key": "optional"},
+            {"id": "custom", "name": "AI on the server's machine, or any OpenAI-compatible server", "detail": "An AI on the server's machine by its port alone (port=11434 for Ollama, 1234 for LM Studio), or any OpenAI-compatible address (endpoint=…)", "key": "optional", "port": true},
         ],
         "api_keys": VENDORS.iter().map(|(id, name, base)| json!({"id": id, "name": name, "base": base, "key": true})).collect::<Vec<_>>(),
     })
@@ -122,18 +121,27 @@ pub fn providers() -> Value {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct AiConfig {
-    /// "off"; a subscription: "vibeproxy" (VibeProxy on this machine),
-    /// "claude-code" or "codex" (the signed-in app on this machine); "custom"
-    /// (any OpenAI-compatible server, endpoint required); or an API-key
+    /// "off"; a subscription: "claude-code" or "codex" (the signed-in app
+    /// on this machine); "custom" (an AI on this machine by its port, or
+    /// any OpenAI-compatible server by its endpoint); or an API-key
     /// provider from [`VENDORS`]. "claude" is the older name for
     /// "anthropic", and "openai" with an endpoint means "custom".
     pub provider: String,
     #[serde(default)]
     pub model: String,
-    /// For openai: the base URL, e.g. http://localhost:11434/v1. For
-    /// vibeproxy: empty for the default, http://127.0.0.1:8317/v1.
+    /// For custom: the base URL, e.g. http://localhost:11434/v1. For an
+    /// API-key provider: another address of its own (a region).
     #[serde(default)]
     pub endpoint: String,
+    /// For custom, in place of endpoint: a port on this machine. It is kept
+    /// as the address it stands for, http://127.0.0.1:<port>/v1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    /// For custom: the AI at that address passes prompts on to a service on
+    /// the internet (a proxy for a subscription), so it isn't a model on
+    /// this machine even when its address is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub relays: bool,
 }
 
 impl AiConfig {
@@ -153,15 +161,13 @@ impl AiConfig {
         if !self.endpoint.is_empty() {
             return self.endpoint.trim_end_matches('/').to_string();
         }
-        match self.provider.as_str() {
-            "vibeproxy" => VIBEPROXY_URL.to_string(),
-            p => vendor(p).map(|v| v.2.to_string()).unwrap_or_default(),
-        }
+        vendor(&self.provider)
+            .map(|v| v.2.to_string())
+            .unwrap_or_default()
     }
     /// Who to show on Spend.
     fn vendor_name(&self) -> String {
         match self.provider.as_str() {
-            "vibeproxy" => "VibeProxy".into(),
             "custom" => self
                 .base_url()
                 .split('/')
@@ -180,10 +186,16 @@ impl AiConfig {
         }
     }
     /// A model on this machine: an OpenAI-compatible endpoint on a
-    /// loopback address (Ollama, LM Studio). VibeProxy and the subscription
-    /// apps run here but send prompts to the cloud.
+    /// loopback address (Ollama, LM Studio). The subscription apps run
+    /// here but send prompts to the cloud.
     pub fn local(&self) -> bool {
-        if self.cli() || matches!(self.provider.as_str(), "vibeproxy" | "claude" | "anthropic") {
+        !self.relays && self.on_this_machine()
+    }
+
+    /// An OpenAI-compatible address on a loopback address, whatever it
+    /// does with prompts.
+    fn on_this_machine(&self) -> bool {
+        if self.cli() || matches!(self.provider.as_str(), "claude" | "anthropic") {
             return false;
         }
         let u = self.base_url();
@@ -198,7 +210,6 @@ impl AiConfig {
     pub fn runner(&self) -> &'static str {
         match self.provider.as_str() {
             "claude" | "anthropic" => "claude",
-            "vibeproxy" => "vibeproxy",
             "claude-code" => "claude-code",
             "codex" => "codex",
             "off" => "none",
@@ -208,20 +219,59 @@ impl AiConfig {
     }
 }
 
-/// Where VibeProxy listens on the machine it runs on.
-pub const VIBEPROXY_URL: &str = "http://127.0.0.1:8317/v1";
-/// The key VibeProxy expects when none is set (it checks none of its own).
-const VIBEPROXY_KEY: &str = "vibeproxy-local";
+/// A provider name from before 1.1.0 for a local proxy on port 8317. A
+/// setting that has it keeps working as that custom address.
+const OLD_LOCAL_PROXY: &str = "vibeproxy";
+const OLD_LOCAL_PROXY_URL: &str = "http://127.0.0.1:8317/v1";
+/// Sent to an AI on this machine when no key is set: some want a key but
+/// check none.
+const LOCAL_KEY: &str = "local";
+
+/// The setting as it is kept: a port becomes its address, and the old
+/// local proxy name becomes custom, which relays to the internet.
+pub fn normalize(cfg: &AiConfig) -> Result<AiConfig> {
+    let mut c = cfg.clone();
+    if c.provider == OLD_LOCAL_PROXY {
+        c.provider = "custom".into();
+        c.relays = true;
+        if c.endpoint.is_empty() && c.port.is_none() {
+            c.endpoint = OLD_LOCAL_PROXY_URL.into();
+        }
+    }
+    if let Some(p) = c.port.take() {
+        anyhow::ensure!(
+            c.provider == "custom",
+            "invalid: port is for custom, an AI on the server's machine"
+        );
+        anyhow::ensure!(p != 0, "invalid: port is 1 to 65535");
+        anyhow::ensure!(
+            c.endpoint.is_empty(),
+            "invalid: give port or endpoint, not both"
+        );
+        c.endpoint = format!("http://127.0.0.1:{p}/v1");
+    }
+    Ok(c)
+}
+
+/// The key to send: the one set, or [`LOCAL_KEY`] to an AI on this machine.
+fn key_for<'a>(cfg: &AiConfig, key: &'a str) -> &'a str {
+    if key.is_empty() && cfg.on_this_machine() {
+        LOCAL_KEY
+    } else {
+        key
+    }
+}
 
 fn known(p: &str) -> bool {
-    matches!(p, "off" | "claude" | "vibeproxy" | "custom")
+    matches!(p, "off" | "claude" | "custom")
         || vendor(p).is_some()
         || SUBSCRIPTION_APPS.iter().any(|a| a.0 == p)
 }
 
 pub fn get(s: &Store) -> Result<AiConfig> {
     Ok(s.meta_get("ai")?
-        .and_then(|v| serde_json::from_str(&v).ok())
+        .and_then(|v| serde_json::from_str::<AiConfig>(&v).ok())
+        .map(|c| normalize(&c).unwrap_or(c))
         .unwrap_or_else(|| AiConfig {
             provider: "off".into(),
             ..Default::default()
@@ -235,7 +285,7 @@ pub fn has_key(s: &Store) -> Result<bool> {
 /// Whether a setting makes sense, and `actor` may choose it.
 pub(crate) fn check(actor: &str, cfg: &AiConfig) -> Result<()> {
     if !known(&cfg.provider) {
-        bail!("invalid: provider is off, vibeproxy, claude-code, codex, custom, or one of the API-key providers server_ai_providers lists");
+        bail!("invalid: provider is off, claude-code, codex, custom, or one of the API-key providers server_ai_providers lists");
     }
     if cfg.cli() {
         anyhow::ensure!(
@@ -250,12 +300,18 @@ pub(crate) fn check(actor: &str, cfg: &AiConfig) -> Result<()> {
         bail!("invalid: endpoint=http(s)://…, or leave it out for the provider's own address");
     }
     if cfg.provider == "custom" && cfg.endpoint.is_empty() {
-        bail!("invalid: an OpenAI-compatible server needs endpoint=http(s)://…");
+        bail!(
+            "invalid: custom needs port=… (an AI on the server's machine) or endpoint=http(s)://…"
+        );
     }
+    anyhow::ensure!(
+        !cfg.relays || cfg.provider == "custom",
+        "invalid: relays is for custom"
+    );
     // On a machine shared with other teams, whoever runs it decides what of
     // it a team's AI may use (`blastfurnace-server ai`, actor "cli").
     if actor != "cli" {
-        if cfg.cli() || cfg.provider == "vibeproxy" {
+        if cfg.cli() {
             crate::hosting::refuse(&cfg.provider)?;
         }
         crate::hosting::guard_url(&cfg.endpoint)?;
@@ -269,6 +325,7 @@ pub(crate) fn check(actor: &str, cfg: &AiConfig) -> Result<()> {
 
 /// Change the setting. `key`: None keeps it, Some("") forgets it.
 pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<()> {
+    let cfg = &normalize(cfg)?;
     check(actor, cfg)?;
     s.meta_set("ai", &serde_json::to_string(cfg)?)?;
     if let Some(k) = key {
@@ -286,7 +343,7 @@ pub fn set(s: &Store, actor: &str, cfg: &AiConfig, key: Option<&str>) -> Result<
 pub fn public(s: &Store) -> Result<Value> {
     let c = get(s)?;
     Ok(
-        json!({ "provider": c.provider, "model": c.model, "endpoint": if c.cli() { String::new() } else { c.base_url() }, "has_key": has_key(s)? }),
+        json!({ "provider": c.provider, "model": c.model, "endpoint": if c.cli() { String::new() } else { c.base_url() }, "relays": c.relays, "local": c.local(), "has_key": has_key(s)? }),
     )
 }
 
@@ -327,7 +384,7 @@ pub async fn models(base: &str, key: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-/// The models the configured provider offers (openai and vibeproxy).
+/// The models the configured provider offers (OpenAI-compatible ones).
 pub async fn configured_models(cfg: &AiConfig, key: &str) -> Result<Vec<String>> {
     if cfg.cli() {
         // Both apps take their plan's aliases; the newest model is the default.
@@ -356,12 +413,7 @@ pub async fn configured_models(cfg: &AiConfig, key: &str) -> Result<Vec<String>>
             .collect());
     }
     anyhow::ensure!(cfg.enabled(), "invalid: no AI is set");
-    let key = if key.is_empty() && cfg.provider == "vibeproxy" {
-        VIBEPROXY_KEY
-    } else {
-        key
-    };
-    models(&cfg.base_url(), key).await
+    models(&cfg.base_url(), key_for(cfg, key)).await
 }
 
 /// Where the subscription apps are looked for. BLASTFURNACE_AI_PATH (set
@@ -562,13 +614,9 @@ async fn complete_up_to(
         }
         p if known(p) && p != "off" => {
             let base = cfg.base_url();
-            let key = if key.is_empty() && cfg.provider == "vibeproxy" {
-                VIBEPROXY_KEY
-            } else {
-                key
-            };
+            let key = key_for(cfg, key);
             let model = if cfg.model.is_empty() {
-                // VibeProxy (and most local servers) list what they offer.
+                // Local servers list what they offer.
                 models(&cfg.base_url(), key)
                     .await?
                     .into_iter()

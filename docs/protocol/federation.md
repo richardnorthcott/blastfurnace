@@ -251,8 +251,8 @@ ones are deleted as they pass it (every 10 minutes, at once on
 which applies; `slack_plan` overrides what Slack said. Accepting a weld
 sets the space's **AI label** to `local_only` unless one is set: the
 server's AI answers there only with a model on this machine (an
-OpenAI-compatible endpoint on loopback, not VibeProxy or a subscription
-app); `not_allowed` refuses every model; `ai_complete` with the space
+OpenAI-compatible endpoint on loopback that doesn't relay to the
+internet, not a subscription app); `not_allowed` refuses every model; `ai_complete` with the space
 obeys it too. When the server's agent reads a thread, text from a
 `weld_message` or `slack_message` card is fenced as
 `<untrusted source="Slack">…</untrusted>` and the model is told never to

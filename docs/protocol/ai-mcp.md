@@ -6,9 +6,15 @@ Part of the [protocol reference](README.md).
 ## The server's AI (`ai.providers`, `ai.complete`)
 
 `GET /v1/ai/providers` (any account) lists what `PUT /v1/admin/ai` takes,
-grouped as apps show it: `subscriptions` (`vibeproxy`, `claude-code`,
-`codex`; no key), `local` (`custom`, an OpenAI-compatible endpoint) and
-`api_keys` (30 providers in FrontierStack's order: `{id, name, base}`).
+grouped as apps show it: `subscriptions` (`claude-code`, `codex`; no
+key), `local` (`custom`: an AI on the server's machine by `port` alone,
+kept as `http://127.0.0.1:<port>/v1`, or any OpenAI-compatible
+`endpoint`; `relays: true` when it passes prompts on to the internet, so
+it doesn't count as a model on this machine) and `api_keys` (30 providers
+in FrontierStack's order: `{id, name, base}`). `server_ai` answers
+`{provider, model, endpoint, relays, local, has_key}`. The provider name
+an older local proxy setting used is still taken, as `custom` at
+`http://127.0.0.1:8317/v1` with `relays`.
 `GET /v1/admin/ai/models` (server admins) asks the configured provider
 which models it offers: `{provider, models}`.
 
